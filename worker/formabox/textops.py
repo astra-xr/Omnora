@@ -1,5 +1,6 @@
 from .core import *
 import csv, codecs
+from contextlib import contextmanager
 
 @tool('text.encoding','文档','文本编码转换',[param('source','原编码','utf-8','choice',['utf-8','utf-8-sig','gbk','gb18030','utf-16']),param('target','目标编码','utf-8','choice',['utf-8','utf-8-sig','gbk','gb18030','utf-16'])])
 def encoding(ctx,inputs,p):
@@ -131,6 +132,23 @@ def office_engine():
                     if candidate.is_file(): return str(candidate)
     return find_executable('soffice') or find_executable('libreoffice')
 
+@contextmanager
+def office_workspace():
+    temporary = tempfile.TemporaryDirectory(prefix='formabox-lo-')
+    try:
+        yield Path(temporary.name)
+    finally:
+        # LibreOffice may release its profile files shortly after the launcher exits.
+        for delay in (0, .1, .3, .6):
+            if delay:
+                time.sleep(delay)
+            try:
+                temporary.cleanup()
+                break
+            except OSError as error:
+                if getattr(error, 'winerror', None) not in (5, 32, 145):
+                    raise
+
 @tool('doc.pdf','文档','Office 转 PDF',engines=['LibreOffice'])
 def office(ctx,inputs,p,timeout=300):
     engine=office_engine()
@@ -139,8 +157,8 @@ def office(ctx,inputs,p,timeout=300):
     out=[]
     for i,f in enumerate(inputs):
         ctx.tick(i,len(inputs),f.name)
-        with tempfile.TemporaryDirectory(prefix='formabox-lo-') as td:
-            root=Path(td); profile=(root/'profile').as_uri(); target=root/'out'; target.mkdir()
+        with office_workspace() as root:
+            profile=(root/'profile').as_uri(); target=root/'out'; target.mkdir()
             ctx.run([engine,'-env:UserInstallation='+profile,'--headless','--convert-to','pdf','--outdir',str(target),str(f)],timeout=timeout)
             result=target/(f.stem+'.pdf')
             if not result.exists() or not result.stat().st_size: raise EngineFailed('LibreOffice 未生成 PDF')

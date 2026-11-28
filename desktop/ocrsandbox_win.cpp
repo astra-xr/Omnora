@@ -195,7 +195,18 @@ int wmain(int argc, wchar_t **argv)
         return fail(L"locate Windows", systemError);
     }
     std::wstring environment;
-    for (const auto &variable : {L"PATH=" + std::wstring(system) + L"\\System32",
+    // CreateProcess uses LOCALAPPDATA to resolve the AppContainer profile.
+    const DWORD localSize = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
+    std::wstring localData(localSize, L'\0');
+    const DWORD localLength = GetEnvironmentVariableW(L"LOCALAPPDATA", localData.data(), localSize);
+    if (!localLength || localLength >= localSize) {
+        const DWORD localError = GetLastError();
+        DeleteProcThreadAttributeList(startup.lpAttributeList);
+        return fail(L"locate local application data", localError);
+    }
+    localData.resize(localLength);
+    for (const auto &variable : {L"LOCALAPPDATA=" + localData,
+                                L"PATH=" + std::wstring(system) + L"\\System32",
                                 L"SystemRoot=" + std::wstring(system),
                                 L"TEMP=" + directory, L"TMP=" + directory}) {
         environment += variable;

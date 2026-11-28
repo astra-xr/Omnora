@@ -3,6 +3,21 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  ocr-isolation:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and exercise the OCR containment helper
+        shell: pwsh
+        run: |
+          $env:VSCMD_SKIP_SENDTELEMETRY = '1'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $developerShell = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          $build = 'call "{0}" -arch=x64 -host_arch=x64 && cl.exe /nologo /std:c++20 /EHsc /MT /O2 /Fe:OmnoraOcrSandbox.exe desktop\ocrsandbox_win.cpp advapi32.lib ole32.lib userenv.lib ws2_32.lib' -f $developerShell
+          cmd.exe /d /c $build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/test-windows-ocr-sandbox.ps1 -Sandbox ./OmnoraOcrSandbox.exe
   worker:
     strategy:
       matrix:
@@ -74,9 +89,6 @@ jobs:
           if ((Get-Item -LiteralPath $setup).VersionInfo.ProductName -ne '万象（Omnora）') {
               throw 'Installer metadata does not match the application name'
           }
-      - name: Verify Windows OCR isolation
-        shell: pwsh
-        run: ./scripts/test-windows-ocr-sandbox.ps1 -Sandbox build/desktop-check/dist/OmnoraOcrSandbox.exe
       - uses: actions/upload-artifact@v4
         with:
           name: omnora-windows-executables
