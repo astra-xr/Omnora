@@ -102,18 +102,21 @@ TaskStore::TaskStore(const QString &directory)
     }
 
     QSqlQuery query(m_database);
+    // Lock the schema before inspecting its version so concurrent instances cannot migrate stale data.
+    if (!query.exec("PRAGMA foreign_keys=ON") || !query.exec("BEGIN IMMEDIATE")) {
+        fail(query.lastError().text());
+        return;
+    }
     if (!query.exec("PRAGMA user_version") || !query.next()) {
         fail(query.lastError().text());
+        m_database.rollback();
         return;
     }
     const auto version = query.value(0).toInt();
     query.finish();
     if (version > 3) {
         fail(QStringLiteral("任务数据库版本高于当前程序支持的版本"));
-        return;
-    }
-    if (!query.exec("PRAGMA foreign_keys=ON") || !m_database.transaction()) {
-        fail(query.lastError().isValid() ? query.lastError().text() : m_database.lastError().text());
+        m_database.rollback();
         return;
     }
     if (!query.exec("CREATE TABLE IF NOT EXISTS tasks (sequence INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, "

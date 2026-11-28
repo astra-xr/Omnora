@@ -2,6 +2,8 @@
 
 #include <QObject>
 #include "workerprocess.h"
+#include "workerprotocol.h"
+#include <QTimer>
 #include <QVariant>
 #include <functional>
 
@@ -29,6 +31,9 @@ private:
 
     const ConfigureProcess m_configureProcess;
     WorkerProcess m_catalogue;
+    WorkerProtocol::ReplyBuffer m_reply;
+    QTimer m_timeout;
     QVariantList m_tools;
     bool m_reloadPending = false;
+    bool m_timedOut = false;
 };

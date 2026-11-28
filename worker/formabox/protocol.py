@@ -1,9 +1,11 @@
 """Wire format shared by the worker CLI and its request handlers."""
 
+import errno
 import json
 
 
 PROTOCOL_VERSION = 1
+MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
 
 class InvalidRequest(ValueError):
@@ -29,6 +31,13 @@ def decode_request(source):
         raise InvalidRequest(str(error)) from error
 
 
+def read_request(stream):
+    source = stream.read(MAX_REQUEST_BYTES + 1)
+    if len(source) > MAX_REQUEST_BYTES:
+        raise InvalidRequest('工作请求超过 16 MiB')
+    return decode_request(source)
+
+
 def validate_request(request):
     if not isinstance(request, dict):
         raise InvalidRequest('工作请求必须为 JSON 对象')
@@ -42,6 +51,11 @@ def emit(event, **fields):
 
 
 def error_code(error):
+    if isinstance(error, OSError) and (
+        error.errno in {errno.ENOSPC, getattr(errno, 'EDQUOT', -1)} or
+        getattr(error, 'winerror', None) in {39, 112}
+    ):
+        return 'insufficient_space'
     codes = (
         (UnsupportedProtocol, 'unsupported_protocol'),
         (InvalidRequest, 'invalid_request'),

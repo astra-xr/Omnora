@@ -255,8 +255,13 @@ def invoke(id,inputs,params,ctx):
     if not results:
         raise ValueError('没有可处理的文件')
     for p in results:
-        if not p.is_relative_to(ctx.root) or path_is_link(p) or not (p.is_file() or p.is_dir()):
+        if p == ctx.root or not p.is_relative_to(ctx.root) or not (p.is_file() or p.is_dir()):
             raise RuntimeError('无效输出')
+        current = ctx.root
+        for part in p.relative_to(ctx.root).parts:
+            current /= part
+            if part == '..' or path_is_link(current):
+                raise RuntimeError('无效输出')
     return results
 
 def execute(req,progress=emit):

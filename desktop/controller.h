@@ -112,6 +112,7 @@ private:
  bool saveEngines = false;
  void finishEngineCheck(const QJsonValue &result, QString error);
  void finishJob(QVariantMap values);
+ void readWorkerOutput(bool finished = false);
  bool storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight);
  void reportHistoryError(const QString &error);
  void enqueue(QJsonObject request, QString title, int existing = -1);

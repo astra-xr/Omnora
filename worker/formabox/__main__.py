@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 from .core import TOOLS, execute, Cancelled, find_executable
-from .protocol import PROTOCOL_VERSION, decode_request, diagnostic_type, emit, error_code, validate_request
+from .protocol import PROTOCOL_VERSION, diagnostic_type, emit, error_code, read_request, validate_request
 from . import imageops,pdfops,mediaops,fileops,textops,privacyops
 from . import studio_files, studio_images, studio_media, studio_pdf, studio_speech
 
@@ -22,6 +22,8 @@ def engine_availability():
     }
 
 def error_message(error, request):
+    if error_code(error) == 'insufficient_space':
+        return '磁盘空间不足或已达到配额，释放空间后可重试'
     message=str(error)
     if not isinstance(request,dict):
         return message
@@ -60,7 +62,7 @@ def main():
         request = None
         try:
             if args.command != 'check-engines':
-                request = decode_request(sys.stdin.buffer.read())
+                request = read_request(sys.stdin.buffer)
                 validate_request(request)
             if args.command == 'preview-pdf':
                 from .pdfworkbench import preview_pages
@@ -91,8 +93,11 @@ def main():
         return 0
     req=None
     try:
-        source=sys.stdin.buffer.read() if args.request=='-' else Path(args.request).read_bytes()
-        req=decode_request(source)
+        if args.request == '-':
+            req = read_request(sys.stdin.buffer)
+        else:
+            with Path(args.request).open('rb') as source:
+                req = read_request(source)
         emit('result',**execute(req))
         return 0
     except Cancelled as error:

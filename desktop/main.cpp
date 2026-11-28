@@ -23,6 +23,8 @@
 #include <QSqlQuery>
 #include <QTimer>
 #include <functional>
+#include <barrier>
+#include <thread>
 #include "controller.h"
 #include "workerprotocol.h"
 #ifdef Q_OS_WIN
@@ -717,7 +719,11 @@ static bool verifyTaskEventMigration(const QString &directory)
 static bool verifyTaskArtifacts(const QString &directory)
 {
     const QDir root(directory);
-    const auto output = root.filePath("output");
+    auto output = root.filePath("输出");
+#ifdef Q_OS_WIN
+    while (output.size() < 222)
+        output += '/' + QStringLiteral("含空格的长路径 测试目录");
+#endif
     const auto source = root.filePath("source.png");
     const auto legacy = root.filePath("旧图片.png");
     const auto legacyId = TaskStore::newId();
@@ -759,6 +765,21 @@ static bool verifyTaskArtifacts(const QString &directory)
             query.addBindValue(snapshot.value("state"));
             return query.exec();
         }))
+        return false;
+
+    std::barrier startMigration(3);
+    bool migrated[2]{};
+    auto migrate = [&](int index) {
+        startMigration.arrive_and_wait();
+        TaskStore store(directory);
+        migrated[index] = store.available() && store.load().size() == 1;
+    };
+    std::jthread first(migrate, 0);
+    std::jthread second(migrate, 1);
+    startMigration.arrive_and_wait();
+    first.join();
+    second.join();
+    if (!migrated[0] || !migrated[1])
         return false;
 
     QString taskId;

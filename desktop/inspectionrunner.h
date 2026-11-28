@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include "workerprocess.h"
+#include "workerprotocol.h"
 #include <QTimer>
 #include <QVariant>
 #include <functional>
@@ -30,6 +31,7 @@ private:
 
     const ConfigureProcess m_configureProcess;
     WorkerProcess m_process;
+    WorkerProtocol::ReplyBuffer m_reply;
     QTimer m_timeout;
     QString m_command;
     QJsonObject m_request;

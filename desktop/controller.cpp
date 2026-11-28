@@ -67,7 +67,7 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
   worker.write(QJsonDocument(activeRequest).toJson(QJsonDocument::Compact));
   worker.closeWriteChannel();
  });
- connect(&worker,&QProcess::readyReadStandardOutput,this,[this]{buffer+=worker.readAllStandardOutput();int n;while((n=buffer.indexOf('\n'))>=0){auto line=buffer.left(n);buffer.remove(0,n+1);processLine(line);}});
+ connect(&worker, &QProcess::readyReadStandardOutput, this, [this] { readWorkerOutput(); });
  connect(&worker,&QProcess::readyReadStandardError,this,[this]{worker.readAllStandardError();});
  connect(&worker,&QProcess::finished,this,&Controller::finalize);
  cancelDeadline.setSingleShot(true);
@@ -415,6 +415,30 @@ void Controller::startNext(){
  worker.setArguments({"-B","-m","formabox","run","--request","-"});
  worker.startManaged();
 }
+void Controller::readWorkerOutput(bool finished) {
+ const auto chunk = worker.readAllStandardOutput();
+ if (active < 0 || !protocolError.isEmpty()) return;
+ buffer += chunk;
+ qsizetype start = 0;
+ for (auto newline = buffer.indexOf('\n'); newline >= 0; newline = buffer.indexOf('\n', start)) {
+  if (newline - start > WorkerProtocol::replyLimit) {
+   protocolError = QStringLiteral("工作进程消息超过 16 MiB");
+   break;
+  }
+  processLine(buffer.mid(start, newline - start));
+  start = newline + 1;
+  if (!protocolError.isEmpty()) break;
+ }
+ buffer.remove(0, start);
+ if (buffer.size() > WorkerProtocol::replyLimit)
+  protocolError = QStringLiteral("工作进程消息超过 16 MiB");
+ if (!protocolError.isEmpty()) {
+  buffer.clear();
+  if (!finished) worker.killTree();
+ } else if (finished) {
+  processLine(std::exchange(buffer, {}));
+ }
+}
 void Controller::processLine(QByteArray line){
  if(active<0||!protocolError.isEmpty()||line.trimmed().isEmpty())return;
  const auto document=QJsonDocument::fromJson(line);
@@ -441,8 +465,7 @@ void Controller::processLine(QByteArray line){
 }
 void Controller::finalize(int code,QProcess::ExitStatus exitStatus){
  if(active<0)return;
- buffer+=worker.readAllStandardOutput();
- for(const auto &line:buffer.split('\n'))processLine(line);
+ readWorkerOutput(true);
  const auto event=outcome.value("event").toString();
  if (!protocolError.isEmpty() || exitStatus != QProcess::NormalExit || code != 0 || event != "result") {
   const auto receipt = CommittedOutput::read(m_jobs.at(active).toMap());
@@ -455,20 +478,24 @@ void Controller::finalize(int code,QProcess::ExitStatus exitStatus){
   finishJob({{"state","已取消"},{"message","取消等待超时，已终止工作进程"},{"errorCode","cancel_timeout"}});
   return;
  }
+ if(!protocolError.isEmpty()){
+  finishJob({{"state","失败"},{"message",protocolError},{"errorCode","protocol_error"}});
+  return;
+ }
  if(exitStatus==QProcess::CrashExit){
   finishJob({{"state","失败"},{"message",QStringLiteral("工作进程崩溃（退出码 %1）").arg(code)},
              {"errorCode","process_crashed"}});
   return;
  }
- if(!protocolError.isEmpty()){
-  finishJob({{"state","失败"},{"message",protocolError},{"errorCode","protocol_error"}});
-  return;
- }
  if(exitStatus==QProcess::NormalExit){
   if(event=="result"&&code==0){
    const QFileInfo directory(outcome.value("directory").toString());
+   auto requestedPath = QDir::fromNativeSeparators(activeRequest.value("output").toString());
+   if (requestedPath == "~" || requestedPath.startsWith("~/"))
+    requestedPath.replace(0, 1, QDir::homePath());
+   const QFileInfo requestedOutput(QDir(requestedPath).absolutePath());
    const auto files=outcome.value("files").toArray();
-   bool valid=directory.isDir()&&directory.isAbsolute()&&!files.isEmpty();
+   bool valid=directory.isDir()&&isTaskOutput(requestedOutput,directory)&&!files.isEmpty();
    const auto details = outcome.value("details").toArray();
    QVariantList outputs;
    for (qsizetype index = 0; valid && index < files.size(); ++index) {

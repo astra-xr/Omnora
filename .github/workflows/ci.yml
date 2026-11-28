@@ -74,6 +74,9 @@ jobs:
           if ((Get-Item -LiteralPath $setup).VersionInfo.ProductName -ne '万象（Omnora）') {
               throw 'Installer metadata does not match the application name'
           }
+      - name: Verify Windows OCR isolation
+        shell: pwsh
+        run: ./scripts/test-windows-ocr-sandbox.ps1 -Sandbox build/desktop-check/dist/OmnoraOcrSandbox.exe
       - uses: actions/upload-artifact@v4
         with:
           name: omnora-windows-executables

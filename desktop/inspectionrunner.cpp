@@ -18,6 +18,13 @@ InspectionRunner::InspectionRunner(ConfigureProcess configureProcess)
         m_process.closeWriteChannel();
     });
     connect(&m_process, &QProcess::finished, this, &InspectionRunner::finish);
+    const auto read = [this] {
+        m_reply.drain(m_process);
+        if (m_reply.exceeded)
+            m_process.killTree();
+    };
+    connect(&m_process, &QProcess::readyReadStandardOutput, this, read);
+    connect(&m_process, &QProcess::readyReadStandardError, this, read);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
             finish(-1, QProcess::CrashExit);
@@ -48,6 +55,7 @@ void InspectionRunner::start(const QString &command, int timeout, const QJsonObj
     if (!m_request.isEmpty())
         m_request.insert(WorkerProtocol::versionField, WorkerProtocol::version);
     m_timedOut = false;
+    m_reply = {};
     m_configureProcess(m_process, overrides);
     m_process.setArguments({"-B", "-m", "formabox", command});
     emit busyChanged();
@@ -60,12 +68,15 @@ void InspectionRunner::finish(int code, QProcess::ExitStatus status)
     if (!busy())
         return;
     m_timeout.stop();
-    const auto reply = QJsonDocument::fromJson(m_process.readAllStandardOutput()).object();
-    const auto diagnostics = QString::fromUtf8(m_process.readAllStandardError()).trimmed();
+    m_reply.drain(m_process);
+    const auto reply = QJsonDocument::fromJson(m_reply.output).object();
+    const auto diagnostics = QString::fromUtf8(m_reply.error).trimmed();
     const auto result = reply.value("result");
     auto error = reply.value("error").toString();
     if (m_timedOut)
         error = QStringLiteral("操作超时");
+    else if (m_reply.exceeded)
+        error = QStringLiteral("工作进程消息超过 16 MiB");
     else if (code == -1 && m_process.state() == QProcess::NotRunning && reply.isEmpty())
         error = m_process.errorString();
     else if (!WorkerProtocol::supportsVersion(reply))
@@ -75,6 +86,7 @@ void InspectionRunner::finish(int code, QProcess::ExitStatus status)
 
     const auto command = std::exchange(m_command, {});
     const auto request = std::exchange(m_request, {});
+    m_reply = {};
     emit finished(command, request, result, error);
     if (!busy())
         emit busyChanged();

@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -169,11 +170,23 @@ public:
 
     void recover()
     {
-        if (kind(staging) == Kind::Missing)
+        const auto state = kind(staging);
+        if (state == Kind::Missing)
             return;
-        if (kind(staging) == Kind::Directory && fs::is_empty(staging)) {
-            fs::remove(staging);
-            return;
+        if (state == Kind::Directory && kind(staging / "owner") == Kind::Missing) {
+            // Preparing the staging directory can be interrupted before the first rename.
+            // Only an empty directory or the first temporary marker can be left by that step.
+            const auto partial = staging / "owner.tmp";
+            auto entries = fs::directory_iterator(staging);
+            const auto end = fs::directory_iterator();
+            const bool onlyPartial = entries != end && entries->path() == partial && ++entries == end;
+            if (onlyPartial && kind(partial) == Kind::File && fs::file_size(partial) < sizeof(ownership) &&
+                std::string_view(ownership).starts_with(read(partial)))
+                fs::remove(partial);
+            if (fs::is_empty(staging)) {
+                fs::remove(staging);
+                return;
+            }
         }
         checkStage();
         if (kind(staging / "accepted") == Kind::Missing && kind(staging / "files") == Kind::File) {

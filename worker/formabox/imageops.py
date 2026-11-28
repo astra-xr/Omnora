@@ -138,7 +138,24 @@ def grid(ctx,inputs,p):
     return [output]
 
 def run_tesseract(ctx, engine, *args, **options):
-    configured = os.environ.get('TESSDATA_PREFIX') if engine != bundled_engine('tesseract') else None
+    bundled = engine == bundled_engine('tesseract')
+    package = Path(__file__).resolve().parents[2]
+    if bundled and (package / 'python' / 'python.exe').is_file():
+        sandbox = package / 'OmnoraOcrSandbox.exe'
+        if not sandbox.is_file():
+            raise MissingDependency('缺少内置 OCR 隔离组件，请重新安装万象')
+        runtime = checked_path(str(Path(engine).parent))
+        data = checked_path(str(runtime / 'tessdata'))
+        with tempfile.TemporaryDirectory(prefix='omnora-ocr-') as folder:
+            stage = Path(folder)
+            (stage / 'tessdata').mkdir()
+            libraries = list(runtime.glob('*.dll'))
+            language_files = [*data.glob('*.traineddata'), *data.glob('*.ttf')]
+            for source in [runtime / 'tesseract.exe', *libraries, *language_files]:
+                destination = stage if source.parent == runtime else stage / 'tessdata'
+                copy_file(ctx, checked_path(str(source)), destination / source.name)
+            return ctx.run([sandbox, *args, '--tessdata-dir', 'tessdata'], cwd=stage, **options)
+    configured = os.environ.get('TESSDATA_PREFIX') if not bundled else None
     data = Path(configured) if configured else Path(engine).parent / 'tessdata'
     if data.is_dir():
         # Some Windows builds read arguments through the ANSI code page. The
