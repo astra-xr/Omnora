@@ -105,6 +105,8 @@ int probe(const wchar_t *marker, const wchar_t *port)
     Handle local{CreateFileW(L"probe-write.txt", GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr)};
     if (local.value != INVALID_HANDLE_VALUE || GetLastError() != ERROR_ACCESS_DENIED)
         return 3;
+    std::puts("OCR token, private file denial and read-only access verified.");
+    std::fflush(stdout);
 
     WSADATA data{};
     if (WSAStartup(MAKEWORD(2, 2), &data))
@@ -112,21 +114,37 @@ int probe(const wchar_t *marker, const wchar_t *port)
     const SOCKET connection = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (connection == INVALID_SOCKET)
         return WSAGetLastError() == WSAEACCES ? 0 : 5;
+    u_long nonblocking = 1;
+    if (ioctlsocket(connection, FIONBIO, &nonblocking))
+        return 5;
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     address.sin_port = htons(static_cast<unsigned short>(wcstoul(port, nullptr, 10)));
-    const int connected = connect(connection, reinterpret_cast<sockaddr *>(&address), sizeof(address));
+    const int result = connect(connection, reinterpret_cast<sockaddr *>(&address), sizeof(address));
     const int error = WSAGetLastError();
+    bool blocked = result == SOCKET_ERROR && error == WSAEACCES;
+    if (result == SOCKET_ERROR && error == WSAEWOULDBLOCK) {
+        fd_set ready, failed;
+        FD_ZERO(&ready);
+        FD_ZERO(&failed);
+        FD_SET(connection, &ready);
+        FD_SET(connection, &failed);
+        timeval timeout{3, 0};
+        const int wait = select(0, nullptr, &ready, &failed, &timeout);
+        // WFP can deny or silently filter the connection, depending on policy.
+        blocked = wait == 0 || (wait > 0 && FD_ISSET(connection, &failed));
+    }
     closesocket(connection);
     WSACleanup();
-    return connected == SOCKET_ERROR && error == WSAEACCES ? 0 : 6;
+    return blocked ? 0 : 6;
 }
 
 } // namespace
 
 int wmain(int argc, wchar_t **argv)
 {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     if (argc == 4 && std::wstring(argv[1]) == L"--probe-child")
         return probe(argv[2], argv[3]);
 

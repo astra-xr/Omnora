@@ -26,13 +26,15 @@ try {
     }
     $probe = Start-Process -FilePath $binary -ArgumentList "--probe `"$marker`" $port" `
         -WorkingDirectory $workspace -RedirectStandardInput $inputFile `
-        -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-    if (!$probe.WaitForExit(15000)) {
+        -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru
+    if (!$probe.WaitForExit(25000)) {
         $probe.Kill()
+        $probe.WaitForExit()
+        Get-Content -LiteralPath $out, $err
         throw 'OCR isolation probe timed out.'
     }
     if ($probe.ExitCode) {
-        Get-Content -LiteralPath $err
+        Get-Content -LiteralPath $out, $err
         throw "OCR isolation probe failed with code $($probe.ExitCode)."
     }
     Write-Host 'Windows OCR probe verified AppContainer token, inaccessible private file, read-only runtime and denied loopback.'
