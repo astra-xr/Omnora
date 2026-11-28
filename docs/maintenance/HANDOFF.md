@@ -37,6 +37,7 @@ $test.ExitCode
 | 工具清单、引擎探测与预览 | [toolregistry.cpp](../../desktop/toolregistry.cpp) · [engineregistry.cpp](../../desktop/engineregistry.cpp) · [previewservice.cpp](../../desktop/previewservice.cpp) · [tools-manifest.json](../tools-manifest.json) |
 | 任务历史与文件提交恢复 | [taskstore.cpp](../../desktop/taskstore.cpp) · [committedoutput.cpp](../../desktop/committedoutput.cpp) · [core.py](../../worker/formabox/core.py) |
 | 文件处理协议与回归 | [worker/formabox](../../worker/formabox) · [协议说明](../ARCHITECTURE.md) · [tests](../../tests) |
+| 内置 OCR 隔离 | [ocrsandbox_win.cpp](../../desktop/ocrsandbox_win.cpp) · [Windows 隔离验收](../../scripts/test-windows-ocr-sandbox.ps1) · [安全边界](../SECURITY.md) |
 | Windows 安装与发布 | [installer.nsi](../../packaging/windows/installer.nsi) · [打包脚本](../../scripts/package-windows.ps1) · [安装包验收脚本](../../scripts/test-windows-installer.ps1) · [发布流水线](../../.github/workflows/release-windows.yml) |
 
 ## 换 AI 时先对齐范围
@@ -47,4 +48,4 @@ $test.ExitCode
 
 源码相同版本可从标签检出。任务历史位于本机 `%LOCALAPPDATA%\Omnora\tasks.sqlite`，用户偏好也保存在本机。需要迁移私人数据时，在两台设备之间单独备份。提交到 GitHub 的测试资料应使用公开素材或合成样本。
 
-发布前对齐 CMake 项目版本、worker 模块与包版本、README 和发行说明。发布工作流允许手动触发，主分支改动 `packaging/windows/release-notes.md` 也会触发。它会构建并测试安装包，再发布预览版。发版前先确认用户授权及标签是否已存在。[第三方依赖与分发](../DEPENDENCIES.md)
+发布前对齐 CMake 项目版本、worker 模块与包版本、README 和发行说明。发布工作流可在主分支手动触发，修改 `packaging/windows/release-notes.md` 也会触发。它先构建和验证全新安装，再用三个已发布的安装包并行验证升级回滚。最后校验安装包摘要并发布 Release。更新 FFmpeg 或 Whisper 模型时，同步更新发布工作流里的对应下载地址与摘要。发版前确认用户授权及标签是否存在。[第三方依赖与分发](../DEPENDENCIES.md)

@@ -8,7 +8,7 @@
 
 ## 下载安装
 
-1. 打开 [GitHub Releases](https://github.com/astra-xr/Omnora/releases)，下载 `Omnora-1.0.0-Windows-x64-Full-Setup.exe`。安装包通过 Windows 验收后发布，进度见[维护记录](docs/maintenance/STATUS.md)。
+1. 在 [v1.0.0 Release](https://github.com/astra-xr/Omnora/releases/tag/v1.0.0) 下载 [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v1.0.0/Omnora-1.0.0-Windows-x64-Full-Setup.exe)。
 2. 关闭正在运行的万象，再运行中文安装向导。升级时沿用当前安装目录，设置、预设和任务历史继续保存在原位置。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。
 3. 安装完成后，从桌面或开始菜单打开「万象」。卸载入口在 Windows「设置 → 应用」。
 
