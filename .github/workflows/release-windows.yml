@@ -6,17 +6,17 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: formabox-release-windows
   cancel-in-progress: ${{ contains(github.event.head_commit.message, '[supersede release]') }}
 
 jobs:
-  release:
+  build:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
-    timeout-minutes: 75
+    timeout-minutes: 65
     defaults:
       run:
         shell: pwsh
@@ -68,23 +68,6 @@ jobs:
           $env:FORMABOX_TEST_AUDIO = (Resolve-Path 'build/engine-sources/speech-test.wav').Path
           $env:FORMABOX_TEST_MODEL = (Resolve-Path 'build/engine-sources/Whisper-Multilingual-Tiny.bin').Path
           ./scripts/test-windows-installer.ps1 -Setup $setup.FullName -ExpectBundledEngines
-      - name: Verify upgrades and rollback from 0.9.0 and 0.9.3
-        run: |
-          $setup = (Get-ChildItem build/installers -Filter '*-Full-Setup.exe' -File).FullName
-          $fixtures = New-Item -ItemType Directory -Force -Path build/upgrade-fixtures
-          $legacy = @{
-            '0.9.0' = @('FormaBox-0.9.0-Windows-x64-Full-Setup.exe', '4a071286003863138fca327aaf6a88e77fedfbaab8c8ca581b1837b4f63ed4b1')
-            '0.9.3' = @('Omnora-0.9.3-Windows-x64-Full-Setup.exe', '15612f4b40298d56a88994cd3bc08c394104fd8115de59e93852113430b4f1a9')
-          }
-          foreach ($version in @('0.9.0','0.9.3')) {
-            $name, $digest = $legacy[$version]
-            $previous = Join-Path $fixtures.FullName $name
-            curl.exe --fail --location --retry 3 --output $previous "https://github.com/astra-xr/Omnora/releases/download/v$version/$name"
-            if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $previous).Hash -ne $digest) {
-              throw "Invalid published installer fixture $version"
-            }
-            ./scripts/test-windows-upgrade.ps1 -Setup $setup -PreviousSetup $previous -PreviousVersion $version
-          }
       - name: Retain installer when validation fails
         if: failure()
         uses: actions/upload-artifact@v4
@@ -94,7 +77,89 @@ jobs:
           compression-level: 0
           retention-days: 3
           if-no-files-found: ignore
-      - name: Publish GitHub prerelease
+      - name: Upload the verified installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-installer
+          path: build/installers/*-Full-Setup.exe*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - name: Upload sources built on the runner
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-sources
+          path: build/engine-sources/Tesseract-Windows-Build-Sources.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  upgrade:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        previous: ['0.9.0', '0.9.3', '0.9.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release-installer
+          path: build/installers
+      - name: Verify upgrade and rollback
+        shell: pwsh
+        env:
+          PREVIOUS_VERSION: ${{ matrix.previous }}
+        run: |
+          $setup = (Get-ChildItem build/installers -Filter '*-Full-Setup.exe' -File).FullName
+          $fixtures = New-Item -ItemType Directory -Force -Path build/upgrade-fixtures
+          $legacy = @{
+            '0.9.0' = @('FormaBox-0.9.0-Windows-x64-Full-Setup.exe', '4a071286003863138fca327aaf6a88e77fedfbaab8c8ca581b1837b4f63ed4b1')
+            '0.9.3' = @('Omnora-0.9.3-Windows-x64-Full-Setup.exe', '15612f4b40298d56a88994cd3bc08c394104fd8115de59e93852113430b4f1a9')
+            '0.9.4' = @('Omnora-0.9.4-Windows-x64-Full-Setup.exe', '09e7b50f6fd03390430ff974075051761cfa68b96d93008c042fdc4405766bbc')
+          }
+          $version = $env:PREVIOUS_VERSION
+          $name, $digest = $legacy[$version]
+          $previous = Join-Path $fixtures.FullName $name
+          curl.exe --fail --location --retry 3 --output $previous "https://github.com/astra-xr/Omnora/releases/download/v$version/$name"
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $previous).Hash -ne $digest) {
+            throw "Invalid published installer fixture $version"
+          }
+          ./scripts/test-windows-upgrade.ps1 -Setup $setup -PreviousSetup $previous -PreviousVersion $version
+  publish:
+    needs: [build, upgrade]
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release-installer
+          path: build/installers
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release-sources
+          path: build/engine-sources
+      - name: Retrieve the unchanged FFmpeg sources and Whisper model
+        shell: pwsh
+        run: |
+          $assets = @{
+            'FFmpeg-Windows-Build-Sources.tar.gz' = '1999c647b7945d2fddd9ff303dcc133a7740ad1e791c257afa5e8a7211782686'
+            'FFmpeg-Windows-Dependency-Sources.tar' = 'f5375da5ffa4f85a7dac99108a2aa36d3030b8832b0008b6a453f747aa47fdbb'
+            'Whisper-Multilingual-Tiny.bin' = 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21'
+          }
+          foreach ($name in $assets.Keys) {
+            $file = Join-Path 'build/engine-sources' $name
+            curl.exe --fail --location --retry 3 --output $file "https://github.com/astra-xr/Omnora/releases/download/v0.9.4/$name"
+            if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $file).Hash -ne $assets[$name]) {
+              throw "Invalid release attachment $name"
+            }
+          }
+      - name: Publish GitHub Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -104,6 +169,10 @@ jobs:
           }
           $version = $Matches[1]
           $tag = "v$version"
+          $digest = (Get-Content -LiteralPath "$($setup.FullName).sha256" -Raw).Trim().Split(' ')[0]
+          if ((Get-FileHash -LiteralPath $setup.FullName).Hash -ne $digest) {
+            throw 'Release installer digest does not match the verified build.'
+          }
           gh release view $tag --json tagName
           if ($LASTEXITCODE -eq 0) { throw "$tag already exists. Bump the project version before publishing." }
           $sources = @(
@@ -112,6 +181,9 @@ jobs:
             'Tesseract-Windows-Build-Sources.tar.gz',
             'Whisper-Multilingual-Tiny.bin'
           ) | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path 'build/engine-sources' $_)).Path }
-          gh release create $tag $setup.FullName "$($setup.FullName).sha256" @sources --target $env:GITHUB_SHA --title "万象 Omnora $version · Windows 完整预览版" --notes-file packaging/windows/release-notes.md --prerelease --draft
+          $preview = ([version]$version).Major -eq 0
+          $title = if ($preview) { "万象 Omnora $version · Windows 完整预览版" } else { "万象 Omnora $version · Windows 完整版" }
+          $flags = if ($preview) { @('--prerelease') } else { @() }
+          gh release create $tag $setup.FullName "$($setup.FullName).sha256" @sources --target $env:GITHUB_SHA --title $title --notes-file packaging/windows/release-notes.md @flags --draft
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          gh release edit $tag --draft=false
+          if ($preview) { gh release edit $tag --draft=false } else { gh release edit $tag --draft=false --latest }

@@ -42,7 +42,12 @@ try {
     $env:PYTHONUTF8 = '1'
 
     $python = Join-Path $target 'python/python.exe'
+    $internalDocs = Get-ChildItem -LiteralPath $target -Recurse -File -Filter '*长期开发*.docx'
+    if ($internalDocs -or (Get-ChildItem -LiteralPath $target -Recurse -File -Filter 'omnora-development-plan.docx')) {
+        throw 'The development handbook must not be installed.'
+    }
     if ($ExpectBundledEngines) {
+        ./scripts/test-windows-ocr-sandbox.ps1 -Sandbox (Join-Path $target 'OmnoraOcrSandbox.exe')
         $json = & $python -X utf8 -B -m formabox check-engines
         if ($LASTEXITCODE) { throw 'Installed engine diagnostics failed' }
         $checks = ($json | ConvertFrom-Json).result
@@ -65,6 +70,19 @@ try {
         $path = Join-Path $testRoot $_
         Set-Content -LiteralPath $path -Value 'Send To fixture'
         $path
+    }
+    $junction = Join-Path $testRoot '输入重解析点'
+    $null = New-Item -Path $junction -ItemType Junction -Target $target
+    try {
+        & $python -c 'import sys; from formabox.core import checked_path; from pathlib import Path
+try:
+    checked_path(str(Path(sys.argv[1]) / "Omnora.exe"))
+except ValueError:
+    sys.exit(0)
+sys.exit("Windows junction was accepted")' $junction
+        if ($LASTEXITCODE) { throw 'A junction was accepted as a processing path.' }
+    } finally {
+        [IO.Directory]::Delete($junction)
     }
     $sendArguments = '--verify-send-to "{0}" "{1}"' -f $sentFiles[0], $sentFiles[1]
     $sendProcess = Start-Process -FilePath $sendToShortcut -ArgumentList $sendArguments -WindowStyle Hidden -PassThru

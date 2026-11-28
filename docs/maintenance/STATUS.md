@@ -1,6 +1,6 @@
 # 当前进度
 
-最近核对于 **2026-11-28**。已公开发布 **v0.9.4 Windows x64 完整预览版**。0.9.3 的进程管理已收尾，0.9.4 的安装升级已验收。下一步是 1.0 稳定核心。[Release](https://github.com/astra-xr/Omnora/releases/tag/v0.9.4) · [发布验收](https://github.com/astra-xr/Omnora/actions/runs/46137967497)
+最近核对于 **2026-11-28**。**1.0.0 正在进行发布验收**。1.0.0 发布前可从 [v0.9.4](https://github.com/astra-xr/Omnora/releases/tag/v0.9.4) 下载上一版。[发布列表](https://github.com/astra-xr/Omnora/releases) · [测试记录](../TESTING.md)
 
 | 阶段 | 状态 | 已有成果与缺口 |
 | --- | --- | --- |
@@ -9,10 +9,11 @@
 | 0.9.3 文件提交恢复 | 已发布 | 常规任务异常退出后，可通过回执把已提交且校验通过的产物补回历史。尚在暂存或校验失败的产物维持中断状态。 |
 | 0.9.3 进程管理 | 已纳入 v0.9.4 | Windows Job Object 回收各工作进程的子进程树。任务记录启动失败、取消超时、引擎超时与崩溃。 |
 | 0.9.4 安装升级 | 已发布 | 支持覆盖升级、失败回滚、再次运行恢复与本地安装日志。已验证从 0.9.0 和 0.9.3 覆盖升级。 |
+| 1.0.0 稳定核心 | 发布验收 | 任务迁移、进程和文件事务回归完成本地验证。独立 Windows 环境负责内置 OCR 隔离、安装向导及 0.9.0、0.9.3、0.9.4 的真实安装包升级回滚。 |
 
 ## 已核对的验收
 
-- 本机 Windows x64 编译并运行 `Omnora.exe --verify-runtime`，退出码为 0。73 项 pytest 通过，逐工具实跑为 79 项通过、0 项阻塞、0 项失败。
+- 1.0.0 本机 Windows x64 构建中，`Omnora.exe --verify-runtime` 退出码为 0。完整包的 OCR 隔离与同一套 79 项工具进入发布验收。
 - 0.9.3 的发布流程用实际完整安装包验证了中文安装路径、桌面启动、两个「发送到」快捷动作、内置引擎和 79 项工具实跑，以及卸载后保留样本用户文件。[发布验收](https://github.com/astra-xr/Omnora/actions/runs/46129440414) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/46129440380) · [详细测试记录](../TESTING.md)
 
-按[下一步](NEXT.md)启动 1.0 稳定核心验收。
+1.0.0 的正式验收见[下一步](NEXT.md)。

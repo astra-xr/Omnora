@@ -2,13 +2,13 @@
 
 万象是一个免费、开源的 Windows 文件工具箱。可以在一个界面里做图片转换与压缩、PDF 合并与拆分、文本整理、批量文件处理，也可以把操作串成工作流。文件在本机处理，无需注册账号。
 
-**当前版本为 0.9.4（Windows 完整预览版）。** 支持 64 位 Windows 10（1809 及以上）和 Windows 11。
+**万象 1.0.0 · Windows x64 完整版**。支持 64 位 Windows 10（1809 及以上）和 Windows 11。
 
-0.9.4 支持在原安装目录覆盖升级。新版启动校验通过后才确认安装，替换失败时恢复旧程序文件。任务取消超时或退出时，会回收该任务所属的 Windows 工作进程及子进程。
+1.0.0 保留 79 项工具，改进任务数据库迁移、长路径工作流、磁盘空间不足提示与安装事务恢复。Windows 完整包内置 OCR 使用独立的 AppContainer，提升图片文字识别和扫描 PDF OCR 的隔离。覆盖升级时沿用原安装目录，替换失败时恢复旧程序文件。
 
 ## 下载安装
 
-1. 在 [GitHub Release](https://github.com/astra-xr/Omnora/releases/tag/v0.9.4) 下载 [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v0.9.4/Omnora-0.9.4-Windows-x64-Full-Setup.exe)。
+1. 打开 [GitHub Releases](https://github.com/astra-xr/Omnora/releases)，下载 `Omnora-1.0.0-Windows-x64-Full-Setup.exe`。安装包通过 Windows 验收后发布，进度见[维护记录](docs/maintenance/STATUS.md)。
 2. 关闭正在运行的万象，再运行中文安装向导。升级时沿用当前安装目录，设置、预设和任务历史继续保存在原位置。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。
 3. 安装完成后，从桌面或开始菜单打开「万象」。卸载入口在 Windows「设置 → 应用」。
 
@@ -98,6 +98,6 @@ python tests/smoke_tools.py
 
 ## 产品与安全边界
 
-当前为独立进程，不等同于 OS 安全沙箱。处理不可信文件前仍需建立 OS 级隔离、文件与网络权限控制和安全更新机制。高级 AI、复杂 PDF 编辑、无损多帧处理、完整 Office 互转、右键扩展及真正的跨平台发布均尚未完成。不要将这个包宣传为安全审计通过或生产级稳定版。
+Windows 完整包的 Tesseract 进程使用无网络能力的 AppContainer。Python 解析器及其他外部引擎仍使用任务进程隔离和各自的输入校验。适用范围见[安全边界](docs/SECURITY.md)。
 
 项目源码采用 [MIT 许可](LICENSE)。第三方组件的版本与许可见[安装包依赖说明](docs/DEPENDENCIES.md)。

@@ -1,5 +1,17 @@
 # 实际测试记录
 
+## 1.0.0 · Windows 构建和发布验收
+
+0.9.4 基线使用现有本地依赖运行 73 项 pytest，全部通过。`build-windows.ps1 -TestOnly` 的离线依赖安装缺少 setuptools wheel，随后使用项目已有虚拟环境直接运行 pytest。
+
+1.0.0 使用 Windows x64、MSVC 2022 和 Qt 6.8.3 编译。项目目录的 `Omnora.exe --verify-install` 和 `Omnora.exe --verify-runtime` 均返回 0。使用 `package-windows.ps1 -PrepareOnly` 准备完整打包目录，清除引擎路径覆盖并使用随包 Python 后，两项桌面自检也均返回 0。
+
+`python -m pytest -q -ra tests` 通过 78 项，覆盖超限请求、模拟 ENOSPC 后清理和重试、实际子进程超时回收以及超过 260 字符的中文两步工作流。修复了 LibreOffice 退出后暂存配置仍被短暂占用导致两项转换用例失败的问题。启用 OCR 隔离前，完整打包目录内的 Python 和四种引擎实跑 79 项工具，0 项失败，0 项阻塞。桌面自检覆盖两个 SQLite 连接并发迁移同一个旧库，以及长路径产物的记录和重新打开。
+
+在独立目录调用 Windows 安装事务程序，验证首个事务标记写入中断、拒绝清理不归属万象的目录、文件锁导致部分替换、回滚、重试和用户文件保留。读取本机已存在的系统重解析点，确认 worker 拒绝该路径。当前执行环境禁止创建新的 junction，未运行自建 junction 的专项验收。
+
+本机 `makensis.exe /VERSION` 返回 Windows「无效的系统 DLL 重定位」错误，本地终端自身也在 AppContainer 内。正式验收由独立 Windows 运行器执行。安装测试检查 OCR 的令牌、文件权限和本地网络阻断、重解析点拒绝、79 项实际工具运行以及不包含维护 Word 文档。发布以安装、卸载和三个旧版本的升级回滚全部通过为条件。
+
 ## 0.9.4 · 进程回收与覆盖升级
 
 本机 Windows x64 使用 Qt 6.8.3 和 MSVC 2022 编译。覆盖项目目录启动入口后，`Omnora.exe --verify-install` 和 `Omnora.exe --verify-runtime` 均返回 0。桌面回归包含真实 Python 子进程的强制终止、自然退出、析构回收和多进程组隔离测试。73 项 pytest 通过。安装事务在含中文和空格的样本目录模拟文件锁，确认部分替换失败后恢复原文件，解除锁定后可重试，并保留用户文件。

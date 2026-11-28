@@ -1,10 +1,10 @@
-## 万象 0.9.4
+## 万象 1.0.0
 
-- **覆盖升级**。关闭万象后运行安装包即可沿原目录升级。安装器先暂存新文件、备份被替换的组件，再验证新版能启动。失败时恢复旧文件，中断后可以重新运行安装器恢复。设置、预设、任务历史和用户文件保存在原处。
-- **进程回收**。Windows 上的任务、预览及引擎探测使用独立进程组。任务先尝试协作取消，超过 5 秒再终止该组。任务历史区分启动失败、取消超时、引擎超时和进程崩溃。
-- **安装日志**。安装、启动验证和回滚阶段记录在 `%LOCALAPPDATA%\Omnora\installer.log`。
+- **稳定核心与 79 项工具**。修复任务数据库并发迁移、长路径下的工作流产物登记、Office 临时配置清理和安装事务中断恢复。磁盘空间不足会报告原因，清理空间后可重试。
+- **内置 OCR 隔离**。Tesseract 在无网络能力的 Windows AppContainer 中处理图像，使用只读运行副本。Windows 隔离验收和各工具的处理边界见[安全说明](https://github.com/astra-xr/Omnora/blob/v1.0.0/docs/SECURITY.md)。
+- **覆盖升级**。关闭万象后在原目录运行安装包。启动校验失败会回滚，任务历史、设置和个人文件可继续使用。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。
 
-下载 `Omnora-0.9.4-Windows-x64-Full-Setup.exe`，双击进入中文安装向导。支持 Windows 10（1809 及以上）和 Windows 11 x64。可使用同页的 SHA-256 校验文件核对下载。
+下载 `Omnora-1.0.0-Windows-x64-Full-Setup.exe`，双击进入中文安装向导。支持 Windows 10（1809 及以上）和 Windows 11 x64。可使用同页的 SHA-256 校验文件核对下载。
 
 完整安装包内置 Qt、Python、FFmpeg、Tesseract（含英文和简体中文语言包）、LibreOffice 及 whisper.cpp。语音转写的模型约 75 MiB，首次使用可勾选下载，之后可离线运行。音视频文件在本机处理。
 
