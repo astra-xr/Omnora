@@ -4,18 +4,21 @@ from PIL import Image, ImageOps, ImageDraw, ImageFont
 from .core import *
 FORMATS={'jpg':'JPEG','jpeg':'JPEG','png':'PNG','webp':'WEBP','avif':'AVIF','bmp':'BMP','tiff':'TIFF','ico':'ICO'}
 
-def load(path):
+def open_image(path):
     if path.suffix.lower() in ('.heic','.heif'):
         try:
             from pillow_heif import register_heif_opener
             register_heif_opener()
         except ImportError: raise RuntimeError('HEIC 输入需要 pillow-heif') from None
-    with Image.open(path) as im:
+    return Image.open(path)
+
+def load(path):
+    with open_image(path) as im:
         if getattr(im,'n_frames',1)>1: raise ValueError('此图片含多帧，请先拆分；不静默丢弃帧')
         if im.width*im.height>80_000_000: raise ValueError('图片像素数过大')
         return ImageOps.exif_transpose(im)
 
-def encode(im,fmt,q):
+def encode(im,fmt,q,*,icc_profile=None):
     if fmt=='JPEG':
         if 'A' in im.getbands() or 'transparency' in im.info:
             rgba=im.convert('RGBA'); base=Image.new('RGB',rgba.size,'white'); base.paste(rgba,mask=rgba.getchannel('A')); im=base
@@ -24,7 +27,36 @@ def encode(im,fmt,q):
     elif fmt in ('PNG','ICO') and im.mode in ('CMYK','YCbCr','LAB','HSV','F'):
         im=im.convert('RGB')
     data=BytesIO(); options={'quality':q} if fmt in ('JPEG','WEBP','AVIF') else {'optimize':True} if fmt=='PNG' else {}
+    if icc_profile is not None:
+        options['icc_profile'] = icc_profile
     im.save(data,format=fmt,**options); return data.getvalue()
+
+def compressed_image(ctx, im, fmt, quality, target, *, icc_profile=None):
+    data = encode(im, fmt, quality, icc_profile=icc_profile)
+    for _ in range(30):
+        if not target or len(data) <= target:
+            return data
+        if fmt != 'PNG':
+            # Every accepted candidate is measured. File size is not strictly monotone.
+            low, high, best = 1, quality, None
+            while low <= high:
+                ctx.check()
+                middle = (low + high) // 2
+                candidate = encode(im, fmt, middle, icc_profile=icc_profile)
+                if len(candidate) <= target:
+                    best, low = candidate, middle + 1
+                else:
+                    high = middle - 1
+            if best is not None:
+                return best
+        if im.size == (1, 1):
+            break
+        ctx.check()
+        im = im.resize((max(1, int(im.width * .8)), max(1, int(im.height * .8))), Image.Resampling.LANCZOS)
+        data = encode(im, fmt, quality, icc_profile=icc_profile)
+    if len(data) <= target:
+        return data
+    raise ValueError('无法达到指定大小')
 
 def each(ctx,inputs,fn):
     out=[]
@@ -51,24 +83,11 @@ def convert(ctx,inputs,p):
 def compress(ctx,inputs,p):
     ext=choice(p,'format',('jpg','webp','png','avif')); fmt=FORMATS[ext]; q=integer(p,'quality',1,100); target=integer(p,'target_kib',0,10**7)*1024
     def one(f,i):
-        im=load(f); data=encode(im,fmt,q)
-        if target and len(data)>target:
-            for _ in range(30):
-                ctx.check()
-                if fmt!='PNG':
-                    # Size is not strictly monotone; every accepted candidate is measured.
-                    low,high=1,q; best=None
-                    while low<=high:
-                        ctx.check()
-                        mid=(low+high)//2; test=encode(im,fmt,mid)
-                        if len(test)<=target: best=test; low=mid+1
-                        else: high=mid-1
-                    if best is not None: data=best; break
-                elif len(data)<=target: break
-                if im.width==1 and im.height==1: break
-                im=im.resize((max(1,int(im.width*.8)),max(1,int(im.height*.8))),Image.Resampling.LANCZOS); data=encode(im,fmt,q)
-                if len(data)<=target: break
-            if len(data)>target: raise ValueError(f'{f.name}: 无法达到指定大小')
+        with load(f) as im:
+            try:
+                data = compressed_image(ctx, im, fmt, q, target)
+            except ValueError as error:
+                raise ValueError(f'{f.name}: {error}') from error
         out = ctx.path(f'{i+1:04d}-{f.stem}.{ext}')
         out.write_bytes(data)
         ctx.result_details[out] = dict(original_bytes=f.stat().st_size, target_bytes=target)

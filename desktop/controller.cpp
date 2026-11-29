@@ -28,7 +28,8 @@ bool canOpenResult(const QFileInfo &file) {
  const auto suffix = file.suffix().toLower();
  static const QStringList formats = {"pdf", "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif",
      "ico", "docx", "xlsx", "pptx", "rtf", "txt", "json", "csv", "zip", "mp4", "mkv", "webm",
-     "mov", "avi", "srt", "vtt", "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus", "html", "7z", "tar", "gz"};
+     "mov", "avi", "srt", "vtt", "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus", "html", "7z", "tar", "gz",
+     "md", "odt", "ods", "odp", "epub"};
  return file.isDir() || formats.contains(suffix);
 }
 
@@ -44,7 +45,7 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
  : QObject(parent), engineRegistry(QCoreApplication::applicationDirPath()),
    toolRegistry([this](QProcess &process) { configure(process); }),
    inspection([this](QProcess &process, const QVariantMap *paths) { configure(process, paths); }),
-   previews(inspection), taskStore(taskDirectory) {
+   previews(inspection), taskStore(taskDirectory), projectCatalog(taskDirectory) {
  loadHistory();
  m_presets = QSettings().value("tools/presets").toList();
  m_favorites = QSettings().value("tools/favorites").toStringList();
@@ -88,6 +89,8 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
  connect(&previews, &PreviewService::pdfCompressionReady, this, &Controller::pdfCompressionReady);
  connect(&previews, &PreviewService::renamePreviewReady, this, &Controller::renamePreviewReady);
  connect(&previews, &PreviewService::studioPreviewReady, this, &Controller::studioPreviewReady);
+ connect(&previews, &PreviewService::imageWorkbenchReady, this, &Controller::imageWorkbenchReady);
+ connect(&previews, &PreviewService::pdfReaderReady, this, &Controller::pdfReaderReady);
  QTimer::singleShot(0,this,&Controller::reload);
 }
 Controller::~Controller(){
@@ -317,19 +320,82 @@ void Controller::clearPdfCompression() {
 }
 
 QString Controller::savePdfCompression(const QString &output) {
- const auto saved = previews.savePdfCompression(output);
+ return recordPreviewExport(previews.savePdfCompression(output), QStringLiteral("PDF 页面工作台"));
+}
+
+void Controller::previewImageWorkbench(const QString &path, const QVariantMap &edits, int revision) {
+ previews.previewImage(path, edits, revision);
+}
+
+void Controller::previewPdfReader(const QVariantMap &request) {
+ previews.previewReader(request);
+}
+
+void Controller::clearWorkbench(const QString &kind) {
+ previews.clearWorkbench(kind);
+}
+
+QString Controller::saveWorkbench(const QString &kind, const QString &output, int revision) {
+ return recordPreviewExport(previews.saveWorkbench(kind, output, revision),
+                            kind == "image" ? QStringLiteral("图片工作台") : QStringLiteral("PDF 阅读与批注"));
+}
+
+QString Controller::recordPreviewExport(const PreviewService::SavedPreview &saved, const QString &title) {
  if (!saved.error.isEmpty()) return saved.error;
 
  const QFileInfo file(saved.path);
- const QVariantMap row{{"taskId", TaskStore::newId()}, {"title", QStringLiteral("PDF 页面工作台")},
+ const QVariantMap row{{"taskId", TaskStore::newId()}, {"title", title}, {"projectId", m_activeProject},
                           {"state", QStringLiteral("完成")}, {"progress", 1.0},
                           {"message", QStringLiteral("已保存预览 · %1 KiB").arg(file.size() / 1024.0, 0, 'f', 1)},
                           {"directory", file.absolutePath()},
                           {"outputs", QVariantList{taskOutputRow(file, saved.details)}}};
  m_jobs.append(row);
  storeTask(row, {}, false);
+ recordProjectTask(row);
  emit jobsChanged();
  return {};
+}
+
+QString Controller::reloadProjects() {
+ const auto error = projectCatalog.read(m_projects);
+ if (error.isEmpty()) {
+  if (std::none_of(m_projects.cbegin(), m_projects.cend(), [&](const QVariant &entry) {
+      return entry.toMap().value("id").toString() == m_activeProject;
+  })) m_activeProject.clear();
+  emit projectsChanged();
+ }
+ return error;
+}
+
+QVariantMap Controller::saveProject(QString id, const QString &name, const QVariantList &inputs) {
+ const auto error = projectCatalog.save(id, name, inputs, m_projects);
+ if (error.isEmpty()) emit projectsChanged();
+ return {{"id", id}, {"error", error}};
+}
+
+QString Controller::removeProject(const QString &id) {
+ const auto error = projectCatalog.remove(id, m_projects);
+ if (error.isEmpty()) {
+  if (m_activeProject == id) m_activeProject.clear();
+  emit projectsChanged();
+ }
+ return error;
+}
+
+bool Controller::activateProject(const QString &id) {
+ if (!id.isEmpty() && std::none_of(m_projects.cbegin(), m_projects.cend(), [&](const QVariant &entry) {
+     return entry.toMap().value("id").toString() == id;
+ })) return false;
+ m_activeProject = id;
+ emit projectsChanged();
+ return true;
+}
+
+void Controller::recordProjectTask(const QVariantMap &task) {
+ if (task.value("projectId").toString().isEmpty()) return;
+ const auto error = projectCatalog.record(task, m_projects);
+ if (error.isEmpty()) emit projectsChanged();
+ else setStatus(QStringLiteral("项目记录：") + error);
 }
 
 void Controller::finishEngineCheck(const QJsonValue &result, QString error) {
@@ -352,11 +418,21 @@ void Controller::finishEngineCheck(const QJsonValue &result, QString error) {
  emit enginesChecked(checks, error);
 }
 void Controller::submit(QString tool,QVariantList inputs,QVariantMap params,QString output){
- if(tool.isEmpty()||inputs.isEmpty()||output.trimmed().isEmpty()){setStatus(QStringLiteral("请选择工具、输入和输出目录"));return;}
- const auto title = toolRegistry.find(tool).value("label", tool).toString();
+ const auto spec = toolRegistry.find(tool);
+ if(tool.isEmpty() || (inputs.isEmpty() && spec.value("minimum", 1).toInt() != 0) ||
+    output.trimmed().isEmpty()){setStatus(QStringLiteral("请选择工具、输入和输出目录"));return;}
+ const auto title = spec.value("label", tool).toString();
  enqueue(QJsonObject::fromVariantMap({{"tool",tool},{"inputs",inputs},{"params",params},{"output",output}}),title);
 }
 void Controller::submitWorkflow(QVariantList steps,QVariantList inputs,QString output){if(steps.isEmpty()||inputs.isEmpty()||output.trimmed().isEmpty()){setStatus(QStringLiteral("请提供工作流、输入及输出目录"));return;}enqueue(QJsonObject::fromVariantMap({{"steps",steps},{"inputs",inputs},{"output",output}}),QStringLiteral("工作流 (%1 步)").arg(steps.size()));}
+static void addTaskDisplayDetails(QVariantMap &row, const QJsonObject &request)
+{
+ const auto inputs = request.value("inputs").toArray();
+ row.insert("toolId", request.value("tool").toString());
+ row.insert("inputName", inputs.isEmpty() ? QString{} : QFileInfo(inputs.first().toString()).fileName());
+ row.insert("inputCount", inputs.size());
+}
+
 void Controller::enqueue(QJsonObject json, QString title, int existing) {
  if (json.value("tool").toString() == "folder.batch" && batchSession(json).isEmpty()) {
   auto params = json.value("params").toObject();
@@ -365,8 +441,10 @@ void Controller::enqueue(QJsonObject json, QString title, int existing) {
  }
  const bool retrying = existing >= 0;
  const auto id = retrying ? m_jobs.at(existing).toMap().value("taskId").toString() : TaskStore::newId();
- QVariantMap row{{"taskId", id}, {"title", title}, {"state", "等待"}, {"progress", 0.0},
+ const auto project = retrying ? m_jobs.at(existing).toMap().value("projectId").toString() : m_activeProject;
+ QVariantMap row{{"taskId", id}, {"title", title}, {"state", "等待"}, {"progress", 0.0}, {"projectId", project},
                        {"message", ""}, {"directory", ""}};
+ addTaskDisplayDetails(row, json);
  const auto output = QDir::fromNativeSeparators(json.value("output").toString());
  if (json.value("tool") != "folder.batch" && QDir::isAbsolutePath(output) && !TaskStore::hasPassword(json)) {
   row.insert("commitRoot", QDir::cleanPath(output));
@@ -381,6 +459,7 @@ void Controller::enqueue(QJsonObject json, QString title, int existing) {
  } else {
   m_jobs.append(row);
  }
+ recordProjectTask(row);
  pending.enqueue({index, std::move(json)});
  emit jobsChanged();
  startNext();
@@ -392,6 +471,8 @@ void Controller::update(int index, QVariantMap values, const QJsonObject *reques
   row.insert(it.key(), it.value());
  if (request)
   storeTask(row, *request, inFlight);
+ if (request && !inFlight)
+  recordProjectTask(row);
  m_jobs[index] = row;
  emit jobsChanged();
 }
@@ -603,6 +684,7 @@ void Controller::loadHistory() {
   reportHistoryError(taskStore.error());
  for (const auto &record : rows) {
   auto row = record.view;
+  addTaskDisplayDetails(row, record.request);
   const bool retryable = !record.request.isEmpty() && !TaskStore::hasPassword(record.request);
   row.insert("canRetry", retryable);
   row.insert("canResume", retryable && !batchSession(record.request).isEmpty());
@@ -618,7 +700,14 @@ void Controller::reportHistoryError(const QString &error) {
  emit historyWarningChanged();
 }
 bool Controller::storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight) {
- if (taskStore.save({row, request}, inFlight)) {
+ const auto tool = request.value("tool").toString();
+ const auto params = request.value("params").toObject();
+ const bool inlineDraft = (tool == "doc.markdown" && !params.value("draft").toString().isEmpty()) ||
+                          (tool == "subtitle.edit" && !params.value("cues").toString().isEmpty());
+ auto persisted = row;
+ for (const auto *key : {"toolId", "inputName", "inputCount"})
+  persisted.remove(key);
+ if (taskStore.save({persisted, inlineDraft ? QJsonObject{} : request}, inFlight)) {
   emit taskEventsChanged(row.value("taskId").toString());
   return true;
  }

@@ -7,7 +7,7 @@ from pathlib import Path
 import tarfile
 import wave
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageFont
 from openpyxl import load_workbook
 import pypdfium2
 import pytest
@@ -16,6 +16,8 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from formabox.core import Cancelled, Context, execute, find_executable
 from formabox.__main__ import engine_availability
+from formabox.imageworkbench import preview_image_workbench
+from formabox.pdfreader import read_pdf
 from formabox import studio_speech
 from formabox.studio_preview import preview_tool
 
@@ -50,6 +52,107 @@ def pdf_with_rows(path):
     writer.add_attachment('secret.txt', b'ATTACHMENT-SECRET')
     writer.add_metadata({'/Title': 'PRIVATE-DATA'})
     writer.write(path)
+
+
+def test_image_editor_uses_exported_pixels_and_keeps_original(tmp_path):
+    source = tmp_path / '透明原图.png'
+    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
+    with Image.new('RGBA', (240, 160), (40, 110, 185, 89)) as image:
+        image.save(source, icc_profile=icc)
+    before = source.read_bytes()
+    folder = tmp_path / '预览'
+    folder.mkdir()
+    edits = dict(format='png', quality=85, target_kib=0, frame=0, rotation=90,
+                 brightness=110, contrast=100, saturation=120, flip_horizontal=True,
+                 crop=dict(x=2500, y=0, right=10000, bottom=5000))
+    request = dict(path=str(source), output=str(folder), edits=edits)
+    result = preview_image_workbench(request)
+    export = folder / result['export']
+    assert (result['width'], result['height']) == (80, 180)
+    assert result['size'] == export.stat().st_size
+    with Image.open(export) as actual, Image.open(folder / result['after']) as preview:
+        assert preview.tobytes() == actual.tobytes()
+        assert actual.getpixel((25, 25))[3] == 89
+        assert actual.info['icc_profile']
+    logo = tmp_path / '透明水印.png'
+    Image.new('RGBA', (40, 40), (255, 0, 0, 255)).save(logo)
+    marked = preview_image_workbench(dict(request, edits=dict(edits, watermark=str(logo), opacity=75, text='万象')))
+    with Image.open(folder / marked['export']) as actual:
+        red, _, _, alpha = actual.getpixel((8, 8))
+        assert red > 130 and alpha > 89
+    assert source.read_bytes() == before
+    with pytest.raises(ValueError, match='裁剪区域无效'):
+        preview_image_workbench(dict(request, edits=dict(edits, crop='bad')))
+
+
+def test_image_editor_selects_animated_frame_and_measures_target(tmp_path):
+    source = tmp_path / '动态图.gif'
+    frame = Image.new('RGB', (110, 70), 'blue')
+    Image.new('RGB', frame.size, 'red').save(source, save_all=True, append_images=[frame], duration=100)
+    folder = tmp_path / '预览'
+    folder.mkdir()
+    result = preview_image_workbench(dict(path=str(source), output=str(folder),
+        edits=dict(format='webp', quality=90, target_kib=2, frame=1, rotation=0,
+                   brightness=100, contrast=100, saturation=100)))
+    assert result['frames'] == 2
+    assert result['size'] == (folder / result['export']).stat().st_size <= 2048
+    with Image.open(folder / result['export']) as image:
+        red, green, blue = image.getpixel((35, 35))
+        assert blue > 220 and red < 30 and green < 30
+    with Image.open(source) as image:
+        assert image.n_frames == 2
+
+
+def test_pdf_reader_searches_and_writes_portable_annotations(tmp_path):
+    fixture = tmp_path / '检索内容.pdf'
+    pdf_with_rows(fixture)
+    source = tmp_path / '阅读 样本.pdf'
+    writer = PdfWriter(clone_from=fixture)
+    writer.pages[0].rotate(90)
+    writer.pages[0].cropbox.lower_left = (10, 12)
+    writer.pages[0].cropbox.upper_right = (385, 268)
+    writer.add_blank_page(240, 320)
+    writer.add_outline_item('原目录', 0)
+    writer.write(source)
+    original = source.read_bytes()
+    folder = tmp_path / '预览'
+    folder.mkdir()
+    initial = read_pdf(dict(path=str(source), action='open'))
+    request = dict(path=str(source), output=str(folder), signature=initial['signature'])
+    assert initial['outline'] == [dict(title='原目录', level=0, page=0)]
+    assert initial['sizes'][0] == [256, 375]
+    assert 'ALICESECRET' in read_pdf(dict(request, action='text', page=0))['text']
+    hits = read_pdf(dict(request, action='search', query='alice'))
+    box, = hits['matches'][0]['boxes']
+    assert hits['matches'][0]['page'] == 0 and box[2] > box[0] and box[3] > box[1]
+    assert not read_pdf(dict(request, action='search', query='alice', match_case=True))['matches']
+    baseline = read_pdf(dict(request, action='pages', pages=[0, 1]))
+    assert len(baseline['pages']) == 2
+    annotations = [dict(kind=kind, page=0, rect=box, color='yellow')
+                   for kind in ('highlight', 'underline', 'strike', 'box')]
+    annotations.append(dict(kind='note', page=1, rect=[500, 500, 900, 1000], color='pink', text='本地便签'))
+    copy = read_pdf(dict(request, action='export', annotations=annotations, bookmarks=[dict(title='我的第二页', page=1)]))
+    destination = folder / copy['export']
+    written = PdfReader(destination)
+    assert '/Annots' not in PdfReader(source).pages[0]
+    assert [x.get_object()['/Subtype'] for x in written.pages[0]['/Annots']] == [
+        '/Highlight', '/Underline', '/StrikeOut', '/Square']
+    assert written.pages[1]['/Annots'][0].get_object()['/Contents'] == '本地便签'
+    assert written.outline[0].title == '原目录' and written.outline[-1][0].title == '我的第二页'
+    assert written.attachments['secret.txt'] == [b'ATTACHMENT-SECRET']
+    assert source.read_bytes() == original
+    reopened = read_pdf(dict(path=str(destination), action='open'))
+    old_marks = read_pdf(dict(path=str(destination), action='pages', pages=[1], output=str(folder),
+                              signature=reopened['signature']))['pages'][0]['annotations']
+    assert old_marks == [dict(kind='便签', text='本地便签')]
+    with closing(pypdfium2.PdfDocument(destination)) as pdf, closing(pdf[0]) as page, \
+            closing(page.render(scale=3, draw_annots=True)) as bitmap, bitmap.to_pil() as after, \
+            Image.open(folder / 'page-0.png') as before:
+        assert before.size == after.size
+        assert ImageChops.difference(before.convert('RGB'), after.convert('RGB')).getbbox()
+    source.write_bytes(original + b'\n')
+    with pytest.raises(ValueError, match='源 PDF 已变化'):
+        read_pdf(dict(request, action='pages', pages=[0]))
 
 
 def test_photo_preview_and_output(tmp_path):

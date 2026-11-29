@@ -7,6 +7,8 @@ from .core import TOOLS, execute, Cancelled, find_executable
 from .protocol import PROTOCOL_VERSION, diagnostic_type, emit, error_code, read_request, validate_request
 from . import imageops,pdfops,mediaops,fileops,textops,privacyops
 from . import studio_files, studio_images, studio_media, studio_pdf, studio_speech
+from . import pdfconversion, mediaworkbench, docworkbench
+from . import datatools, fileworkbench, privacystudio
 
 def engine_availability():
     return {
@@ -19,6 +21,9 @@ def engine_availability():
         'whisper-cli': find_executable('whisper-cli') is not None,
         'openpyxl': importlib.util.find_spec('openpyxl') is not None,
         'py7zr': importlib.util.find_spec('py7zr') is not None,
+        'PyYAML': importlib.util.find_spec('yaml') is not None,
+        'regex': importlib.util.find_spec('regex') is not None,
+        'charset-normalizer': importlib.util.find_spec('charset_normalizer') is not None,
     }
 
 def error_message(error, request):
@@ -52,13 +57,16 @@ def main():
     sub.add_parser('preview-pdf-compression', help='从 stdin 读取 PDF 压缩预览请求')
     sub.add_parser('preview-rename', help='从 stdin 读取批量改名预览请求')
     sub.add_parser('preview-tool', help='从 stdin 读取选区或媒体预览请求')
+    sub.add_parser('preview-image-workbench', help='编辑图片并生成可直接导出的预览')
+    sub.add_parser('preview-pdf-reader', help='读取 PDF、搜索或生成带批注的副本')
     run=sub.add_parser('run',help='执行单个工具或工作流')
     run.add_argument('--request',required=True,help='JSON 请求路径，或 - 从 stdin 读取')
     args=parser.parse_args()
     if args.command=='doctor':
         print(json.dumps(engine_availability(),ensure_ascii=False))
         return 0
-    if args.command in ('check-engines', 'preview-pdf', 'preview-pdf-compression', 'preview-rename', 'preview-tool'):
+    if args.command in ('check-engines', 'preview-pdf', 'preview-pdf-compression', 'preview-rename', 'preview-tool',
+                        'preview-image-workbench', 'preview-pdf-reader'):
         request = None
         try:
             if args.command != 'check-engines':
@@ -75,6 +83,12 @@ def main():
             elif args.command == 'preview-tool':
                 from .studio_preview import preview_tool
                 result = preview_tool(request)
+            elif args.command == 'preview-image-workbench':
+                from .imageworkbench import preview_image_workbench
+                result = preview_image_workbench(request)
+            elif args.command == 'preview-pdf-reader':
+                from .pdfreader import read_pdf
+                result = read_pdf(request)
             else:
                 from .engines import check_engines
                 result = check_engines()

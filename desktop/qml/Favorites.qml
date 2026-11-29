@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-Dialog {
+SurfaceDialog {
     id: pane
     required property var controller
     required property var defaults

@@ -5,9 +5,13 @@ import json
 
 from .core import Context, TOOLS, checked_path, extended_path, integer, invoke, number
 from .imageops import load, save_png
-from .studio_files import archive_rows, batch_plan
-from .studio_media import detect_silence, probe, video_still
+from .studio_files import archive_revision, archive_rows, batch_plan
+from .studio_media import detect_silence, probe, supported_encoders, video_still
 from .studio_pdf import clean_scan, open_pdf, scan_pages, snapshot, table_rows
+from .mediaworkbench import audio_range, caption_rows, media_info, waveform
+from .docworkbench import epub_read, markdown_html, markdown_source
+from .fileworkbench import duplicate_plan, preview_asset
+from .privacystudio import preview_privacy
 
 
 def batch_fingerprint(records):
@@ -20,12 +24,15 @@ def preview_tool(request):
 
     tool = request.get('tool')
     allowed = {'image.id_photo', 'image.region_ocr', 'pdf.redact', 'pdf.clean_scan', 'pdf.table_xlsx',
-               'video.timeline', 'audio.silence', 'file.archive', 'folder.batch'}
+               'video.timeline', 'audio.silence', 'file.archive', 'folder.batch',
+               'audio.timeline', 'subtitle.edit', 'doc.markdown', 'doc.epub',
+               'file.dedupe_collection', 'file.inspect_asset', 'privacy.assist'}
     if not isinstance(tool, str) or tool not in allowed:
         raise ValueError('此工具没有交互预览')
     values = request.get('inputs')
     spec = TOOLS[tool][0]
-    if not isinstance(values, list) or not spec['minimum'] <= len(values) <= spec['maximum']:
+    if (not isinstance(values, list) or len(values) < spec['minimum'] or
+            (spec['maximum'] and len(values) > spec['maximum'])):
         raise ValueError('预览输入数量不符合要求')
     paths = [checked_path(value) for value in values]
     params = {p['key']: p['default'] for p in spec['params']}
@@ -35,12 +42,40 @@ def preview_tool(request):
     params.update(configured)
     ctx = Context(extended_path(checked_path(request.get('output'))), progress=lambda *a, **fields: None)
     purpose = request.get('purpose', 'initial')
+    if tool == 'file.inspect_asset':
+        return preview_asset(ctx, paths[0])
+    if tool == 'file.dedupe_collection':
+        files, groups, fingerprint = duplicate_plan(ctx, paths)
+        return dict(groups=groups, fileCount=len(files), fingerprint=fingerprint)
+    if tool == 'privacy.assist':
+        return preview_privacy(ctx, paths[0], request, params)
+    if tool == 'doc.markdown':
+        draft = markdown_source(paths, params['draft'])
+        return dict(markdown=draft, html=markdown_html(draft))
+    if tool == 'doc.epub':
+        return dict(chapters=epub_read(ctx, paths[0]))
+    if tool == 'subtitle.edit':
+        return dict(cues=caption_rows(ctx, paths[0]))
+    if tool == 'audio.timeline':
+        duration, tracks = media_info(ctx, paths[0])
+        track = integer(params, 'track', 0, len(tracks['Audio']) - 1)
+        if purpose == 'listen':
+            start, length = audio_range(params, duration)
+            gain = number(params, 'gain', -36, 18)
+            ff(ctx, paths[0], ctx.path('sample.wav'), ['-ss', str(start), '-t', str(min(length, 8)),
+               '-map', f'0:a:{track}', '-vn', '-af', f'volume={gain}dB', '-c:a', 'pcm_s16le'])
+            return dict(sample='sample.wav')
+        return dict(audioTracks=tracks['Audio'], duration=duration, peaks=waveform(ctx, paths[0], track, duration))
     if tool == 'folder.batch':
         _, records = batch_plan(ctx, paths, params)
         return dict(rows=[dict(name=name, bytes=size) for name, size, _ in records],
                     fingerprint=batch_fingerprint(records))
     if tool == 'file.archive':
-        return dict(rows=archive_rows(paths[0], integer(params, 'max_mib', 1, 8192)*1024**2))
+        before = archive_revision(paths[0])
+        rows = archive_rows(paths[0], integer(params, 'max_mib', 1, 8192)*1024**2)
+        if before != archive_revision(paths[0]):
+            raise ValueError('归档在预览期间发生变化')
+        return dict(rows=rows, fingerprint=before)
     if tool == 'pdf.clean_scan':
         rows = []
         for index, (image, label) in enumerate(scan_pages(paths), 1):
@@ -53,6 +88,14 @@ def preview_tool(request):
             rows.append(dict(name=label, page=index, blank=blank, angle=angle, thumbnail=filename))
         return dict(rows=rows)
     if tool == 'video.timeline':
+        if purpose == 'hardware':
+            return dict(encoders=supported_encoders(ctx))
+        if purpose == 'seek':
+            index = integer(request, 'index', 0, len(paths)-1)
+            duration, _ = probe(ctx, paths[index], 'v')
+            seconds = number(request, 'position', 0, duration)
+            video_still(ctx, paths[index], min(seconds, max(0, duration-.08)), ctx.path('frame.png'), width=600)
+            return dict(frame='frame.png', position=seconds)
         if purpose == 'shot':
             index = integer(request, 'index', 0, len(paths)-1)
             duration, _ = probe(ctx, paths[index], 'v')
@@ -63,8 +106,14 @@ def preview_tool(request):
             for name, position in (('start.png', start), ('end.png', max(start, end-.10))):
                 video_still(ctx, paths[index], position, ctx.path(name))
             return dict(pictures=['start.png', 'end.png'])
-        return dict(rows=[dict(name=path.name, source=index, start=0, end=duration, duration=duration)
-                          for index, path in enumerate(paths) for duration, _ in [probe(ctx, path, 'v')]])
+        rows = []
+        for index, path in enumerate(paths):
+            duration, tracks = media_info(ctx, path)
+            if not tracks['Video']:
+                raise ValueError(f'{path.name}: 缺少视频轨')
+            rows.append(dict(name=path.name, source=index, start=0, end=duration, duration=duration,
+                             fps=tracks['Video'][0]['fps']))
+        return dict(rows=rows)
     if tool == 'audio.silence':
         duration, spans = detect_silence(ctx, paths[0], params)
         if purpose == 'listen':

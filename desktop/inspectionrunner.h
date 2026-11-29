@@ -21,6 +21,7 @@ public:
     void start(const QString &command, int timeout, const QJsonObject &request = {},
                const QVariantMap *overrides = nullptr);
     void stop();
+    void cancel();
 
 signals:
     void busyChanged();

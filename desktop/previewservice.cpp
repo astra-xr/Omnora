@@ -18,6 +18,20 @@ QUrl previewFile(const QTemporaryDir &directory, const QString &name)
         return {};
     return QUrl::fromLocalFile(file.filePath());
 }
+
+bool plainDirectoryPath(const QString &path)
+{
+    QString current = path;
+    while (true) {
+        const QFileInfo entry(current);
+        if (!entry.isAbsolute() || entry.isSymLink() || entry.isJunction())
+            return false;
+        const auto parent = entry.absolutePath();
+        if (parent == current)
+            return true;
+        current = parent;
+    }
+}
 }
 
 PreviewService::PreviewService(InspectionRunner &inspection) : m_inspection(inspection)
@@ -131,35 +145,117 @@ void PreviewService::playStudioSample(const QUrl &url) const
         QDesktopServices::openUrl(url);
 }
 
-PreviewService::SavedPdf PreviewService::savePdfCompression(const QString &output) const
+void PreviewService::previewImage(const QString &path, const QVariantMap &edits, int revision)
 {
-    if (!m_compression || m_inspection.busy())
-        return {QStringLiteral("请先生成压缩预览"), {}, {}};
+    if (m_inspection.busy())
+        return;
+    clearWorkbench("image");
+    m_image = std::make_unique<QTemporaryDir>();
+    if (!m_image->isValid()) {
+        m_image.reset();
+        emit imageWorkbenchReady(revision, {}, QStringLiteral("无法创建图片预览目录"));
+        return;
+    }
+    m_inspection.start("preview-image-workbench", 180000, QJsonObject::fromVariantMap(
+        {{"path", path}, {"edits", edits}, {"revision", revision}, {"output", m_image->path()}}));
+}
+
+void PreviewService::previewReader(const QVariantMap &request)
+{
+    if (m_inspection.busy())
+        return;
+    auto values = request;
+    const auto action = values.value("action").toString();
+    if (action == "open") {
+        clearWorkbench("reader");
+        m_reader = std::make_unique<QTemporaryDir>();
+    }
+    if (!m_reader || !m_reader->isValid()) {
+        emit pdfReaderReady(action, {}, QStringLiteral("无法创建 PDF 阅读目录"));
+        return;
+    }
+    if (action == "export")
+        m_readerSize = 0;
+    values.insert("output", m_reader->path());
+    m_inspection.start("preview-pdf-reader", action == "pages" ? 60000 : 180000,
+                       QJsonObject::fromVariantMap(values));
+}
+
+void PreviewService::clearWorkbench(const QString &kind)
+{
+    if (kind == "image") {
+        if (m_inspection.command() == "preview-image-workbench") {
+            m_discardPending = true;
+            m_inspection.cancel();
+            return;
+        }
+        m_image.reset();
+        m_imageResult.clear();
+        m_imageRevision = -1;
+    } else if (kind == "reader") {
+        if (m_inspection.command() == "preview-pdf-reader") {
+            m_discardPending = true;
+            m_inspection.cancel();
+            return;
+        }
+        m_reader.reset();
+        m_readerCache.clear();
+        m_readerSize = 0;
+    }
+}
+
+PreviewService::SavedPreview PreviewService::savePdfCompression(const QString &output) const
+{
+    return savePreview(m_compression.get(), "compressed.pdf", "workbench.pdf", m_compressionSize,
+                       output, m_compressionDetails);
+}
+
+PreviewService::SavedPreview PreviewService::saveWorkbench(const QString &kind, const QString &output,
+                                                            int revision) const
+{
+    if (kind == "image" && revision == m_imageRevision) {
+        const auto file = m_imageResult.value("export").toString();
+        const auto size = m_imageResult.value("size").toLongLong();
+        return savePreview(m_image.get(), file, file, size, output,
+                           {{"original_bytes", m_imageResult.value("original")},
+                            {"target_bytes", m_imageResult.value("target")}});
+    }
+    if (kind == "reader")
+        return savePreview(m_reader.get(), "annotated.pdf", "annotated.pdf", m_readerSize, output, {});
+    return {QStringLiteral("请等待当前编辑的预览完成"), {}, {}};
+}
+
+PreviewService::SavedPreview PreviewService::savePreview(const QTemporaryDir *root, const QString &name,
+                                                         const QString &targetName, qint64 size,
+                                                         const QString &output, const QVariantMap &details) const
+{
+    if (!root || m_inspection.busy() || size <= 0)
+        return {QStringLiteral("请先生成可导出的结果"), {}, {}};
     const auto directory = QDir::cleanPath(output.trimmed());
-    if (!QDir::isAbsolutePath(directory) || !QDir().mkpath(directory))
+    if (!plainDirectoryPath(directory) || !QDir().mkpath(directory) || !plainDirectoryPath(directory))
         return {QStringLiteral("无法创建输出目录"), {}, {}};
-    QFile preview(previewFile(*m_compression, "compressed.pdf").toLocalFile());
-    if (!preview.open(QIODevice::ReadOnly) || m_compressionSize <= 0 || preview.size() != m_compressionSize)
-        return {QStringLiteral("压缩预览已失效"), {}, {}};
+    QFile preview(previewFile(*root, name).toLocalFile());
+    if (!preview.open(QIODevice::ReadOnly) || preview.size() != size)
+        return {QStringLiteral("预览文件已失效"), {}, {}};
 
     QTemporaryDir result(QDir(directory).filePath("Omnora-XXXXXX"));
     if (!result.isValid())
         return {QStringLiteral("无法创建任务目录"), {}, {}};
-    const auto path = result.filePath("workbench.pdf");
+    const auto path = result.filePath(targetName);
     QSaveFile destination(path);
     if (!destination.open(QIODevice::WriteOnly))
-        return {QStringLiteral("无法保存 PDF：") + destination.errorString(), {}, {}};
-    qint64 remaining = m_compressionSize;
+        return {QStringLiteral("无法保存文件：") + destination.errorString(), {}, {}};
+    qint64 remaining = size;
     while (remaining > 0) {
         const auto bytes = preview.read(qMin<qint64>(remaining, 1024 * 1024));
         if (bytes.isEmpty() || destination.write(bytes) != bytes.size())
-            return {QStringLiteral("无法写入 PDF"), {}, {}};
+            return {QStringLiteral("无法写入文件：") + destination.errorString(), {}, {}};
         remaining -= bytes.size();
     }
     if (!preview.atEnd() || !destination.commit())
-        return {QStringLiteral("无法保存 PDF：") + destination.errorString(), {}, {}};
+        return {QStringLiteral("无法保存文件：") + destination.errorString(), {}, {}};
     result.setAutoRemove(false);
-    return {{}, path, m_compressionDetails};
+    return {{}, path, details};
 }
 
 void PreviewService::finish(const QString &command, const QJsonObject &request, const QJsonValue &result,
@@ -171,6 +267,10 @@ void PreviewService::finish(const QString &command, const QJsonObject &request, 
         finishCompression(result, error);
     } else if (command == "preview-tool") {
         finishStudio(result, error);
+    } else if (command == "preview-image-workbench") {
+        finishImage(request, result, error);
+    } else if (command == "preview-pdf-reader") {
+        finishReader(request, result, error);
     } else if (command == "preview-rename") {
         const auto details = result.toObject().toVariantMap();
         const auto rows = details.value("rows").toList();
@@ -179,6 +279,82 @@ void PreviewService::finish(const QString &command, const QJsonObject &request, 
                                  ? QStringLiteral("改名预览结果无效") : error;
         emit renamePreviewReady(rows, plan, message);
     }
+}
+
+void PreviewService::finishImage(const QJsonObject &request, const QJsonValue &result, QString error)
+{
+    if (std::exchange(m_discardPending, false)) {
+        clearWorkbench("image");
+        return;
+    }
+    auto row = result.toObject().toVariantMap();
+    if (error.isEmpty()) {
+        const auto before = previewFile(*m_image, row.value("before").toString());
+        const auto after = previewFile(*m_image, row.value("after").toString());
+        const auto output = previewFile(*m_image, row.value("export").toString());
+        const auto size = row.value("size").toLongLong();
+        if (before.isEmpty() || after.isEmpty() || output.isEmpty() || size <= 0 ||
+            QFileInfo(output.toLocalFile()).size() != size) {
+            error = QStringLiteral("图片预览结果无效");
+        } else {
+            row["before"] = before;
+            row["after"] = after;
+            m_imageResult = row;
+            m_imageRevision = request.value("revision").toInt(-1);
+        }
+    }
+    if (!error.isEmpty()) {
+        m_image.reset();
+        row.clear();
+    }
+    row.remove("export");
+    emit imageWorkbenchReady(request.value("revision").toInt(-1), row, error);
+}
+
+void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &result, QString error)
+{
+    if (std::exchange(m_discardPending, false)) {
+        clearWorkbench("reader");
+        return;
+    }
+    const auto action = request.value("action").toString();
+    auto row = result.toObject().toVariantMap();
+    if (error.isEmpty() && row.value("signature").toString().isEmpty())
+        error = QStringLiteral("PDF 工作进程返回的结果无效");
+    if (error.isEmpty() && action == "export") {
+        const auto candidate = previewFile(*m_reader, "annotated.pdf");
+        const auto size = row.value("size").toLongLong();
+        if (candidate.isEmpty() || size <= 0 || QFileInfo(candidate.toLocalFile()).size() != size)
+            error = QStringLiteral("PDF 导出结果无效");
+        else
+            m_readerSize = size;
+        row.remove("export");
+    }
+    if (error.isEmpty() && action == "pages") {
+        QVariantList pages, evicted;
+        for (const auto &value : row.value("pages").toList()) {
+            const auto page = value.toMap();
+            const int index = page.value("page", -1).toInt();
+            const auto image = previewFile(*m_reader, QString("page-%1.png").arg(index));
+            if (index < 0 || image.isEmpty()) {
+                error = QStringLiteral("PDF 页面预览无效");
+                break;
+            }
+            m_readerCache.removeAll(index);
+            m_readerCache.append(index);
+            pages.append(QVariantMap{{"page", index}, {"image", image}, {"annotations", page.value("annotations")}});
+        }
+        while (m_readerCache.size() > 24) {
+            const auto index = m_readerCache.takeFirst();
+            QFile::remove(m_reader->filePath(QString("page-%1.png").arg(index)));
+            evicted.append(index);
+        }
+        row["pages"] = pages;
+        row["evicted"] = evicted;
+    }
+    if (!error.isEmpty())
+        row.clear();
+    emit pdfReaderReady(action, row, error);
 }
 
 void PreviewService::finishPdf(const QJsonObject &request, const QJsonValue &result, QString error)
@@ -258,7 +434,7 @@ void PreviewService::finishStudio(const QJsonValue &result, QString error)
                 error = QStringLiteral("预览文件无效");
             return path;
         };
-        for (const auto *key : {"image", "sample"})
+        for (const auto *key : {"image", "sample", "frame"})
             if (details.contains(key))
                 details[key] = resolve(details.value(key));
         if (details.contains("pictures")) {

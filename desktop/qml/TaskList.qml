@@ -1,0 +1,108 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Item {
+    id: pane
+    required property var controller
+    property bool compact: false
+    signal recordsRequested(var task)
+    signal resultRequested(int index, string directory)
+
+    readonly property var entries: {
+        const jobs = controller.jobs
+        const list = jobs.map((task, index) => ({task, index})).reverse()
+        return compact ? list.slice(0, 3) : list
+    }
+
+    ListView {
+        id: list
+        anchors.fill: parent
+        clip: true
+        model: pane.entries
+        spacing: 1
+        ScrollBar.vertical: ScrollBar {}
+        delegate: Rectangle {
+            required property var modelData
+            readonly property var task: modelData.task
+            readonly property bool running: task.state === "运行中"
+            readonly property bool waiting: task.state === "等待"
+            readonly property bool complete: task.state === "完成"
+            readonly property color stateColor: complete ? Theme.success : running ? Theme.emphasis
+                                                : waiting ? Theme.muted : task.canRetry ? Theme.warning : Theme.error
+            readonly property var events: pane.controller.taskEvents(task.taskId)
+            readonly property var when: events.length ? events[0].timestamp : undefined
+            width: list.width
+            height: 45
+            radius: 6
+            color: pointer.hovered ? Theme.hover : "transparent"
+            HoverHandler { id: pointer }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 8
+                LineIcon {
+                    name: complete ? "check" : running || waiting ? "clock" : "alert"
+                    tint: stateColor
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+                    Label {
+                        text: task.inputName ? task.inputName + (task.inputCount > 1 ? " +" + (task.inputCount - 1) : "") : task.title
+                        textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight
+                    }
+                    Label {
+                        visible: !!task.inputName || (!!task.message && !pane.compact)
+                        text: task.inputName && (pane.compact || !task.message) ? task.title
+                            : task.inputName ? task.title + " · " + task.message : task.message || ""
+                        textFormat: Text.PlainText
+                        color: Theme.muted
+                        font.pixelSize: 11
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+                }
+                Label { text: task.state; color: stateColor; font.pixelSize: 11 }
+                Label {
+                    visible: !!when
+                    text: when ? Qt.formatDateTime(new Date(when), "MM-dd HH:mm") : ""
+                    color: Theme.muted
+                    font.pixelSize: 11
+                }
+                ProgressBar {
+                    visible: running
+                    value: Math.max(0, task.progress)
+                    indeterminate: running && task.progress < 0
+                    Layout.preferredWidth: 66
+                }
+                GlowButton {
+                    quiet: true; compact: true
+                    visible: !pane.compact && task.canRetry === true
+                    text: task.canResume ? "继续" : "重试"
+                    onClicked: pane.controller.retry(modelData.index)
+                }
+                GlowButton {
+                    quiet: true; compact: true
+                    text: "记录"
+                    onClicked: pane.recordsRequested(task)
+                }
+                GlowButton {
+                    quiet: true; compact: true
+                    visible: !!task.directory || (!pane.compact && (running || waiting))
+                    text: task.directory ? "结果" : "取消"
+                    onClicked: task.directory ? pane.resultRequested(modelData.index, task.directory)
+                                              : pane.controller.cancel(modelData.index)
+                }
+            }
+        }
+    }
+    Label {
+        anchors.centerIn: parent
+        visible: !list.count
+        text: "暂无任务"
+        color: Theme.muted
+    }
+}

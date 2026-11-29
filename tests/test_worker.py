@@ -21,7 +21,8 @@ def pdf(tmp_path):
 
 def test_manifest():
     manifest=Path(__file__).resolve().parents[1]/'docs'/'tools-manifest.json'
-    assert json.loads(manifest.read_text(encoding='utf-8'))==[spec for spec,_ in TOOLS.values()]
+    catalog = subprocess.check_output([sys.executable, '-B', '-m', 'formabox', 'list'])
+    assert json.loads(manifest.read_text(encoding='utf-8')) == json.loads(catalog)
 
 
 def test_subtitle_conversion_sorts_and_preserves_text(tmp_path):

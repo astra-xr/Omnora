@@ -100,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        previous: ['0.9.0', '0.9.3', '0.9.4']
+        previous: ['0.9.0', '0.9.3', '0.9.4', '1.0.0']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -118,6 +118,7 @@ jobs:
             '0.9.0' = @('FormaBox-0.9.0-Windows-x64-Full-Setup.exe', '4a071286003863138fca327aaf6a88e77fedfbaab8c8ca581b1837b4f63ed4b1')
             '0.9.3' = @('Omnora-0.9.3-Windows-x64-Full-Setup.exe', '15612f4b40298d56a88994cd3bc08c394104fd8115de59e93852113430b4f1a9')
             '0.9.4' = @('Omnora-0.9.4-Windows-x64-Full-Setup.exe', '09e7b50f6fd03390430ff974075051761cfa68b96d93008c042fdc4405766bbc')
+            '1.0.0' = @('Omnora-1.0.0-Windows-x64-Full-Setup.exe', 'b195e92a5b5b30c3daa49c82fa31a83112c9b1d8be468d820fe08975dc3d5617')
           }
           $version = $env:PREVIOUS_VERSION
           $name, $digest = $legacy[$version]

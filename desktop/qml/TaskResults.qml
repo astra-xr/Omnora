@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-Dialog {
+SurfaceDialog {
     id: dialog
     required property var controller
     property int jobIndex: -1

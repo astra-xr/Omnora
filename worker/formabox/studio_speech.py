@@ -6,9 +6,9 @@ from pathlib import Path
 import tempfile
 from urllib.request import urlopen
 
-from .core import checked_path, choice, digest, exe, param, tool, truth
+from .core import checked_path, choice, digest, exe, integer, param, tool, truth
 from .mediaops import ff
-from .studio_media import probe
+from .mediaworkbench import media_info
 
 MODEL = 'ggml-tiny.bin'
 MODEL_SHA = 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21'
@@ -66,6 +66,7 @@ def response_temp(folder):
 
 @tool('audio.transcribe', '音频', '本地语音转文字与字幕',
       [param('language', '语言', 'auto', 'choice', ['auto', 'zh', 'en', 'ja', 'ko']),
+       param('track', '音轨索引（从 0 开始）', '0', 'number'),
        param('download_model', '允许首次下载模型（约 75 MiB）', 'false', 'bool')],
       maximum=8, engines=['ffmpeg', 'whisper-cli'],
       description='在本机识别音频或视频中的语音，导出 TXT 和 SRT。仅首次下载公开模型需要联网。')
@@ -75,14 +76,15 @@ def transcribe(ctx, inputs, params):
     model = model_path(ctx, truth(params['download_model']))
     outputs = []
     for index, source in enumerate(inputs, 1):
-        duration, _ = probe(ctx, source, 'a')
+        duration, tracks = media_info(ctx, source)
+        track = integer(params, 'track', 0, len(tracks['Audio'])-1)
         if duration > 7200:
             raise ValueError('单个媒体最多支持 2 小时')
         ctx.tick(index-1, len(inputs), f'{source.name} · 本机转写')
         with tempfile.TemporaryDirectory(prefix='speech-', dir=ctx.root) as staging:
             folder = Path(staging)
             wave = folder/'audio.wav'
-            ff(ctx, source, wave, ['-map', '0:a:0', '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le'])
+            ff(ctx, source, wave, ['-map', f'0:a:{track}', '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le'])
             # Whisper's Windows CLI opens narrow paths. All arguments inside
             # the work directory use ASCII basenames.
             local_model = folder/'model.bin'

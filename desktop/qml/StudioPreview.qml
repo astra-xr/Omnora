@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-Dialog {
+SurfaceDialog {
     id: pane
     required property var controller
     property string toolId: ""
@@ -22,12 +22,43 @@ Dialog {
     property int page: 1
     property int pageCount: 1
     property bool ready: false
-    readonly property bool isPdf: ["pdf.redact", "pdf.table_xlsx"].includes(toolId)
-    readonly property bool isRegion: isPdf || ["image.id_photo", "image.region_ocr"].includes(toolId)
+    property string frameUrl: ""
+    property var encoders: []
+    property var audioTracks: []
+    property var peaks: []
+    property real mediaDuration: 0
+    property var cues: []
+    property var chapters: []
+    property string documentDraft: ""
+    property string documentHtml: ""
+    property string speechId: ""
+    property string speechCaption: ""
+    property bool speechRunning: false
+    property var duplicateGroups: []
+    property var duplicateSelection: ({})
+    property var duplicateHistory: []
+    property int fileCount: 0
+    property var assetInfo: null
+    property var suggestions: []
+    property string archiveFilter: ""
+    readonly property bool isAssist: toolId === "privacy.assist"
+    readonly property bool isRedaction: toolId === "pdf.redact" || isAssist
+    readonly property bool isPdf: ["pdf.redact", "pdf.table_xlsx"].includes(toolId) ||
+                                  (isAssist && paths.length && paths[0].toLowerCase().endsWith(".pdf"))
+    readonly property bool isRegion: isPdf || isAssist || ["image.id_photo", "image.region_ocr"].includes(toolId)
     readonly property bool isTimeline: toolId === "video.timeline"
     readonly property bool isArchive: toolId === "file.archive"
     readonly property bool isSilence: toolId === "audio.silence"
     readonly property bool isScan: toolId === "pdf.clean_scan"
+    readonly property bool isAudioTimeline: toolId === "audio.timeline"
+    readonly property bool isCaption: toolId === "subtitle.edit"
+    readonly property bool isMarkdown: toolId === "doc.markdown"
+    readonly property bool isEpub: toolId === "doc.epub"
+    readonly property bool documentMode: isCaption || isMarkdown || isEpub
+    readonly property bool isDedupe: toolId === "file.dedupe_collection"
+    readonly property bool isAsset: toolId === "file.inspect_asset"
+    readonly property var shownRows: isArchive && archiveFilter.trim()
+        ? rows.filter(row => row.name.toLowerCase().includes(archiveFilter.trim().toLowerCase())) : rows
 
     objectName: "studioPreview"
     anchors.centerIn: Overlay.overlay
@@ -48,6 +79,25 @@ Dialog {
         areas = []
         pictures = []
         cells = []
+        frameUrl = ""
+        encoders = []
+        audioTracks = []
+        peaks = []
+        mediaDuration = 0
+        cues = []
+        chapters = []
+        documentDraft = ""
+        documentHtml = ""
+        speechId = ""
+        speechCaption = ""
+        speechRunning = false
+        duplicateGroups = []
+        duplicateSelection = {}
+        duplicateHistory = []
+        fileCount = 0
+        assetInfo = null
+        suggestions = []
+        archiveFilter = ""
         textResult = ""
         imageUrl = ""
         note = ""
@@ -62,13 +112,59 @@ Dialog {
 
     function request(purpose, extra) {
         const params = Object.assign({}, options)
-        if (isRegion && toolId !== "pdf.redact")
+        if (isRegion && !isRedaction)
             params.region = selection.join(",")
         if (toolId === "pdf.table_xlsx")
             params.page = page
+        if (isMarkdown && purpose !== "initial")
+            params.draft = documentDraft
         note = ""
         controller.previewStudio(toolId, paths, params,
                                  Object.assign({purpose: purpose, page: page}, extra || {}))
+    }
+
+    function selectDuplicate(key, path) {
+        duplicateHistory = duplicateHistory.slice(-99).concat([duplicateSelection])
+        const next = Object.assign({}, duplicateSelection)
+        next[key] = path
+        duplicateSelection = next
+    }
+
+    function undoDuplicate() {
+        if (duplicateHistory.length) {
+            duplicateSelection = duplicateHistory[duplicateHistory.length - 1]
+            duplicateHistory = duplicateHistory.slice(0, -1)
+        }
+    }
+
+    function chooseArchiveMatches(value) {
+        const next = chosen.slice()
+        shownRows.forEach(row => { if (!row.directory) next[row.archiveIndex] = value })
+        chosen = next
+    }
+
+    function setOption(key, value) {
+        const next = Object.assign({}, options)
+        next[key] = value
+        options = next
+    }
+
+    function startSpeech(download) {
+        const count = controller.jobs.length
+        controller.submit("audio.transcribe", paths, {language: "auto", track: options.track || 0,
+                          download_model: download ? "true" : "false"}, outputDirectory)
+        if (controller.jobs.length > count) {
+            speechId = controller.jobs[controller.jobs.length - 1].taskId
+            speechCaption = ""
+            speechRunning = true
+            note = "已提交本地转写"
+        }
+    }
+
+    function openSpeechCaption() {
+        if (!speechCaption)
+            return
+        show({id: "subtitle.edit", label: "字幕时间轴编辑"}, [speechCaption], {format: "srt"}, outputDirectory)
     }
 
     function setSelected(index, checked) {
@@ -83,6 +179,10 @@ Dialog {
         pictures = []
     }
 
+    function isValidCut(row) {
+        return Number(row.start) >= 0 && Number(row.end) <= Number(row.duration) && row.end - row.start >= .04 - 1e-8
+    }
+
     function moveCut(index, direction) {
         const copy = rows.slice()
         const other = index + direction
@@ -92,21 +192,35 @@ Dialog {
     }
 
     function saveResult() {
+        if (isCaption && !documentStudio.commitDraft())
+            return
         const params = Object.assign({}, options)
         if (toolId === "image.id_photo" || toolId === "image.region_ocr" || toolId === "pdf.table_xlsx")
             params.region = selection.join(",")
         if (toolId === "pdf.table_xlsx")
             params.page = page
-        if (toolId === "pdf.redact")
+        if (isRedaction)
             params.regions = JSON.stringify(areas)
+        if (isAssist)
+            params.fingerprint = fingerprint
+        if (isDedupe) {
+            params.selection = JSON.stringify(duplicateSelection)
+            params.fingerprint = fingerprint
+        }
         if (isScan)
             params.remove = rows.filter((row, i) => !chosen[i]).map(row => row.page).join(",")
         if (isTimeline)
             params.clips = JSON.stringify(rows.map(row => ({source: row.source, start: row.start, end: row.end})))
+        if (isCaption)
+            params.cues = JSON.stringify(cues)
+        if (isMarkdown)
+            params.draft = documentDraft
         if (isSilence)
             params.selected = JSON.stringify(chosen.map((selected, i) => selected ? i : -1).filter(i => i >= 0))
         if (isArchive && options.operation === "提取")
             params.selected = JSON.stringify(rows.filter((row, i) => chosen[i] && !row.directory).map(row => row.name))
+        if (isArchive)
+            params.fingerprint = fingerprint
         if (toolId === "folder.batch")
             params.fingerprint = fingerprint
         controller.submit(toolId, paths, params, outputDirectory)
@@ -115,6 +229,22 @@ Dialog {
 
     Connections {
         target: pane.controller
+        function onJobsChanged() {
+            if (!pane.visible || !pane.speechRunning)
+                return
+            const job = pane.controller.jobs.find(item => item.taskId === pane.speechId)
+            if (!job)
+                return
+            if (job.state === "完成") {
+                const srt = (job.outputs || []).find(item => item.path.toLowerCase().endsWith(".srt"))
+                pane.speechCaption = srt ? srt.path : ""
+                pane.speechRunning = false
+                pane.note = srt ? "转写完成，可以打开字幕编辑" : "转写任务未生成字幕"
+            } else if (["失败", "已取消", "已中断"].includes(job.state)) {
+                pane.speechRunning = false
+                pane.note = job.message
+            }
+        }
         function onStudioPreviewReady(result, error) {
             if (!pane.visible) return
             pane.note = error || ""
@@ -128,7 +258,7 @@ Dialog {
                 pane.page = result.page
             }
             if (result.rows !== undefined) {
-                pane.rows = Array.from(result.rows, row => Object.assign({}, row))
+                pane.rows = Array.from(result.rows, (row, index) => Object.assign({archiveIndex: index}, row))
                 pane.chosen = pane.rows.map(row => pane.isScan ? !row.blank : !row.directory)
                 if (pane.isScan && !pane.chosen.some(Boolean))
                     pane.chosen = pane.rows.map(() => true)
@@ -136,9 +266,37 @@ Dialog {
                     pane.note = "检测到 " + result.total + " 段，界面可选前 " + pane.rows.length + " 段"
             }
             if (result.pictures) pane.pictures = Array.from(result.pictures)
+            if (result.frame) pane.frameUrl = result.frame
+            if (result.encoders) {
+                pane.encoders = result.encoders
+                pane.note = "实测可用编码器 " + result.encoders.join("、")
+            }
+            if (result.audioTracks) {
+                pane.audioTracks = result.audioTracks
+                pane.mediaDuration = result.duration
+                pane.peaks = result.peaks
+            }
+            if (result.cues) pane.cues = result.cues
+            if (result.chapters) pane.chapters = result.chapters
+            if (result.markdown !== undefined) {
+                if (!pane.ready) pane.documentDraft = result.markdown
+                pane.documentHtml = result.html
+            }
             if (result.cells) pane.cells = Array.from(result.cells)
             if (result.text !== undefined) pane.textResult = result.text
-            if (result.fingerprint) pane.fingerprint = result.fingerprint
+            if (result.groups !== undefined) {
+                pane.duplicateGroups = result.groups
+                pane.fileCount = result.fileCount
+            }
+            if (result.asset) pane.assetInfo = result.asset
+            if (result.suggestions !== undefined) pane.suggestions = result.suggestions
+            if (result.fingerprint) {
+                if (pane.isAssist && pane.fingerprint && pane.fingerprint !== result.fingerprint) {
+                    pane.areas = []
+                    pane.note = "源文件变化，已清空之前确认的选区"
+                }
+                pane.fingerprint = result.fingerprint
+            }
             if (result.sample) pane.controller.playStudioSample(result.sample)
             if (result.photoSize) pane.note = result.photoSize.join(" × ") + " 像素 · " +
                                              (result.jpegBytes / 1024).toFixed(1) + " KiB"
@@ -148,12 +306,42 @@ Dialog {
 
     contentItem: ColumnLayout {
         spacing: 8
+        CollectionStudio {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: pane.isDedupe || pane.isAsset
+            studio: pane
+        }
+        RowLayout {
+            visible: pane.isArchive
+            TextField {
+                Layout.fillWidth: true
+                placeholderText: "筛选归档成员"
+                text: pane.archiveFilter
+                onTextEdited: pane.archiveFilter = text
+            }
+            GlowButton { text: "选中匹配"; compact: true; visible: pane.options.operation === "提取"; onClicked: pane.chooseArchiveMatches(true) }
+            GlowButton { text: "取消匹配"; compact: true; visible: pane.options.operation === "提取"; onClicked: pane.chooseArchiveMatches(false) }
+        }
+        MediaStudio {
+            Layout.fillWidth: true
+            Layout.fillHeight: pane.isAudioTimeline
+            visible: pane.isTimeline || pane.isAudioTimeline
+            studio: pane
+        }
+        DocumentStudio {
+            id: documentStudio
+            Layout.fillWidth: true
+            Layout.fillHeight: pane.documentMode
+            visible: pane.documentMode
+            studio: pane
+        }
         RowLayout {
             visible: pane.isRegion
             Layout.fillWidth: true
             Label {
                 Layout.fillWidth: true
-                text: pane.toolId === "pdf.redact" ?
+                text: pane.isAssist ? "拖动框选，或检测后逐项确认候选" : pane.toolId === "pdf.redact" ?
                     "在页面框选后点「添加遮盖」。导出 PDF 会移除原文字层和附件。" :
                     "用鼠标在预览图上拖动选择范围"
                 wrapMode: Text.Wrap
@@ -172,20 +360,20 @@ Dialog {
                 }
             }
             GlowButton {
-                visible: pane.toolId === "pdf.redact"
+                visible: pane.isRedaction
                 text: "添加遮盖"
                 enabled: pane.ready && !pane.controller.inspecting && pane.areas.length < 128 &&
                          pane.selection[2] < 0.999 && pane.selection[3] < 0.999
                 onClicked: pane.areas = pane.areas.concat([{page: pane.page, region: pane.selection.slice()}])
             }
             GlowButton {
-                visible: pane.toolId === "pdf.redact" && pane.areas.length > 0
+                visible: pane.isRedaction && pane.areas.length > 0
                 text: "撤回上一处"
                 onClicked: pane.areas = pane.areas.slice(0, -1)
             }
             GlowButton {
-                visible: pane.toolId !== "pdf.redact"
-                text: pane.toolId === "image.region_ocr" ? "识别选区" : "生成预览"
+                visible: !pane.isRedaction || pane.isAssist
+                text: pane.isAssist ? "检测候选" : pane.toolId === "image.region_ocr" ? "识别选区" : "生成预览"
                 enabled: pane.ready && !pane.controller.inspecting
                 onClicked: pane.request("evaluate")
             }
@@ -195,6 +383,22 @@ Dialog {
             Layout.fillWidth: true
             Layout.fillHeight: pane.isRegion
             visible: pane.isRegion
+            ListView {
+                Layout.preferredWidth: 145
+                Layout.fillHeight: true
+                visible: pane.isAssist && pane.suggestions.length > 0
+                clip: true
+                model: pane.suggestions
+                delegate: GlowButton {
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    text: (index + 1) + " · " + modelData.kind
+                    enabled: pane.areas.length < 128 && !pane.areas.some(area =>
+                        area.page === pane.page && JSON.stringify(area.region) === JSON.stringify(modelData.region))
+                    onClicked: pane.areas = pane.areas.concat([{page: pane.page, region: modelData.region}])
+                }
+            }
             Image {
                 id: preview
                 Layout.fillWidth: true
@@ -209,6 +413,19 @@ Dialog {
                     height: preview.paintedHeight
                     anchors.centerIn: parent
                     visible: preview.status === Image.Ready
+                    Repeater {
+                        model: pane.isAssist ? pane.suggestions : []
+                        delegate: Rectangle {
+                            required property var modelData
+                            x: paper.width * modelData.region[0]
+                            y: paper.height * modelData.region[1]
+                            width: paper.width * modelData.region[2]
+                            height: paper.height * modelData.region[3]
+                            color: "transparent"
+                            border.color: "#f0be33"
+                            border.width: 2
+                        }
+                    }
                     Repeater {
                         model: pane.areas.filter(area => area.page === pane.page)
                         delegate: Rectangle {
@@ -304,12 +521,12 @@ Dialog {
 
         ListView {
             id: results
-            visible: !pane.isRegion
+            visible: !pane.isRegion && !pane.documentMode && !pane.isAudioTimeline && !pane.isDedupe && !pane.isAsset
             Layout.fillWidth: true
             Layout.fillHeight: !pane.isRegion
             clip: true
             spacing: 5
-            model: pane.rows
+            model: pane.shownRows
             delegate: RowLayout {
                 required property var modelData
                 required property int index
@@ -318,8 +535,8 @@ Dialog {
                 CheckBox {
                     visible: (pane.isArchive && pane.options.operation === "提取" && !modelData.directory) ||
                              pane.isScan || (pane.isSilence && pane.options.mode !== "检测报告")
-                    checked: !!pane.chosen[index]
-                    onToggled: pane.setSelected(index, checked)
+                    checked: !!pane.chosen[modelData.archiveIndex]
+                    onToggled: pane.setSelected(modelData.archiveIndex, checked)
                 }
                 Image {
                     visible: pane.isScan
@@ -346,13 +563,40 @@ Dialog {
                         to: modelData.duration || 1
                         first.value: modelData.start || 0
                         second.value: modelData.end || 1
-                        stepSize: .01
+                        stepSize: .001
                         first.onMoved: pane.updateCut(index, first.value, second.value)
                         second.onMoved: pane.updateCut(index, first.value, second.value)
                     }
                     Label {
                         visible: pane.isTimeline
-                        text: timelineRange.first.value.toFixed(2) + "–" + timelineRange.second.value.toFixed(2) + " 秒"
+                        text: timelineRange.first.value.toFixed(3) + "–" + timelineRange.second.value.toFixed(3) + " 秒"
+                    }
+                    RowLayout {
+                        visible: pane.isTimeline
+                        Label { text: "起点秒" }
+                        SpinBox {
+                            from: 0; to: Math.floor(timelineRange.second.value * 1000)
+                            value: Math.round(timelineRange.first.value * 1000)
+                            editable: true
+                            textFromValue: value => (value / 1000).toFixed(3)
+                            valueFromText: text => Math.round(Number(text) * 1000)
+                            onValueModified: {
+                                timelineRange.first.value = value / 1000
+                                pane.updateCut(index, timelineRange.first.value, timelineRange.second.value)
+                            }
+                        }
+                        Label { text: "终点秒" }
+                        SpinBox {
+                            from: Math.ceil(timelineRange.first.value * 1000); to: Math.round((modelData.duration || 1) * 1000)
+                            value: Math.round(timelineRange.second.value * 1000)
+                            editable: true
+                            textFromValue: value => (value / 1000).toFixed(3)
+                            valueFromText: text => Math.round(Number(text) * 1000)
+                            onValueModified: {
+                                timelineRange.second.value = value / 1000
+                                pane.updateCut(index, timelineRange.first.value, timelineRange.second.value)
+                            }
+                        }
                     }
                 }
                 GlowButton {
@@ -371,7 +615,7 @@ Dialog {
                 }
                 GlowButton {
                     visible: pane.isTimeline || pane.isSilence
-                    enabled: !pane.controller.inspecting
+                    enabled: !pane.controller.inspecting && (!pane.isTimeline || pane.isValidCut(modelData))
                     text: pane.isSilence ? "试听" : "预览切点"
                     onClicked: pane.isSilence ? pane.request("listen", {index: index}) :
                                pane.request("shot", {index: modelData.source, start: modelData.start, end: modelData.end})
@@ -416,7 +660,9 @@ Dialog {
             text: pane.toolId === "folder.batch" ? "开始批处理" : "保存结果"
             primary: true
             enabled: pane.ready && !pane.controller.inspecting &&
-                     (pane.toolId !== "pdf.redact" || pane.areas.length > 0) &&
+                     (!pane.isMarkdown || pane.documentDraft.trim().length > 0) &&
+                     (!pane.isCaption || pane.cues.length > 0) &&
+                     (!pane.isRedaction || pane.areas.length > 0) &&
                      (pane.toolId !== "pdf.table_xlsx" || pane.cells.length > 0) &&
                      (!pane.isScan || pane.chosen.some(Boolean)) &&
                      (!pane.isArchive || pane.options.operation !== "提取" || pane.chosen.some(Boolean))

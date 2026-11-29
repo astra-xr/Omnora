@@ -45,6 +45,12 @@ void InspectionRunner::stop()
     m_process.stop();
 }
 
+void InspectionRunner::cancel()
+{
+    if (busy())
+        m_process.killTree();
+}
+
 void InspectionRunner::start(const QString &command, int timeout, const QJsonObject &request,
                              const QVariantMap *overrides)
 {

@@ -30,12 +30,19 @@ def photo_date(path):
 
 
 def rename_rows(ctx, inputs, params):
-    mode = choice(params, 'mode', ('number', 'replace', 'photo_date'))
+    from .datatools import safe_expression, regex_replace
+
+    mode = choice(params, 'mode', ('number', 'replace', 'regex', 'photo_date'))
     start = integer(params, 'start', 0, 10**9) if mode == 'number' else 0
     digits = integer(params, 'digits', 1, 12) if mode == 'number' else 1
     find = str(params['find'])
     if mode == 'replace' and not find:
         raise ValueError('请输入要替换的文字')
+    expression = safe_expression(find) if mode == 'regex' else None
+    replacement = str(params['replacement'])
+    if expression is not None and len(replacement) > 1024:
+        raise ValueError('替换字符串最多 1024 个字符')
+    deadline = time.monotonic() + 3
     rows = []
     for index, path in enumerate(regular_files(inputs, ctx)):
         name, error = '', ''
@@ -45,7 +52,12 @@ def rename_rows(ctx, inputs, params):
                 if truth(params['keep_name']):
                     stem += '-' + path.stem
             elif mode == 'replace':
-                stem = path.stem.replace(find, str(params['replacement']))
+                stem = path.stem.replace(find, replacement)
+            elif mode == 'regex':
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise ValueError('批量正则耗时过长，请分批处理')
+                stem = regex_replace(expression, replacement, path.stem, min(left, .05))
             else:
                 try:
                     stem = photo_date(path) + '-' + path.stem
@@ -88,12 +100,12 @@ def preview_rename(request):
 
 
 @tool('file.rename', '文件', '批量重命名（复制）', [
-    param('mode', '模式', 'number', 'choice', ['number', 'replace', 'photo_date']),
+    param('mode', '模式', 'number', 'choice', ['number', 'replace', 'photo_date', 'regex']),
     param('prefix', '前缀', 'file-'), param('start', '起始序号', '1', 'number'),
     param('digits', '序号位数', '4', 'number'), param('keep_name', '保留原文件名', 'false', 'bool'),
     param('find', '搜索文字'), param('replacement', '替换为（可空）'),
     param('expected_plan', '预览校验值', '', 'internal')],
-    description='支持编号、文字替换或 EXIF 拍摄日期，输出独立的副本。')
+    description='支持编号、文字与正则替换或 EXIF 拍摄日期，输出独立的副本。')
 def rename(ctx, inputs, params):
     rows = rename_rows(ctx, inputs, params)
     for row in rows:

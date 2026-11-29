@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 
-Dialog {
+SurfaceDialog {
     id: pane
     required property var controller
     property var paths: ({})

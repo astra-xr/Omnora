@@ -93,6 +93,11 @@ def archive_rows(path, limit):
         return [dict(name=name, bytes=size, directory=is_dir) for name, size, is_dir, _ in members]
 
 
+def archive_revision(path):
+    snapshot = path.stat()
+    return f'{snapshot.st_size}:{snapshot.st_mtime_ns}:{snapshot.st_ino}'
+
+
 def extract_archive(ctx, path, destination, selected, cap):
     with read_archive(path, cap) as (kind, archive, members):
         files = {name: (size, item) for name, size, directory, item in members if not directory}
@@ -168,9 +173,10 @@ def extract_archive(ctx, path, destination, selected, cap):
 
 
 @tool('file.archive', '文件', '归档浏览、打包与选取解压',
-      [param('operation', '操作', '提取', 'choice', ['提取', '浏览', '创建 7z', '创建 TAR', '创建 TAR.GZ', '创建 GZ']),
+      [param('operation', '操作', '提取', 'choice', ['提取', '浏览', '校验', '创建 7z', '创建 TAR', '创建 TAR.GZ', '创建 GZ']),
        param('max_mib', '提取大小上限 MiB', '2048', 'number'),
-       param('selected', '归档成员', 'all', 'internal')], maximum=1, engines=['py7zr'],
+       param('selected', '归档成员', 'all', 'internal'), param('fingerprint', '预览校验', '', 'internal')],
+      maximum=1, engines=['py7zr'],
       description='预览 7z、TAR、TAR.GZ、GZ 或 ZIP，选择成员后安全解压。')
 def archive_tool(ctx, inputs, params):
     import py7zr
@@ -178,6 +184,9 @@ def archive_tool(ctx, inputs, params):
     source = inputs[0]
     cap = integer(params, 'max_mib', 1, 8192)*1024**2
     operation = str(params['operation'])
+    stamp = str(params['fingerprint'])
+    if stamp and archive_revision(source) != stamp:
+        raise ValueError('归档已变化，请重新预览')
     if operation == '浏览':
         from .core import report
         return report(ctx, '归档文件清单.json', archive_rows(source, cap))
@@ -185,7 +194,17 @@ def archive_tool(ctx, inputs, params):
         dest = ctx.path('归档内容')
         dest.mkdir()
         extract_archive(ctx, source, dest, str(params['selected']), cap)
+        if stamp and archive_revision(source) != stamp:
+            raise ValueError('归档在解压期间发生变化')
         return [dest]
+    if operation == '校验':
+        from .core import report
+        if not any(not item['directory'] for item in archive_rows(source, cap)):
+            return report(ctx, '归档校验.json', dict(members=0, bytes=0))
+        with tempfile.TemporaryDirectory(prefix='归档校验-', dir=ctx.root) as folder:
+            extract_archive(ctx, source, Path(folder), 'all', cap)
+            files = [item for item in Path(folder).rglob('*') if item.is_file()]
+            return report(ctx, '归档校验.json', dict(members=len(files), bytes=sum(item.stat().st_size for item in files)))
     if operation == '创建 GZ':
         if not source.is_file():
             raise ValueError('GZ 只打包单个文件，打包目录请选择 TAR.GZ')

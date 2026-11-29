@@ -466,7 +466,7 @@ static bool verifyToolNavigation(QJSValue window, QObject *root, const QVariantL
         return false;
 
     search->setProperty("text", " PDF.OCR ");
-    if (visibleIds() != QStringList{"pdf.ocr"} || !showCategory(QStringLiteral("全部工具")) ||
+    if (visibleIds() != QStringList{"pdf.ocr", "pdf.ocr_layout"} || !showCategory(QStringLiteral("全部工具")) ||
         !search->property("text").toString().isEmpty() || visibleIds().size() != tools.size())
         return false;
 
@@ -479,25 +479,31 @@ static bool verifyToolNavigation(QJSValue window, QObject *root, const QVariantL
     return darkButton && lightButton && showCategory(QStringLiteral("常用")) && visibleIds() == featured;
 }
 
-static bool verifyButtonReflection(QObject *root)
+static bool verifyCommandPalette(QQmlApplicationEngine &engine, QObject *root)
 {
-    const auto *button = root->findChild<QQuickItem *>("workflowToggle");
-    const auto *reflection = button ? button->findChild<QQuickItem *>("buttonReflection") : nullptr;
-    if (!reflection || !button->window() || button->width() < 40)
+    auto *palette = root->findChild<QObject *>("commandPalette");
+    auto *window = qobject_cast<QQuickWindow *>(root);
+    if (!palette || !window)
         return false;
 
-    const auto moveOverButton = [button](qreal fraction) {
-        auto *window = button->window();
-        const auto local = button->mapToScene({button->width() * fraction, button->height() / 2});
-        QMouseEvent move(QEvent::MouseMove, local, window->mapToGlobal(local),
-                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(window, &move);
+    const auto panel = engine.newQObject(palette);
+    const auto sendKey = [window](Qt::Key key) {
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &press);
     };
-    moveOverButton(0.2);
-    const auto left = reflection->property("position").toPointF();
-    moveOverButton(0.8);
-    const auto right = reflection->property("position").toPointF();
-    return button->property("lit").toBool() && right.x() - left.x() > button->width() / 2;
+    if (!invokeQml(panel, "show", {QJSValue("pdf.ocr")}))
+        return false;
+    QCoreApplication::processEvents();
+    auto *results = palette->findChild<QObject *>("commandResults");
+    if (!results || results->property("count").toInt() != 2)
+        return false;
+    sendKey(Qt::Key_Down);
+    if (results->property("currentIndex").toInt() != 1)
+        return false;
+    sendKey(Qt::Key_Return);
+    const auto rootObject = engine.newQObject(root);
+    return rootObject.property("selected").property("id").toString() == "pdf.ocr_layout" &&
+           rootObject.property("inspectorVisible").toBool();
 }
 
 static bool verifyStudio(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
@@ -545,6 +551,152 @@ static bool verifyStudio(QQmlApplicationEngine &engine, QObject *root, Controlle
     const bool evaluated = loaded && wait([&] { return invokeQml(dialog, "request", {QJSValue("evaluate")}); },
                                           "photoSize");
     return invokeQml(dialog, "close") && evaluated;
+}
+
+static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObject *root,
+                                            Controller &controller)
+{
+    QTemporaryDir files;
+    auto *imageDialog = root->findChild<QObject *>("imageWorkbench");
+    auto *readerDialog = root->findChild<QObject *>("pdfReader");
+    if (!files.isValid() || !imageDialog || !readerDialog)
+        return false;
+
+    const auto png = files.filePath(QStringLiteral("原图 样本.png"));
+    const auto pdf = files.filePath(QStringLiteral("阅读 样本.pdf"));
+    QImage image(240, 160, QImage::Format_ARGB32);
+    image.fill(QColor(30, 100, 210, 95));
+    if (!image.save(png))
+        return false;
+    {
+        QPdfWriter writer(pdf);
+        QPainter painter(&writer);
+        if (!painter.isActive())
+            return false;
+        painter.drawText(800, 600, "Omnora workbench test");
+        if (!writer.newPage())
+            return false;
+        painter.drawText(800, 600, "Second page");
+    }
+    const auto contents = [](const QString &path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    const auto initialPng = contents(png);
+    const auto initialPdf = contents(pdf);
+    const auto waitUntil = [](const std::function<bool()> &ready) {
+        if (ready())
+            return true;
+        QEventLoop loop;
+        QTimer check;
+        QObject::connect(&check, &QTimer::timeout, &loop, [&] { if (ready()) loop.quit(); });
+        check.start(25);
+        QTimer::singleShot(8000, &loop, &QEventLoop::quit);
+        loop.exec();
+        return ready();
+    };
+    auto window = engine.newQObject(root);
+    auto editor = engine.newQObject(imageDialog);
+    auto reader = engine.newQObject(readerDialog);
+    root->findChild<QObject *>("outputDirectory")->setProperty("text", files.filePath("exports"));
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{png}));
+    if (!invokeQml(window, "openImageWorkbench") ||
+        !waitUntil([&] { return editor.property("currentPreview").toBool(); }))
+        return false;
+    editor.setProperty("rotation", 90);
+    if (!invokeQml(editor, "change") || editor.property("currentPreview").toBool() ||
+        !waitUntil([&] { return editor.property("currentPreview").toBool(); }))
+        return false;
+
+    const auto preview = editor.property("preview");
+    const auto after = preview.property("after").toVariant().toUrl().toLocalFile();
+    const auto encoded = contents(QFileInfo(after).dir().filePath("edited.png"));
+    if (encoded.isEmpty() || preview.property("width").toInt() != 160 ||
+        !invokeQml(editor, "exportImage") ||
+        contents(lastOutput(controller, "edited.png").filePath()) != encoded ||
+        contents(png) != initialPng || !invokeQml(editor, "close"))
+        return false;
+
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{pdf}));
+    if (!invokeQml(window, "openPdfReader") || !waitUntil([&] {
+        const auto imageFile = reader.property("images").property(0).toVariant().toUrl().toLocalFile();
+        return !controller.inspecting() && QFileInfo(imageFile).isFile();
+    }))
+        return false;
+    QString error;
+    const auto logFailure = QObject::connect(&controller, &Controller::pdfReaderReady, &controller,
+        [&](const QString &, const QVariantMap &, const QString &reason) { if (!reason.isEmpty()) error = reason; });
+    readerDialog->findChild<QObject *>("pdfSearchTerm")->setProperty("text", "workbench");
+    const bool passed = invokeQml(reader, "searchDocument") &&
+        waitUntil([&] { return reader.property("matches").property("length").toInt() == 1; }) &&
+        invokeQml(reader, "markSearchHit") && reader.property("dirty").toBool() &&
+        invokeQml(reader, "exportPdf") &&
+        waitUntil([&] { return !reader.property("dirty").toBool() && lastOutput(controller, "annotated.pdf").isFile(); }) &&
+        contents(pdf) == initialPdf && invokeQml(reader, "leave");
+    QObject::disconnect(logFailure);
+    if (!error.isEmpty())
+        qWarning().noquote() << error;
+    if (!passed)
+        return false;
+
+    auto *workspaceObject = root->findChild<QObject *>("toolWorkspace");
+    auto *studioObject = root->findChild<QObject *>("studioPreview");
+    if (!workspaceObject || !studioObject)
+        return false;
+    auto workspace = engine.newQObject(workspaceObject);
+    auto studio = engine.newQObject(studioObject);
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{}));
+    const QList<QPair<QString, QString>> entries{{"pdf", "pdf.docx"}, {"video", "video.timeline"},
+                                                 {"audio", "audio.timeline"}, {"data", "data.convert"},
+                                                 {"files", "file.dedupe_collection"}, {"privacy", "privacy.doc_metadata"},
+                                                 {"documents", "doc.markdown"}};
+    for (const auto &[category, first] : entries) {
+        if (!invokeQml(window, "openToolWorkspace", {QJSValue(category)}) ||
+            workspace.property("selected").property("id").toString() != first)
+            return false;
+    }
+    if (!invokeQml(workspace, "runOperation") ||
+        !waitUntil([&] { return !controller.inspecting() && studio.property("ready").toBool(); }))
+        return false;
+    studio.setProperty("documentDraft", QStringLiteral("# 万象工作台\n\n<script>literal</script>"));
+    if (!invokeQml(studio, "request", {QJSValue("evaluate")}) ||
+        !waitUntil([&] { return !controller.inspecting() && studio.property("documentHtml").toString().contains("<h1>"); }) ||
+        !runTask(controller, [&] { return invokeQml(studio, "saveResult"); }))
+        return false;
+    const auto html = QString::fromUtf8(contents(lastOutput(controller, QStringLiteral("文档.html")).filePath()));
+    if (!html.contains(QStringLiteral("<h1>万象工作台</h1>")) || !html.contains("&lt;script&gt;") ||
+        html.contains("<script>"))
+        return false;
+
+    auto *projectObject = root->findChild<QObject *>("projectWorkbench");
+    if (!projectObject)
+        return false;
+    const auto saved = controller.saveProject({}, QStringLiteral("项目样本"), {png});
+    const auto projectId = saved.value("id").toString();
+    if (!saved.value("error").toString().isEmpty() || !controller.activateProject(projectId) ||
+        !runTask(controller, [&] {
+            controller.submit("file.hash", {png}, {}, files.filePath("project-out"));
+            return true;
+        }) || !controller.reloadProjects().isEmpty())
+        return false;
+    const auto projects = controller.projects();
+    if (projects.size() != 1)
+        return false;
+    const auto project = projects.constFirst().toMap();
+    const auto tasks = project.value("tasks").toList();
+    if (tasks.size() != 1)
+        return false;
+    const auto outputs = tasks.constFirst().toMap().value("outputs").toList();
+    const auto hashed = lastOutput(controller, "hashes.json").absoluteFilePath();
+    auto projectView = engine.newQObject(projectObject);
+    if (project.value("inputs").toStringList() != QStringList{QDir::fromNativeSeparators(png)} ||
+        outputs.size() != 1 || outputs.constFirst().toMap().value("path").toString() != hashed ||
+        !invokeQml(projectView, "show", {engine.toScriptValue(QVariantList{png})}) ||
+        projectView.property("selectedId").toString() != projectId ||
+        !invokeQml(projectView, "close"))
+        return false;
+    return controller.removeProject(projectId).isEmpty() && controller.activeProject().isEmpty() &&
+           QFileInfo::exists(hashed) && contents(png) == initialPng;
 }
 
 static bool verifyToolCatalogueReload(Controller &controller, const QVariantList &initialTools)
@@ -992,12 +1144,16 @@ static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controll
         qWarning("Tool navigation, search, or button theme verification failed.");
         return false;
     }
-    if (!verifyButtonReflection(root)) {
-        qWarning("The button reflection did not follow the pointer.");
+    if (!verifyCommandPalette(engine, root)) {
+        qWarning("Command palette keyboard navigation verification failed.");
         return false;
     }
     if (!verifyStudio(engine, root, controller)) {
         qWarning("Studio preview or favorites verification failed.");
+        return false;
+    }
+    if (!verifyReadingAndImageWorkbenches(engine, root, controller)) {
+        qWarning("Image workbench or PDF reading, search and annotation export failed.");
         return false;
     }
     const auto call = [&](const char *method, const QJSValueList &arguments = {}) {

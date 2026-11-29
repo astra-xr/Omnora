@@ -12,6 +12,7 @@
 #include "engineregistry.h"
 #include "inspectionrunner.h"
 #include "previewservice.h"
+#include "projectcatalog.h"
 #include "taskstore.h"
 #include "toolregistry.h"
 class Controller final : public QObject {
@@ -28,6 +29,8 @@ class Controller final : public QObject {
  Q_PROPERTY(QStringList favorites READ favorites NOTIFY favoritesChanged)
  Q_PROPERTY(bool hasBundledEngines READ hasBundledEngines CONSTANT)
  Q_PROPERTY(QVariantList engineOptions READ engineOptions CONSTANT)
+ Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
+ Q_PROPERTY(QString activeProject READ activeProject NOTIFY projectsChanged)
 public:
  explicit Controller(const QString &taskDirectory, QObject *parent=nullptr);
  ~Controller() override;
@@ -41,6 +44,12 @@ public:
  bool inspecting() const { return inspection.busy(); }
  QVariantList presets() const { return m_presets; }
  QStringList favorites() const { return m_favorites; }
+ QVariantList projects() const { return m_projects; }
+ QString activeProject() const { return m_activeProject; }
+ Q_INVOKABLE QString reloadProjects();
+ Q_INVOKABLE QVariantMap saveProject(QString id, const QString &name, const QVariantList &inputs);
+ Q_INVOKABLE QString removeProject(const QString &id);
+ Q_INVOKABLE bool activateProject(const QString &id);
  Q_INVOKABLE bool setFavorites(const QStringList &ids);
  Q_INVOKABLE void previewStudio(const QString &tool, const QVariantList &inputs, const QVariantMap &params,
                                 const QVariantMap &options);
@@ -68,6 +77,10 @@ public:
  Q_INVOKABLE void previewPdfCompression(const QVariantList &inputs, const QString &pages, int targetKiB, int page);
  Q_INVOKABLE void clearPdfCompression();
  Q_INVOKABLE QString savePdfCompression(const QString &output);
+ Q_INVOKABLE void previewImageWorkbench(const QString &path, const QVariantMap &edits, int revision);
+ Q_INVOKABLE void previewPdfReader(const QVariantMap &request);
+ Q_INVOKABLE void clearWorkbench(const QString &kind);
+ Q_INVOKABLE QString saveWorkbench(const QString &kind, const QString &output, int revision = -1);
  Q_INVOKABLE void submit(QString tool,QVariantList inputs,QVariantMap params,QString output);
  Q_INVOKABLE void submitWorkflow(QVariantList steps,QVariantList inputs,QString output);
  Q_INVOKABLE void cancel(int index);
@@ -83,7 +96,10 @@ signals:
  void inspectionChanged();
  void presetsChanged();
  void favoritesChanged();
+ void projectsChanged();
  void studioPreviewReady(QVariantMap preview, QString error);
+ void imageWorkbenchReady(int revision, QVariantMap preview, QString error);
+ void pdfReaderReady(QString action, QVariantMap result, QString error);
  void enginesChecked(QVariantMap results, QString message);
  void pdfPreviewReady(QVariantList pages, QString error);
  void pdfCompressionReady(QVariantMap preview, QString error);
@@ -95,6 +111,10 @@ private:
  InspectionRunner inspection;
  PreviewService previews;
  TaskStore taskStore;
+ ProjectCatalog projectCatalog;
+ QVariantList m_projects;
+ QString m_activeProject;
+ void recordProjectTask(const QVariantMap &task);
  QString m_historyWarning;
  QVariantList m_jobs; QString m_status; WorkerProcess worker; QByteArray buffer; QQueue<Request> pending; int active=-1;
  QTimer cancelDeadline;
@@ -111,6 +131,7 @@ private:
  QVariantMap candidateEngines;
  bool saveEngines = false;
  void finishEngineCheck(const QJsonValue &result, QString error);
+ QString recordPreviewExport(const PreviewService::SavedPreview &saved, const QString &title);
  void finishJob(QVariantMap values);
  void readWorkerOutput(bool finished = false);
  bool storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight);

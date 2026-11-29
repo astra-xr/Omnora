@@ -1,11 +1,24 @@
-## 万象 1.0.0
+## 万象 1.1.0 · Windows x64 完整版
 
-- **稳定核心与 79 项工具**。修复任务数据库并发迁移、长路径下的工作流产物登记、Office 临时配置清理和安装事务中断恢复。磁盘空间不足会报告原因，清理空间后可重试。
-- **内置 OCR 隔离**。Tesseract 在无网络能力的 Windows AppContainer 中处理图像，使用只读运行副本。Windows 隔离验收和各工具的处理边界见[安全说明](https://github.com/astra-xr/Omnora/blob/v1.0.0/docs/SECURITY.md)。
-- **覆盖升级**。关闭万象后在原目录运行安装包。启动校验失败会回滚，任务历史、设置和个人文件可继续使用。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。
+### 新界面
 
-下载 `Omnora-1.0.0-Windows-x64-Full-Setup.exe`，双击进入中文安装向导。支持 Windows 10（1809 及以上）和 Windows 11 x64。可使用同页的 SHA-256 校验文件核对下载。
+- 曜石紫深色和瓷白浅色采用各自的配色，主题可跟随系统。
+- 沉浸式顶栏、可折叠分类导航、首页拖入区和收藏卡片，选中工具后展开属性栏。
+- 按 `Ctrl+K` 搜索工具、专业工作台和常用操作。可用方向键选择，Enter 打开，Esc 关闭。
+- 任务中心集中展示状态、进度、执行记录和结果。图标、控件、工作台画布及设置入口使用统一样式。
 
-完整安装包内置 Qt、Python、FFmpeg、Tesseract（含英文和简体中文语言包）、LibreOffice 及 whisper.cpp。语音转写的模型约 75 MiB，首次使用可勾选下载，之后可离线运行。音视频文件在本机处理。
+### 相比 1.0.0 新增的功能
 
-安装目录的 `engines/NOTICES.txt` 列有内置引擎出处和许可证。FFmpeg 与 Tesseract 对应源码附件供开发者查阅，LibreOffice 26.8.3.1 的源码见其上游镜像。[LibreOffice 源码目录](https://mirrors.ibiblio.org/libreoffice/src/26.8.3/)
+- **图片与 PDF 阅读**。图片工作台支持压缩对照、同步缩放、裁剪调色、文字或图片水印和多帧选帧。PDF 阅读支持连续浏览、搜索、书签、高亮、下划线、删除线、矩形和便签，导出为新 PDF。
+- **PDF 转换与 OCR**。扫描件可转带文字的可编辑 DOCX，支持带页码的文字差异、逐词坐标和置信度的版面 OCR。
+- **视频、音频与字幕**。视频可按毫秒选段、预览定位帧、检测 H.264 编码器并查看编码进度。音频支持逐轨波形、试听、剪辑和离线转写。可编辑 SRT/VTT 并提取或写入文字字幕轨。
+- **文档与开发者工具**。Office 与 OpenDocument 同类批量互转，Markdown 编辑、预览和导出，模板与 EPUB 章节文字导出。支持 JSON、CSV、XML、YAML 转换，表格筛选与字段映射、正则替换和编码检测。
+- **文件、归档、隐私与项目**。按内容查重、导出保留所选文件的目录副本、查找相似图片、正则改名、归档查询和完整性校验。支持 PDF 与 Office 文档属性清理，OCR 提供手机号、身份证号、车牌候选，选区经人工确认后导出遮盖副本。人脸候选需要可选 OpenCV。项目保存输入及关联任务和结果。
+
+工具清单由 79 项增加到 99 项。PDF 转 DOCX 以可编辑文字与 OCR 为主。Office 属性清理保留正文。长期开发手册保留在源码仓库，安装包验收会检查安装目录是否误带该文档。
+
+### 安装与升级
+
+下载 `Omnora-1.1.0-Windows-x64-Full-Setup.exe`，关闭正在运行的万象后打开中文安装向导。支持 Windows 10（1809 及以上）和 Windows 11 x64。覆盖升级沿用当前安装目录，设置和任务历史继续保存在本机。可用同页的 SHA-256 文件校验下载。
+
+完整包内置 Qt、Python、FFmpeg、Tesseract（英文和简体中文语言包）、LibreOffice 和 whisper.cpp。转写模型首次可手动下载，之后可离线运行。内置引擎的来源与许可证见安装目录的 `engines/NOTICES.txt`。FFmpeg 与 Tesseract 对应源码附件供开发者查阅。[LibreOffice 源码目录](https://mirrors.ibiblio.org/libreoffice/src/26.8.3/)

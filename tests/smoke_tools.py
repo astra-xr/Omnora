@@ -14,6 +14,7 @@ import zipfile
 
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from openpyxl import load_workbook
 
 from formabox.__main__ import engine_availability
@@ -37,6 +38,38 @@ def image_modified(path):
 
 def pdf_pages(path):
     return len(PdfReader(path).pages)
+
+
+def text_pdf(path, value):
+    writer = PdfWriter()
+    page = writer.add_blank_page(320, 200)
+    font = DictionaryObject({NameObject('/Type'): NameObject('/Font'),
+                             NameObject('/Subtype'): NameObject('/Type1'),
+                             NameObject('/BaseFont'): NameObject('/Helvetica')})
+    page[NameObject('/Resources')] = DictionaryObject({
+        NameObject('/Font'): DictionaryObject({NameObject('/F1'): writer._add_object(font)})
+    })
+    contents = DecodedStreamObject()
+    contents.set_data(f'BT /F1 20 Tf 30 120 Td ({value}) Tj ET'.encode('ascii'))
+    page[NameObject('/Contents')] = writer._add_object(contents)
+    writer.write(path)
+
+
+def epub_fixture(path):
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('mimetype', 'application/epub+zip')
+        archive.writestr('META-INF/container.xml',
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+            '<rootfile full-path="OEBPS/book.opf"/></rootfiles></container>')
+        archive.writestr('OEBPS/book.opf',
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:fixture:omnora</dc:identifier>'
+            '<dc:title>示例电子书</dc:title><dc:language>zh-CN</dc:language></metadata><manifest>'
+            '<item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>'
+            '<spine><itemref idref="c1"/></spine></package>')
+        archive.writestr('OEBPS/chapter.xhtml',
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第 1 章</title></head>'
+            '<body><p>电子书正文</p><script>隐藏脚本</script></body></html>')
 
 def workbook_rows(path):
     book = load_workbook(path, read_only=True)
@@ -255,6 +288,29 @@ def run_suite(root):
     check('data.json_csv', [records], lambda p: list(csv.reader(p[0].read_text(encoding='utf-8-sig').splitlines()))
           == [['a', 'b', 'c'], ['1', '中文', ''], ['2', "'=1+2", '[true]']])
     check('doc.pdf', [document], lambda p: pdf_pages(p[0]) == 1 and 'FormaBox' in PdfReader(p[0]).pages[0].extract_text())
+    check('doc.office_convert', [document], lambda p: 'FormaBox' in
+          zipfile.ZipFile(p[0]).read('word/document.xml').decode('utf-8'))
+    check('doc.markdown', [], lambda p: '<h1>标题</h1>' in p[0].read_text(encoding='utf-8') and
+          '<img' not in p[0].read_text(encoding='utf-8'), {'draft': '# 标题\n\n<img src="https://example.invalid/">'})
+    check('doc.template', [], lambda p: '## 待办' in p[0].read_text(encoding='utf-8'), {'template': '会议纪要'})
+    ebook = samples / '电子书.epub'
+    epub_fixture(ebook)
+    check('doc.epub', [ebook], lambda p: p[0].read_text(encoding='utf-8').startswith('## 第 1 章\n\n电子书正文')
+          and '隐藏脚本' not in p[0].read_text(encoding='utf-8'))
+    xml = samples / '结构.xml'
+    xml.write_text('<root id="A"><item>中文</item></root>', encoding='utf-8')
+    check('data.convert', [xml], lambda p: read_json(p[0])['children'][0]['text'] == '中文')
+    check('data.table', [records], lambda p: read_json(p[0]) == [{'编号': 1, '说明': '中文'}],
+          {'column': 'a', 'comparison': '等于', 'query': '1', 'mapping': '{"a":"编号","b":"说明"}', 'format': 'json'})
+    check('text.regex', [plain], lambda p: p[0].read_text(encoding='utf-8').endswith('替换\n'),
+          {'pattern': '(?m)^abc$', 'replacement': '替换'})
+    check('text.detect_encoding', [captions], lambda p: read_json(p[0])[0]['encoding'] == 'utf-8-sig')
+    check('file.dedupe_collection', [plain, duplicate, other], lambda p: len(list(p[0].rglob('*.txt'))) == 2 and
+          len(read_json(p[1])['duplicates']) == 1)
+    related_image = samples / '相似副本.png'
+    Image.new('RGB', (120, 160), 'red').save(related_image)
+    check('file.similar_images', [image, related_image], lambda p: read_json(p[0])[0]['distance'] == 0)
+    check('file.inspect_asset', [plain], lambda p: read_json(p[0])['bytes'] == plain.stat().st_size)
 
     encrypted = check('privacy.encrypt', [data], lambda p: p[0].read_bytes().startswith(b'FBXENC\x01'), pw)
     check('privacy.decrypt', encrypted or [None], lambda p: p[0].read_bytes() == data.read_bytes(), pw)
@@ -262,12 +318,24 @@ def run_suite(root):
     check('privacy.image_info', [image], lambda p: 'Author' in read_json(p[0])[0]['metadata_keys'])
     check('privacy.image_redact', [image], lambda p: Image.open(p[0]).getpixel((2, 2)) == (0, 0, 0, 255)
           and Image.open(p[0]).getpixel((200, 200)) == (255, 0, 0, 255))
+    check('privacy.doc_metadata', [pdf], lambda p: not PdfReader(p[0]).metadata and pdf_pages(p[0]) == 2)
+    check('privacy.assist', [image], lambda p: Image.open(p[0]).getpixel((2, 2)) == (0, 0, 0)
+          and Image.open(p[0]).getpixel((200, 200)) == (255, 0, 0),
+          {'regions': '[{"page":1,"region":[0,0,0.2,0.2]}]'})
 
     check('image.id_photo', [image], lambda p: image_info(p[0]) == ('JPEG', (295, 413)) and pdf_pages(p[1]) == 1)
     check('image.region_ocr', [ocr], lambda p: 'HELLO 123' in p[0].read_text(encoding='utf-8'), {'language': 'eng'})
     check('pdf.clean_scan', [ocr], lambda p: pdf_pages(p[0]) == 1 and 'HELLO' in PdfReader(p[0]).pages[0].extract_text(),
           {'language': 'eng'})
     check('pdf.compare', [pdf, scan_pdf], lambda p: 'id="d1"' in p[0].read_text(encoding='utf-8'))
+    before_pdf, after_pdf = samples/'文字A.pdf', samples/'文字B.pdf'
+    text_pdf(before_pdf, 'Edition alpha')
+    text_pdf(after_pdf, 'Edition beta')
+    check('pdf.docx', [before_pdf], lambda p: b'Edition alpha' in zipfile.ZipFile(p[0]).read('word/document.xml'))
+    check('pdf.text_compare', [before_pdf, after_pdf],
+          lambda p: 'Edition alpha' in p[0].read_text(encoding='utf-8') and 'Edition beta' in p[0].read_text(encoding='utf-8'))
+    check('pdf.ocr_layout', [scan_pdf], lambda p: any(word['text'] == 'HELLO' and len(word['box']) == 4
+          for word in read_json(p[0])['pages'][0]['words']), {'language': 'eng', 'layout': '6'})
     check('pdf.table_xlsx', numbered or [None], lambda p: workbook_rows(p[0]) == [('4',)],
           {'page': 2})
     check('pdf.redact', [pdf], lambda p: pdf_pages(p[0]) == 2 and not any(page.extract_text() for page in PdfReader(p[0]).pages),
@@ -280,6 +348,12 @@ def run_suite(root):
           {'frames': 4, 'columns': 2})
     check('audio.silence', [silence_sample], lambda p: .8 < wav_duration(p[0]) < 1.2 and len(read_json(p[1])['spans']) == 1,
           {'mode': '删除选中'})
+    check('audio.timeline', [silence_sample], lambda p: .48 < wav_duration(p[0]) < .52,
+          {'start': '.1', 'end': '.6', 'gain': '-3'})
+    check('subtitle.edit', [captions], lambda p: '已编辑字幕' in p[0].read_text(encoding='utf-8'),
+          {'cues': '[{"start":20,"end":460,"text":"已编辑字幕"}]'})
+    muxed = check('subtitle.embed', [video, captions], lambda p: media_test(p[0], '0:v:0'), {'format': 'mp4'})
+    check('subtitle.extract', muxed or [None], lambda p: '演示字幕' in p[0].read_text(encoding='utf-8'))
     check('file.archive', archive or [None], lambda p: next(p[0].iterdir()).read_bytes() == plain.read_bytes())
     batch_dir = samples/'批处理'
     nested = batch_dir/'子目录'

@@ -14,7 +14,7 @@ class PreviewService final : public QObject {
     Q_OBJECT
 
 public:
-    struct SavedPdf {
+    struct SavedPreview {
         QString error;
         QString path;
         QVariantMap details;
@@ -32,13 +32,19 @@ public:
     void clearPdfCompression();
     void clearStudioPreview();
     void playStudioSample(const QUrl &url) const;
-    SavedPdf savePdfCompression(const QString &output) const;
+    void previewImage(const QString &path, const QVariantMap &edits, int revision);
+    void previewReader(const QVariantMap &request);
+    void clearWorkbench(const QString &kind);
+    SavedPreview savePdfCompression(const QString &output) const;
+    SavedPreview saveWorkbench(const QString &kind, const QString &output, int revision) const;
 
 signals:
     void pdfPreviewReady(QVariantList pages, QString error);
     void pdfCompressionReady(QVariantMap preview, QString error);
     void renamePreviewReady(QVariantList rows, QString plan, QString error);
     void studioPreviewReady(QVariantMap preview, QString error);
+    void imageWorkbenchReady(int revision, QVariantMap preview, QString error);
+    void pdfReaderReady(QString action, QVariantMap result, QString error);
 
 private:
     bool makeBatch(std::unique_ptr<QTemporaryDir> &root);
@@ -46,6 +52,10 @@ private:
     void finishPdf(const QJsonObject &request, const QJsonValue &result, QString error);
     void finishCompression(const QJsonValue &result, QString error);
     void finishStudio(const QJsonValue &result, QString error);
+    void finishImage(const QJsonObject &request, const QJsonValue &result, QString error);
+    void finishReader(const QJsonObject &request, const QJsonValue &result, QString error);
+    SavedPreview savePreview(const QTemporaryDir *root, const QString &name, const QString &targetName,
+                             qint64 size, const QString &output, const QVariantMap &details) const;
 
     InspectionRunner &m_inspection;
     std::unique_ptr<QTemporaryDir> m_pdfRoot;
@@ -54,5 +64,11 @@ private:
     std::unique_ptr<QTemporaryDir> m_compression;
     QVariantMap m_compressionDetails;
     qint64 m_compressionSize = 0;
+    std::unique_ptr<QTemporaryDir> m_image;
+    std::unique_ptr<QTemporaryDir> m_reader;
+    QVariantMap m_imageResult;
+    qint64 m_readerSize = 0;
+    int m_imageRevision = -1;
+    QList<int> m_readerCache;
     bool m_discardPending = false;
 };

@@ -1123,7 +1123,8 @@
         "choices": [
           "number",
           "replace",
-          "photo_date"
+          "photo_date",
+          "regex"
         ]
       },
       {
@@ -1178,7 +1179,7 @@
     ],
     "minimum": 1,
     "maximum": 0,
-    "description": "支持编号、文字替换或 EXIF 拍摄日期，输出独立的副本。",
+    "description": "支持编号、文字与正则替换或 EXIF 拍摄日期，输出独立的副本。",
     "engines": []
   },
   {
@@ -1568,6 +1569,7 @@
         "choices": [
           "提取",
           "浏览",
+          "校验",
           "创建 7z",
           "创建 TAR",
           "创建 TAR.GZ",
@@ -1585,6 +1587,13 @@
         "key": "selected",
         "label": "归档成员",
         "default": "all",
+        "kind": "internal",
+        "choices": []
+      },
+      {
+        "key": "fingerprint",
+        "label": "预览校验",
+        "default": "",
         "kind": "internal",
         "choices": []
       }
@@ -1780,6 +1789,19 @@
           "640x360",
           "1280x720",
           "1920x1080"
+        ]
+      },
+      {
+        "key": "encoder",
+        "label": "H.264 编码器",
+        "default": "libx264",
+        "kind": "choice",
+        "choices": [
+          "auto",
+          "libx264",
+          "h264_nvenc",
+          "h264_qsv",
+          "h264_amf"
         ]
       },
       {
@@ -1979,6 +2001,152 @@
     ]
   },
   {
+    "id": "audio.timeline",
+    "category": "音频",
+    "label": "音轨波形与选段",
+    "params": [
+      {
+        "key": "track",
+        "label": "音轨索引（从 0 开始）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "start",
+        "label": "起点秒",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "end",
+        "label": "终点秒（空为结尾）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "format",
+        "label": "输出格式",
+        "default": "wav",
+        "kind": "choice",
+        "choices": [
+          "wav",
+          "flac",
+          "mp3"
+        ]
+      },
+      {
+        "key": "gain",
+        "label": "增益 dB",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "按实际音轨显示波形，试听、剪切所选区域并另存音频。",
+    "engines": [
+      "ffmpeg"
+    ]
+  },
+  {
+    "id": "subtitle.extract",
+    "category": "视频",
+    "label": "提取视频内嵌字幕",
+    "params": [
+      {
+        "key": "track",
+        "label": "字幕轨索引（从 0 开始）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "format",
+        "label": "字幕格式",
+        "default": "srt",
+        "kind": "choice",
+        "choices": [
+          "srt",
+          "vtt"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "提取选择的文字字幕轨。图像字幕需要单独 OCR。",
+    "engines": [
+      "ffmpeg"
+    ]
+  },
+  {
+    "id": "subtitle.embed",
+    "category": "视频",
+    "label": "写入内嵌字幕轨",
+    "params": [
+      {
+        "key": "format",
+        "label": "容器",
+        "default": "mkv",
+        "kind": "choice",
+        "choices": [
+          "mkv",
+          "mp4"
+        ]
+      },
+      {
+        "key": "language",
+        "label": "字幕语言",
+        "default": "zho",
+        "kind": "choice",
+        "choices": [
+          "zho",
+          "eng",
+          "jpn",
+          "kor",
+          "und"
+        ]
+      }
+    ],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "输入一段视频和一个 SRT 或 WebVTT，追加可开关的字幕轨。",
+    "engines": [
+      "ffmpeg"
+    ]
+  },
+  {
+    "id": "subtitle.edit",
+    "category": "音频",
+    "label": "字幕时间轴编辑",
+    "params": [
+      {
+        "key": "format",
+        "label": "输出字幕格式",
+        "default": "srt",
+        "kind": "choice",
+        "choices": [
+          "srt",
+          "vtt"
+        ]
+      },
+      {
+        "key": "cues",
+        "label": "编辑稿",
+        "default": "",
+        "kind": "internal",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "逐条修改字幕文字和毫秒时间码，支持已有 SRT、WebVTT 或离线转写生成的 SRT。",
+    "engines": []
+  },
+  {
     "id": "audio.transcribe",
     "category": "音频",
     "label": "本地语音转文字与字幕",
@@ -1997,6 +2165,13 @@
         ]
       },
       {
+        "key": "track",
+        "label": "音轨索引（从 0 开始）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
         "key": "download_model",
         "label": "允许首次下载模型（约 75 MiB）",
         "default": "false",
@@ -2010,6 +2185,444 @@
     "engines": [
       "ffmpeg",
       "whisper-cli"
+    ]
+  },
+  {
+    "id": "pdf.ocr_layout",
+    "category": "PDF",
+    "label": "扫描 PDF 版面 OCR",
+    "params": [
+      {
+        "key": "pages",
+        "label": "页码范围（空为全部）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "language",
+        "label": "OCR 语言",
+        "default": "chi_sim+eng",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "dpi",
+        "label": "OCR 渲染 DPI",
+        "default": "240",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "layout",
+        "label": "区域布局",
+        "default": "3",
+        "kind": "choice",
+        "choices": [
+          "3",
+          "4",
+          "6",
+          "11"
+        ]
+      },
+      {
+        "key": "enhance",
+        "label": "增强扫描对比度",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "导出逐词文本、位置、行号及置信度。布局 3 自动，4 单列，6 单块，11 稀疏文字。",
+    "engines": [
+      "pypdfium2",
+      "tesseract"
+    ]
+  },
+  {
+    "id": "pdf.docx",
+    "category": "PDF",
+    "label": "PDF 转可编辑 Word",
+    "params": [
+      {
+        "key": "pages",
+        "label": "页码范围（空为全部）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "ocr",
+        "label": "识别无文字层页面",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "language",
+        "label": "OCR 语言",
+        "default": "chi_sim+eng",
+        "kind": "text",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 8,
+    "description": "提取文字并按源页分页生成 DOCX，可启用扫描 OCR。复杂版式、图片和表格需另行排版。",
+    "engines": [
+      "pypdfium2"
+    ]
+  },
+  {
+    "id": "pdf.text_compare",
+    "category": "PDF",
+    "label": "PDF 文字差异",
+    "params": [],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "按文字行比较两版 PDF，差异带原文档页码。扫描页需先识别。",
+    "engines": [
+      "pypdfium2"
+    ]
+  },
+  {
+    "id": "doc.office_convert",
+    "category": "文档",
+    "label": "Office / OpenDocument 批量互转",
+    "params": [
+      {
+        "key": "format",
+        "label": "输出格式",
+        "default": "docx",
+        "kind": "choice",
+        "choices": [
+          "docx",
+          "odt",
+          "xlsx",
+          "ods",
+          "pptx",
+          "odp"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 32,
+    "description": "在文档、表格、演示文稿各自类别内批量转换。",
+    "engines": [
+      "LibreOffice"
+    ]
+  },
+  {
+    "id": "doc.template",
+    "category": "文档",
+    "label": "创建 Markdown 模板",
+    "params": [
+      {
+        "key": "template",
+        "label": "模板",
+        "default": "项目说明",
+        "kind": "choice",
+        "choices": [
+          "项目说明",
+          "会议纪要",
+          "学习笔记"
+        ]
+      },
+      {
+        "key": "title",
+        "label": "标题",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      }
+    ],
+    "minimum": 0,
+    "maximum": 1,
+    "description": "创建项目说明、会议纪要或学习笔记的 Markdown。",
+    "engines": []
+  },
+  {
+    "id": "doc.markdown",
+    "category": "文档",
+    "label": "Markdown 编辑与导出",
+    "params": [
+      {
+        "key": "format",
+        "label": "输出格式",
+        "default": "html",
+        "kind": "choice",
+        "choices": [
+          "md",
+          "html",
+          "pdf"
+        ]
+      },
+      {
+        "key": "draft",
+        "label": "本次编辑稿",
+        "default": "",
+        "kind": "internal",
+        "choices": []
+      }
+    ],
+    "minimum": 0,
+    "maximum": 1,
+    "description": "本地编辑、预览和导出。可发送已有 Markdown 或创建新的文档。",
+    "engines": []
+  },
+  {
+    "id": "doc.epub",
+    "category": "文档",
+    "label": "EPUB 预览与提取",
+    "params": [
+      {
+        "key": "format",
+        "label": "导出格式",
+        "default": "md",
+        "kind": "choice",
+        "choices": [
+          "md",
+          "txt"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "按电子书阅读顺序预览章节，导出无 DRM 的 EPUB 文字。",
+    "engines": []
+  },
+  {
+    "id": "data.convert",
+    "category": "文档",
+    "label": "JSON / CSV / XML / YAML 转换",
+    "params": [
+      {
+        "key": "format",
+        "label": "输出格式",
+        "default": "json",
+        "kind": "choice",
+        "choices": [
+          "json",
+          "csv",
+          "xml",
+          "yaml"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 16,
+    "description": "结构化格式互转。CSV 使用对象数组，XML 保留元素结构。",
+    "engines": [
+      "PyYAML"
+    ]
+  },
+  {
+    "id": "data.table",
+    "category": "文档",
+    "label": "表格筛选与字段映射",
+    "params": [
+      {
+        "key": "column",
+        "label": "筛选字段（可空）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "comparison",
+        "label": "比较",
+        "default": "包含",
+        "kind": "choice",
+        "choices": [
+          "包含",
+          "等于",
+          "不等于"
+        ]
+      },
+      {
+        "key": "query",
+        "label": "匹配值",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "mapping",
+        "label": "字段映射 JSON（可空）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "format",
+        "label": "输出格式",
+        "default": "csv",
+        "kind": "choice",
+        "choices": [
+          "csv",
+          "json",
+          "yaml"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "筛选行，并按字段映射选择、排序、重命名输出列。",
+    "engines": [
+      "PyYAML"
+    ]
+  },
+  {
+    "id": "text.regex",
+    "category": "文档",
+    "label": "正则批量替换",
+    "params": [
+      {
+        "key": "pattern",
+        "label": "正则表达式",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "replacement",
+        "label": "替换为",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 16,
+    "description": "对 UTF-8 或带 BOM 的 UTF-16 文本做受时限的正则替换，输出副本。",
+    "engines": [
+      "regex"
+    ]
+  },
+  {
+    "id": "text.detect_encoding",
+    "category": "文档",
+    "label": "文本编码与 BOM 检测",
+    "params": [],
+    "minimum": 1,
+    "maximum": 32,
+    "description": "核对 BOM 和 UTF-8，再给出样本推测、相容性及置信提示。",
+    "engines": [
+      "charset-normalizer"
+    ]
+  },
+  {
+    "id": "file.dedupe_collection",
+    "category": "文件",
+    "label": "分组去重与保留副本",
+    "params": [
+      {
+        "key": "selection",
+        "label": "保留记录",
+        "default": "{}",
+        "kind": "internal",
+        "choices": []
+      },
+      {
+        "key": "fingerprint",
+        "label": "分组校验值",
+        "default": "",
+        "kind": "internal",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 0,
+    "description": "按字节内容分组，可改选和撤销选择。导出仅含保留项的目录副本。",
+    "engines": []
+  },
+  {
+    "id": "file.similar_images",
+    "category": "文件",
+    "label": "相似图片查找",
+    "params": [
+      {
+        "key": "distance",
+        "label": "最大感知距离",
+        "default": "6",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 0,
+    "description": "使用 64 位感知特征列出可能相似的图片对，便于人工核对。",
+    "engines": [
+      "Pillow"
+    ]
+  },
+  {
+    "id": "file.inspect_asset",
+    "category": "文件",
+    "label": "通用文件预览与摘要",
+    "params": [],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "打开本机图片、PDF、文本或文档的预览，亦可导出文件类型和体积。",
+    "engines": []
+  },
+  {
+    "id": "privacy.doc_metadata",
+    "category": "隐私",
+    "label": "清理 PDF 与 Office 元数据",
+    "params": [],
+    "minimum": 1,
+    "maximum": 24,
+    "description": "清理 PDF 文档信息和 XMP，或 DOCX/XLSX/PPTX 文档属性。原件保留。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "privacy.assist",
+    "category": "隐私",
+    "label": "人脸、号码与车牌辅助遮盖",
+    "params": [
+      {
+        "key": "detection",
+        "label": "检测内容",
+        "default": "号码",
+        "kind": "choice",
+        "choices": [
+          "号码",
+          "人脸",
+          "全部"
+        ]
+      },
+      {
+        "key": "language",
+        "label": "OCR 语言",
+        "default": "chi_sim+eng",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "regions",
+        "label": "确认遮盖范围",
+        "default": "[]",
+        "kind": "internal",
+        "choices": []
+      },
+      {
+        "key": "fingerprint",
+        "label": "源文件校验",
+        "default": "",
+        "kind": "internal",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "本地标出候选区，人工确认后重新渲染图片或 PDF 生成遮盖副本。",
+    "engines": [
+      "Pillow"
     ]
   }
 ]

@@ -8,8 +8,47 @@ import tempfile
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from .core import choice, copy_file, exe, integer, number, param, report, tool
+from .core import EngineFailed, choice, copy_file, exe, integer, number, param, report, tool
 from .mediaops import batch, ff, ffmpeg_input
+
+H264_ENCODERS = ('libx264', 'h264_nvenc', 'h264_qsv', 'h264_amf')
+
+
+def supported_encoders(ctx):
+    codecs = ['libx264']
+    for encoder in H264_ENCODERS[1:]:
+        ctx.check()
+        try:
+            ctx.run([exe('ffmpeg'), '-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
+                     'color=black:s=256x256:r=30', '-frames:v', '2', '-an', '-c:v', encoder,
+                     '-pix_fmt', 'yuv420p', '-f', 'null', '-'], timeout=6)
+        except (EngineFailed, TimeoutError):
+            continue
+        codecs.append(encoder)
+    return codecs
+
+
+def encoding_progress(ctx, path, before, duration, total, name):
+    previous = -1
+
+    def poll():
+        nonlocal previous
+        try:
+            with path.open('rb') as stream:
+                size = stream.seek(0, os.SEEK_END)
+                stream.seek(max(0, size - 8192))
+                tail = stream.read(8192)
+        except (FileNotFoundError, PermissionError):
+            return
+        values = re.findall(rb'(?:^|\n)out_time_us=(\d+)(?:\r?\n)', tail)
+        if values:
+            processed = min(duration, int(values[-1]) / 1_000_000)
+            percent = int((before + processed) * 98 / total)
+            if percent > previous:
+                previous = percent
+                ctx.tick(percent, 100, name)
+
+    return poll
 
 
 def probe(ctx, path, media):
@@ -97,6 +136,7 @@ def timeline_segments(ctx, inputs, raw):
 
 @tool('video.timeline', '视频', '视频可视化剪切与拼接',
       [param('size', '导出尺寸', '1280x720', 'choice', ['640x360', '1280x720', '1920x1080']),
+       param('encoder', 'H.264 编码器', 'libx264', 'choice', ['auto', *H264_ENCODERS]),
        param('clips', '片段配置', '[]', 'internal')], maximum=12, engines=['ffmpeg'],
       description='预览每个切点并调整顺序，统一为同一尺寸和帧率后导出 MP4。')
 def join_video(ctx, inputs, params):
@@ -105,25 +145,40 @@ def join_video(ctx, inputs, params):
     filters = (f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
                f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30')
     segments = timeline_segments(ctx, inputs, params['clips'])
+    encoder = choice(params, 'encoder', ('auto', *H264_ENCODERS))
+    if encoder != 'libx264':
+        available = supported_encoders(ctx)
+        if encoder == 'auto':
+            encoder = next(iter(available[1:]), 'libx264')
+        elif encoder not in available:
+            raise ValueError(f'本机无法使用 {encoder}，可选择软件编码 libx264')
+    total = sum(clip[2] for clip in segments)
+    processed = 0.0
+    options = ['-preset', 'fast'] if encoder == 'libx264' else ['-b:v', '4M']
     out = ctx.path('剪辑视频.mp4')
     with tempfile.TemporaryDirectory(prefix='timeline-', dir=ctx.root) as staging:
         folder = Path(staging)
         names = []
         for index, (source, start, duration, audio) in enumerate(segments):
-            ctx.tick(index, len(segments), source.name)
+            ctx.tick(int(processed * 98 / total), 100, f'{source.name} · {encoder}')
             name = f'segment-{index:03d}.mp4'
+            progress = folder / f'progress-{index}.txt'
             names.append(name)
             silence = [] if audio else ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
             mapping = ['-map', '0:a:0'] if audio else ['-map', '1:a:0']
             ctx.run([*ffmpeg_input(source), *silence, '-ss', str(start), '-t', str(duration), '-map', '0:v:0',
                      *mapping, '-vf', filters, '-af', 'apad', '-ar', '48000', '-ac', '2',
-                     '-c:v', 'libx264', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
-                     '-map_metadata', '-1', folder/name])
+                     '-c:v', encoder, *options, '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+                     '-progress', progress, '-map_metadata', '-1', folder/name],
+                    poll=encoding_progress(ctx, progress, processed, duration, total, source.name))
+            processed += duration
         playlist = folder/'clips.txt'
         playlist.write_text(''.join(f"file '{name}'\n" for name in names), encoding='ascii')
+        ctx.tick(98, 100, '正在封装视频')
         ctx.run([exe('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-nostdin', '-n',
                  '-protocol_whitelist', 'file,pipe', '-f', 'concat', '-safe', '1', '-i', playlist.name,
                  '-c', 'copy', '-movflags', '+faststart', out], cwd=folder)
+    ctx.tick(100, 100, '视频已编码')
     return [out]
 
 

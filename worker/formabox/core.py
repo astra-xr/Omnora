@@ -156,7 +156,7 @@ class Context:
         p=self.root/safe_name(name)
         if p.exists(): raise FileExistsError(f'输出名称冲突: {name}')
         return p
-    def run(self,args,timeout=3600,cwd=None,*,stdin_file=None,stdout_file=None):
+    def run(self,args,timeout=3600,cwd=None,*,stdin_file=None,stdout_file=None,poll=None):
         self.check()
         with tempfile.TemporaryFile() as out:
             kwargs=dict(stdin=stdin_file if stdin_file is not None else subprocess.DEVNULL,
@@ -172,6 +172,8 @@ class Context:
                         raise RuntimeError('外部工具输出超出 64 MiB')
                     if proc.poll() is not None:
                         break
+                    if poll:
+                        poll()
                     self.check()
                     if time.monotonic()-started>timeout: raise TimeoutError('外部工具运行超时')
                     time.sleep(.1)
@@ -267,8 +269,14 @@ def invoke(id,inputs,params,ctx):
 def execute(req,progress=emit):
     from . import imageops,pdfops,mediaops,fileops,textops,privacyops # register
     from . import studio_files, studio_images, studio_media, studio_pdf, studio_speech
+    from . import pdfconversion, mediaworkbench, docworkbench
+    from . import datatools, fileworkbench, privacystudio
     validate_request(req)
-    if not isinstance(req.get('inputs'), list) or not req['inputs']:
+    requested_tool = req.get('tool')
+    spec = TOOLS.get(requested_tool) if isinstance(requested_tool, str) else None
+    if not isinstance(req.get('inputs'), list) or (
+        not req['inputs'] and ('steps' in req or not spec or spec[0]['minimum'])
+    ):
         raise InvalidRequest('请选择输入文件或目录')
     if ('steps' in req) == ('tool' in req):
         raise InvalidRequest('请指定单个工具或工作流')

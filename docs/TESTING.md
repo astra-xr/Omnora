@@ -1,5 +1,31 @@
 # 实际测试记录
 
+## 1.0.3 · 本地数据、文件归档、隐私与项目管理
+
+Windows x64 使用 MSVC 2022 和 Qt 6.8.3 构建。暂存版执行 `Omnora.exe --verify-install` 和 `Omnora.exe --verify-runtime`，退出码均为 0。桌面回归核对工作台入口、项目新建与重载、实际哈希任务产物归档，以及移除项目记录后保留文件。项目列表保存在任务数据目录的 `projects.json`，包含输入和产物路径。
+
+使用四套本地引擎实跑 99 个工具，98 项通过，1 项发现 Windows CRLF 文本的行尾正则匹配失败。修复后导出统一使用 LF，已用部署后的 worker 重测，并确认源文件保持原字节。随后离线 pytest 通过 84 项，因复测范围未启用全部外部引擎而跳过 7 项。新增用例涵盖 YAML 和 XML 拒绝不安全输入、正则超时、去重选择和过期预览、ZIP 实际 CRC 失败、清理后的 Office 正文可重开，以及识别手机号后按确认区域遮盖。使用本地 OpenCV 实测了人脸候选。
+
+项目根目录启动器与处理组件已覆盖为 1.0.3。已核对本地桌面程序与暂存验收版 SHA-256 一致，worker 源码与部署文件一致，版本和 99 项工具清单一致。覆盖后的完整桌面复测被环境的 Visual Studio 遥测网络审查中断。
+
+## 1.0.2 · 本地 PDF、音视频与文档工作台
+
+Windows x64 使用 MSVC 2022 和 Qt 6.8.3 编译。运行 `python -m pytest -q -ra tests`，85 项通过。使用本地四套引擎执行 `tests/smoke_tools.py`，90 项通过，0 项失败、0 项阻塞。验证了扫描 PDF 转 DOCX 后用 LibreOffice 打开、双音轨独立波形、精确选段时长、字幕轨写入和提取以及 Markdown 和 EPUB 内容导出。
+
+专项样本包含中文和数字的扫描页、Markdown 转 PDF 正文以及 XLSX→ODS→XLSX 内容往返。真实视频在 25 fps 测试源上生成定位帧，软件编码和本机 Intel Quick Sync 分别产出可解码的 H.264/AAC MP4。进度读取 FFmpeg 的已编码时间。
+
+覆盖本地启动器和处理组件后，从项目根目录执行 `Omnora.exe --verify-install` 和 `Omnora.exe --verify-runtime`，退出码均为 0。桌面回归核对了四个工作台入口，以及新建 Markdown、预览和导出。
+
+PDF 转 Word 按文字流重新分页，保留所选源页之间的分页边界。版面 OCR 输出坐标和置信度，识别效果与扫描质量、渲染 DPI 和布局有关。内嵌字幕支持文字轨。EPUB 输出章节文字，Office 批量互转限同类文档，Markdown 使用本地基础语法预览。
+
+## 1.0.1 · 本地图片工作台与 PDF 阅读批注
+
+Windows x64 使用 MSVC 2022 和 Qt 6.8.3 构建。运行 `python -m pytest -q -ra tests`，81 项通过。使用本地 FFmpeg、Tesseract、LibreOffice 和 whisper.cpp 运行 `tests/smoke_tools.py`，79 项通过，0 项失败、0 项阻塞。语音验证使用测试音频和已有本地模型。覆盖项目启动程序和处理组件后，从项目根目录分别执行 `Omnora.exe --verify-install` 与 `Omnora.exe --verify-runtime`，退出码均为 0。
+
+图片用例检查透明通道、sRGB ICC、框选后旋转、图片及文字水印、多帧 GIF 选帧和目标体积。PDF 用例覆盖带裁切和旋转的页面、匹配定位、现有目录和附件保留、兼容的高亮及便签、导出后读回中文便签，以及源文件变化时拒绝继续使用旧预览。桌面回归通过顶栏工作台入口导出实际预览字节，并验证了 PDF 搜索、添加高亮、导出和原文件保留。
+
+当前为本地开发版本。多帧图片支持选帧导出，HEIC 需可选解码依赖，本次环境未安装。PDF 搜索读取现有文字层。原有批注可读，本次新增的便签可修改内容，新增的各类批注均可移除。维护文档中的公开下载仍指向 v1.0.0。
+
 ## 1.0.0 · Windows 构建和发布验收
 
 0.9.4 基线使用现有本地依赖运行 73 项 pytest，全部通过。`build-windows.ps1 -TestOnly` 的离线依赖安装缺少 setuptools wheel，随后使用项目已有虚拟环境直接运行 pytest。
