@@ -8,7 +8,7 @@ Windows x64 验收使用 MSVC 2022 与 Qt 6.8.3。独立 Windows 验收通过窗
 
 第一轮发布使用内置引擎跑通 91 项后端测试。安装实跑发现安装包漏装 PyYAML、regex 和 charset-normalizer。Python 打包现在从同一份依赖清单复制运行时库，并在压缩安装包前用随包 Python 检查。修复后使用独立的暂存版 Python 实测通过 YAML 转换、表格筛选、CRLF 文本正则替换和 BOM 检测。[第一轮发布验收](https://github.com/astra-xr/Omnora/actions/runs/46236193683)
 
-正式安装包由发布流水线验收全新安装、内置引擎、工具实跑和从 0.9.0、0.9.3、0.9.4、1.0.0 覆盖升级。安装验收检查长期开发手册是否误进入安装目录。[发布流水线](https://github.com/astra-xr/Omnora/actions/workflows/release-windows.yml)
+最终发布流水线通过 91 项后端测试、全新安装、内置引擎检测和 99 项安装态工具实跑，0 项失败、0 项阻塞。从 0.9.0、0.9.3、0.9.4、1.0.0 覆盖升级均通过文件锁回滚、旧版启动、解除锁定后重试、数据保留和卸载。安装目录及 Release 附件清单均不含长期开发 Word。[发布验收](https://github.com/astra-xr/Omnora/actions/runs/46240500000) · [v1.1.0 Release](https://github.com/astra-xr/Omnora/releases/tag/v1.1.0)
 
 ## 1.0.3 · 本地数据、文件归档、隐私与项目管理
 

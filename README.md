@@ -2,7 +2,7 @@
 
 万象是一个免费、开源的 Windows 文件处理工作台。它把图片、PDF、音视频、文档、数据与归档工具放进同一个工作空间，也支持串联操作和本地项目管理。文件在本机处理，无需注册账号。
 
-**万象 1.1.0 · Windows x64**。支持 64 位 Windows 10（1809 及以上）和 Windows 11。
+**万象 1.1.0 · Windows x64 完整版**。支持 64 位 Windows 10（1809 及以上）和 Windows 11。
 
 ## 1.1.0 相比 1.0.0 的变化
 
@@ -19,7 +19,7 @@
 
 ## 下载安装
 
-1. 打开 [最新 Release](https://github.com/astra-xr/Omnora/releases/latest)，下载该版本的 `Omnora-版本号-Windows-x64-Full-Setup.exe`。
+1. 从 [v1.1.0 Release](https://github.com/astra-xr/Omnora/releases/tag/v1.1.0) 下载 [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v1.1.0/Omnora-1.1.0-Windows-x64-Full-Setup.exe)。
 2. 关闭正在运行的万象，再运行中文安装向导。升级时沿用当前安装目录，设置、预设和任务历史继续保存在原位置。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。
 3. 安装完成后，从桌面或开始菜单打开「万象」。卸载入口在 Windows「设置 → 应用」。
 
