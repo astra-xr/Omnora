@@ -73,14 +73,19 @@ ColumnLayout {
             onClicked: { seek.value = Math.min(seek.to, seek.value + 1 / panel.clip.fps); panel.seek() }
         }
     }
-    Image {
+    Rectangle {
         visible: panel.video && !!panel.studio.frameUrl
-        Layout.alignment: Qt.AlignHCenter
-        Layout.preferredWidth: 340
-        Layout.preferredHeight: 140
-        source: panel.studio.frameUrl
-        fillMode: Image.PreserveAspectFit
-        asynchronous: true
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.max(130, Math.min(210, panel.studio.height * 0.26))
+        color: Theme.artboard
+        radius: 7
+        Image {
+            anchors.fill: parent
+            anchors.margins: 6
+            source: panel.studio.frameUrl
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+        }
     }
     RowLayout {
         visible: panel.audio
@@ -116,13 +121,13 @@ ColumnLayout {
         Layout.fillHeight: true
         Layout.minimumHeight: 155
         radius: 6
-        color: panel.studio.palette.window.r < .5 ? "#192532" : "#edf3f7"
+        color: Theme.artboard
         clip: true
         Rectangle {
             x: range.first.value / range.to * parent.width
             width: (range.second.value - range.first.value) / range.to * parent.width
             height: parent.height
-            color: "#353890d3"
+            color: Theme.selection
         }
         Canvas {
             id: graph
@@ -134,7 +139,7 @@ ColumnLayout {
             onPaint: {
                 const painter = getContext("2d")
                 painter.clearRect(0, 0, width, height)
-                painter.strokeStyle = "#4f92b9"
+                painter.strokeStyle = Theme.emphasis
                 painter.lineWidth = 1
                 painter.beginPath()
                 painter.moveTo(0, height / 2)
@@ -147,6 +152,10 @@ ColumnLayout {
                 }
                 painter.stroke()
             }
+        }
+        Connections {
+            target: Theme
+            function onDarkChanged() { graph.requestPaint() }
         }
         Label { anchors.centerIn: parent; visible: !panel.studio.peaks.length; text: "等待音轨波形" }
     }

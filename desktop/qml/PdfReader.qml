@@ -414,19 +414,6 @@ SurfaceDialog {
             }
         }
         RowLayout {
-            ComboBox {
-                id: modeSelector
-                objectName: "pdfAnnotationMode"
-                model: ["阅读", "高亮", "下划线", "删除线", "矩形框", "便签"]
-                Accessible.name: "批注工具"
-                enabled: pane.shownDocument && pane.action !== "export"
-            }
-            ComboBox {
-                id: markColor
-                model: ["黄色", "绿色", "蓝色", "粉色"]
-                Accessible.name: "批注颜色"
-                enabled: pane.shownDocument && modeSelector.currentIndex !== 0
-            }
             TextField {
                 id: searchTerm
                 objectName: "pdfSearchTerm"
@@ -447,8 +434,9 @@ SurfaceDialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             ColumnLayout {
-                Layout.preferredWidth: 195
+                Layout.preferredWidth: pane.width >= 1000 ? 193 : 157
                 Layout.fillHeight: true
+                Label { text: "文档导航"; color: Theme.muted; font.pixelSize: 11 }
                 ComboBox {
                     id: sideMode
                     Layout.fillWidth: true
@@ -640,6 +628,39 @@ SurfaceDialog {
                     }
                 }
             }
+            Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.border }
+            ColumnLayout {
+                Layout.preferredWidth: pane.width >= 1000 ? 158 : 117
+                Layout.fillHeight: true
+                spacing: 7
+                Label { text: "批注属性"; font.weight: Font.DemiBold }
+                Label { text: "工具"; color: Theme.muted; font.pixelSize: 11 }
+                ComboBox {
+                    id: modeSelector
+                    objectName: "pdfAnnotationMode"
+                    Layout.fillWidth: true
+                    model: ["阅读", "高亮", "下划线", "删除线", "矩形框", "便签"]
+                    Accessible.name: "批注工具"
+                    enabled: pane.shownDocument && pane.action !== "export"
+                }
+                Label { text: "颜色"; color: Theme.muted; font.pixelSize: 11 }
+                ComboBox {
+                    id: markColor
+                    Layout.fillWidth: true
+                    model: ["黄色", "绿色", "蓝色", "粉色"]
+                    Accessible.name: "批注颜色"
+                    enabled: pane.shownDocument && modeSelector.currentIndex !== 0
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: pane.shownDocument && modeSelector.currentIndex > 0
+                    text: modeSelector.currentIndex === 5 ? "点击页面放置便签" : "在页面上拖动选区"
+                    color: Theme.secondary
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 11
+                }
+                Item { Layout.fillHeight: true }
+            }
         }
         RowLayout {
             Label {
@@ -647,8 +668,7 @@ SurfaceDialog {
                 elide: Text.ElideRight
                 text: pane.message || (pane.action === "search" ? "正在搜索整份 PDF…" :
                       pane.action === "export" ? "正在生成可在其他阅读器打开的副本…" :
-                      pane.dirty ? "有未导出的编辑" :
-                      modeSelector.currentIndex === 5 ? "点击页面放置便签" : modeSelector.currentIndex > 0 ? "在页面上拖动选区" : "")
+                      pane.dirty ? "有未导出的编辑" : "")
             }
             GlowButton { text: "输出目录"; onClicked: folderDialog.open() }
             GlowButton {

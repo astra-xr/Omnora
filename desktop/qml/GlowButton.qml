@@ -10,6 +10,7 @@ Button {
     property bool compact: false
     property bool quiet: false
     property string glyph: ""
+    property int glyphSize: 16
     property string caption: ""
     readonly property bool dark: Theme.dark
     readonly property bool filled: primary || highlighted
@@ -26,14 +27,16 @@ Button {
 
     contentItem: Item {
         implicitWidth: iconWidth + Math.max(title.implicitWidth, subtitle.visible ? subtitle.implicitWidth : 0)
-        implicitHeight: Math.max(glyphItem.visible ? 16 : 0, words.implicitHeight)
-        readonly property int iconWidth: glyphItem.visible ? (control.text ? 24 : 16) : 0
+        implicitHeight: Math.max(glyphItem.visible ? control.glyphSize : 0, words.implicitHeight)
+        readonly property int iconWidth: glyphItem.visible ? control.glyphSize + (control.text ? 8 : 0) : 0
         opacity: control.enabled ? 1 : 0.48
         LineIcon {
             id: glyphItem
             anchors.verticalCenter: parent.verticalCenter
             x: control.text || !control.centered ? 0 : (parent.width - width) / 2
             name: control.glyph
+            width: control.glyphSize
+            height: width
             tint: control.filled || control.selected || control.danger ? control.foreground : Theme.muted
         }
         Column {

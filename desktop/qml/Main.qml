@@ -1089,6 +1089,7 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     objectName: "toolCard-" + modelData.id
                                     glyph: root.iconFor(modelData.id)
+                                    glyphSize: 23
                                     text: modelData.label
                                     caption: (modelData.missing_engines || []).length ? "需要 " + modelData.missing_engines.join("、")
                                              : modelData.description || modelData.category
