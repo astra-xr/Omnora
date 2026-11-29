@@ -1,5 +1,15 @@
 # 实际测试记录
 
+## 1.1.0 · 桌面工作台重构
+
+Windows x64 验收使用 MSVC 2022 与 Qt 6.8.3。独立 Windows 验收通过窗口拖动、最大化和缩放、分类和搜索、深浅主题、命令面板方向键与 Enter、图像和 PDF 工作台、项目保存及重载，以及任务记录与导出回归。Windows 常规 worker 测试通过 80 项、跳过 11 项引擎相关用例。Linux 通过 89 项、跳过 2 项 Windows 专项。[桌面与后端验收](https://github.com/astra-xr/Omnora/actions/runs/46235812251)
+
+从上述 Windows 流水线取得桌面程序，验证归档 SHA-256 后覆盖项目启动器和处理组件。本地 `Omnora.exe --verify-install` 返回 0，已核对实际程序、已部署 worker 及 Python 包版本均为 1.1.0，本地清单为 99 项。本机的完整桌面复测受到 Visual Studio 遥测连接自动审查中断，Windows 流水线的同构建自检通过。
+
+第一轮发布使用内置引擎跑通 91 项后端测试。安装实跑发现安装包漏装 PyYAML、regex 和 charset-normalizer。Python 打包现在从同一份依赖清单复制运行时库，并在压缩安装包前用随包 Python 检查。修复后使用独立的暂存版 Python 实测通过 YAML 转换、表格筛选、CRLF 文本正则替换和 BOM 检测。[第一轮发布验收](https://github.com/astra-xr/Omnora/actions/runs/46236193683)
+
+正式安装包由发布流水线验收全新安装、内置引擎、工具实跑和从 0.9.0、0.9.3、0.9.4、1.0.0 覆盖升级。安装验收检查长期开发手册是否误进入安装目录。[发布流水线](https://github.com/astra-xr/Omnora/actions/workflows/release-windows.yml)
+
 ## 1.0.3 · 本地数据、文件归档、隐私与项目管理
 
 Windows x64 使用 MSVC 2022 和 Qt 6.8.3 构建。暂存版执行 `Omnora.exe --verify-install` 和 `Omnora.exe --verify-runtime`，退出码均为 0。桌面回归核对工作台入口、项目新建与重载、实际哈希任务产物归档，以及移除项目记录后保留文件。项目列表保存在任务数据目录的 `projects.json`，包含输入和产物路径。

@@ -66,6 +66,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Python runtime staging failed' }
     $crt | Copy-Item -Destination $payload
     $crt | Copy-Item -Destination $pythonDir
+    $stagedPython = Join-Path $pythonDir 'python.exe'
+    $diagnostics = & $stagedPython -B -X utf8 -m formabox doctor
+    if ($LASTEXITCODE -ne 0) { throw 'The staged Python worker could not start' }
+    $available = $diagnostics | ConvertFrom-Json
+    $externalEngines = @('ffmpeg', 'tesseract', 'LibreOffice', 'whisper-cli')
+    $missing = @($available.PSObject.Properties | Where-Object { !$_.Value -and $_.Name -notin $externalEngines })
+    if ($missing.Count) { throw "Python worker is missing staged dependencies: $($missing.Name -join ', ')" }
     $licenses = New-Item -ItemType Directory -Path (Join-Path $payload 'licenses')
     Copy-Item (Join-Path $root 'LICENSE') $licenses.FullName
     Copy-Item (Join-Path $recipe 'THIRD-PARTY-NOTICES.txt') $licenses.FullName

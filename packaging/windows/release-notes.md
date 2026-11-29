@@ -21,4 +21,4 @@
 
 下载 `Omnora-1.1.0-Windows-x64-Full-Setup.exe`，关闭正在运行的万象后打开中文安装向导。支持 Windows 10（1809 及以上）和 Windows 11 x64。覆盖升级沿用当前安装目录，设置和任务历史继续保存在本机。可用同页的 SHA-256 文件校验下载。
 
-完整包内置 Qt、Python、FFmpeg、Tesseract（英文和简体中文语言包）、LibreOffice 和 whisper.cpp。转写模型首次可手动下载，之后可离线运行。内置引擎的来源与许可证见安装目录的 `engines/NOTICES.txt`。FFmpeg 与 Tesseract 对应源码附件供开发者查阅。[LibreOffice 源码目录](https://mirrors.ibiblio.org/libreoffice/src/26.8.3/)
+完整包内置 Qt、Python、FFmpeg、Tesseract（英文和简体中文语言包）、LibreOffice 和 whisper.cpp，已包含 YAML 转换、正则和编码检测所需的 Python 组件。转写模型首次可手动下载，之后可离线运行。内置引擎的来源与许可证见安装目录的 `engines/NOTICES.txt`。FFmpeg 与 Tesseract 对应源码附件供开发者查阅。[LibreOffice 源码目录](https://mirrors.ibiblio.org/libreoffice/src/26.8.3/)

@@ -5,11 +5,16 @@ from shutil import copy2, copytree, ignore_patterns
 import sys
 
 
-RUNTIME_PACKAGES = (
-    "Pillow", "pypdf", "pypdfium2", "cryptography", "cffi", "pycparser",
-    "openpyxl", "et-xmlfile", "py7zr", "texttable", "pycryptodomex", "brotli",
-    "psutil", "backports.zstd", "pyppmd", "pybcj", "multivolumefile", "inflate64",
-)
+def runtime_packages():
+    requirements = Path(__file__).with_name("runtime-requirements.txt")
+    for line in requirements.read_text(encoding="utf-8").splitlines():
+        pin = line.split("#", 1)[0].strip()
+        if not pin:
+            continue
+        name, _, version = pin.partition("==")
+        if not name or not version:
+            raise ValueError(f"Invalid runtime dependency in {requirements.name}: {pin}")
+        yield name
 
 
 def stage_runtime(destination: Path) -> None:
@@ -26,7 +31,7 @@ def stage_runtime(destination: Path) -> None:
         "__pycache__", "site-packages", "test", "tests", "idlelib", "ensurepip", "venv"
     ))
 
-    for name in RUNTIME_PACKAGES:
+    for name in runtime_packages():
         package = distribution(name)
         package_root = Path(package.locate_file("")).resolve()
         for entry in package.files or ():
