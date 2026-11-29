@@ -493,9 +493,13 @@ static bool verifyCommandPalette(QQmlApplicationEngine &engine, QObject *root)
     };
     if (!invokeQml(panel, "show", {QJSValue("pdf.ocr")}))
         return false;
-    QCoreApplication::processEvents();
+    QEventLoop opening;
+    QObject::connect(palette, SIGNAL(opened()), &opening, SLOT(quit()));
+    QTimer::singleShot(1500, &opening, &QEventLoop::quit);
+    if (!palette->property("opened").toBool())
+        opening.exec();
     auto *results = palette->findChild<QObject *>("commandResults");
-    if (!results || results->property("count").toInt() != 2)
+    if (!palette->property("opened").toBool() || !results || results->property("count").toInt() != 2)
         return false;
     sendKey(Qt::Key_Down);
     if (results->property("currentIndex").toInt() != 1)

@@ -732,7 +732,7 @@ ApplicationWindow {
                 enabled: !projectWorkbench.visible && !toolWorkspace.visible && !imageWorkbench.visible &&
                          !pdfReader.visible && !pdfWorkbench.visible && !presetManager.visible && !renamePreview.visible &&
                          !studioPreview.visible && !favorites.visible && !taskResults.visible && !taskHistory.visible &&
-                         !commandPalette.visible && !appearanceSettings.visible &&
+                         !commandPalette.visible && !appearanceSettings.visible && !clearHistoryPrompt.visible &&
                          !(engineSettings.item && engineSettings.item.visible)
                 RowLayout {
                     id: brand

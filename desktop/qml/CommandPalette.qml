@@ -26,6 +26,9 @@ SurfaceDialog {
     function show(initialQuery) {
         input.text = initialQuery
         open()
+    }
+
+    onOpened: {
         input.forceActiveFocus()
         input.selectAll()
     }

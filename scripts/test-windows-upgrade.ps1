@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Setup,
     [Parameter(Mandatory)][string]$PreviousSetup,
-    [Parameter(Mandatory)][ValidateSet('0.9.0','0.9.3','0.9.4')][string]$PreviousVersion
+    [Parameter(Mandatory)][ValidateSet('0.9.0','0.9.3','0.9.4','1.0.0')][string]$PreviousVersion
 )
 
 $ErrorActionPreference = 'Stop'
