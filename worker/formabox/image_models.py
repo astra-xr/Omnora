@@ -128,7 +128,8 @@ def super_resolution(ctx, inputs, params):
 
     cv2.dnn_registerLayer('DepthToSpace', PixelShuffle)
     try:
-        net = cv2.dnn.readNetFromTensorflow(model.read_bytes())
+        model_bytes = np.frombuffer(model.read_bytes(), dtype=np.uint8)
+        net = cv2.dnn.readNetFromTensorflow(bufferModel=model_bytes)
         return each(ctx, inputs, convert)
     finally:
         cv2.dnn_unregisterLayer('DepthToSpace')

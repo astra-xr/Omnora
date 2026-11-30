@@ -4,13 +4,15 @@
 
 2026-11-30 使用 Windows x64、MSVC 19.44、Windows SDK 10.0.26100.0 和 Qt 6.8.3。运行 `cmake --build build/windows-2.1.1-check --parallel 3` 和 `cmake --install build/windows-2.1.1-check --config Release --prefix build/Omnora-2.1.1-dev`，均返回 0。暂存版六项的启动和专项检查均返回 0，覆盖安装、桌面运行、任务队列、转 WebP、选择预设和合并 PDF。快捷操作使用了带空格的中文路径。队列同时启动哈希和格式识别，验证第三个任务暂停后仍在等待、恢复后实际完成。
 
-本机启用 FFmpeg、Tesseract、LibreOffice、whisper.cpp 及 OpenCV，`scripts/build-windows.ps1 -TestOnly` **111 项通过**。修复阶段确认 SQLite 结构校验及 Windows 普通路径与扩展路径转换的回归。Python 退出阶段有一条 pyreadline3 句柄关闭警告，测试返回 0。
+本机启用 FFmpeg、Tesseract、LibreOffice、whisper.cpp 及 OpenCV，`scripts/build-windows.ps1 -TestOnly` **112 项通过**。修复阶段确认 SQLite 结构校验及 Windows 普通路径与扩展路径转换的回归。Python 退出阶段有一条 pyreadline3 句柄关闭警告，测试返回 0。
 
 使用 `python -B -X utf8 tests/smoke_tools.py` 实跑 **121 项，120 项通过、1 项缺少依赖、0 项失败**。缺少依赖的工具为 HEIC。实测包含 GrabCut 透明度、FSRCNN 真实模型推理、字幕 OCR、目录版本对照和整理副本恢复。Windows 安装态的 OpenCV 打包及资源管理器快捷方式注册由发布流程检查。
 
 使用 LibreOffice 重开原版式 Word 导出并转回 PDF，验证三页横竖混排尺寸和页面图像。此回归覆盖 Word 包关系命名空间和内容类型的兼容问题。
 
-覆盖前备份变更文件。覆盖后核对暂存与部署文件的 SHA-256 和两个 EXE 的版本属性。根目录启动器的 `--verify-install`、`--verify-runtime`、`--verify-queue` 均返回 0，部署 worker 返回 2.1.1。
+首轮完整安装包验收发现 OpenCV 4.12 将 FSRCNN 的 Python 字节参数解析为文件名。已改用明确的 NumPy 字节缓冲区，使用真实模型补测。发布流程在压缩安装包前使用随包锁定版本运行此回归。[首轮发布验收](https://github.com/astra-xr/Omnora/actions/runs/46367889951)
+
+覆盖前备份变更文件。覆盖后核对暂存与部署文件的 SHA-256 和两个 EXE 的版本属性。根目录启动器的 `--verify-install`、`--verify-runtime`、`--verify-queue` 均返回 0，部署 worker 返回 2.1.1，并实跑通过 120 项。部署 worker 单独验证了灰阶阴影样本的处理前后对照、导出 PDF 的可搜索文字层及原件 SHA-256。
 
 ## 2.1.0 · 专业工具扩展
 

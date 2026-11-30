@@ -3,13 +3,15 @@ import os
 from pathlib import Path
 from shutil import which
 
-from PIL import Image
+from PIL import Image, ImageDraw
 from openpyxl import Workbook
 from pypdf import PdfReader, PdfWriter
 import pytest
 
 from formabox.core import execute
+from formabox.image_models import FSRCNN_NAME
 from formabox.studio_preview import preview_tool
+from formabox.studio_speech import model_directory
 from smoke_tools import text_pdf
 
 
@@ -100,3 +102,17 @@ def test_visual_word_reopens_in_libreoffice(tmp_path):
     pages = PdfReader(reopened).pages
     assert [(float(page.mediabox.width), float(page.mediabox.height)) for page in pages] == sizes
     assert all(page.images for page in pages)
+
+
+def test_fsrcnn_loads_pinned_protobuf_and_upscales(tmp_path):
+    if not (model_directory() / FSRCNN_NAME).is_file():
+        pytest.skip('requires the pinned FSRCNN model')
+    source = tmp_path / '超分样本.png'
+    image = Image.new('RGB', (64, 48), 'white')
+    ImageDraw.Draw(image).ellipse((8, 4, 44, 40), fill='teal')
+    image.save(source)
+    output, = run(tmp_path, 'image.super_resolution', [source])
+    with Image.open(output) as result:
+        assert result.size == (128, 96)
+        low, high = result.getextrema()[0]
+        assert low < 25 and high > 230

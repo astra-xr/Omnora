@@ -41,6 +41,13 @@ jobs:
           $env:TESSDATA_PREFIX = Join-Path $engineRoot 'tesseract/tessdata'
           python -m pip install -r packaging/windows/runtime-requirements.txt -e './worker[test]'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:FORMABOX_MODEL_DIR = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'omnora-image-model')).FullName
+          $fsrcnn = Join-Path $env:FORMABOX_MODEL_DIR 'FSRCNN_x2.pb'
+          Invoke-WebRequest -TimeoutSec 45 -Uri 'https://raw.githubusercontent.com/Saafke/FSRCNN_Tensorflow/6a4812c4ef1c4f5947d79beafa32a05a6eb4a94d/models/FSRCNN_x2.pb' -OutFile $fsrcnn
+          if ((Get-FileHash -LiteralPath $fsrcnn).Hash -ne '366b33f0084c7b3f2bf6724f0a2c77bca94fcec9d7b6d72389d330073b380d5c') {
+            throw 'FSRCNN test model SHA-256 mismatch'
+          }
+          "FORMABOX_MODEL_DIR=$env:FORMABOX_MODEL_DIR" >> $env:GITHUB_ENV
           $diagnostics = python -X utf8 -m formabox check-engines
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $diagnostics
@@ -67,12 +74,6 @@ jobs:
           $setup = Get-ChildItem build/installers -Filter '*-Full-Setup.exe' -File
           $env:FORMABOX_TEST_AUDIO = (Resolve-Path 'build/engine-sources/speech-test.wav').Path
           $env:FORMABOX_TEST_MODEL = (Resolve-Path 'build/engine-sources/Whisper-Multilingual-Tiny.bin').Path
-          $env:FORMABOX_MODEL_DIR = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'omnora-image-model')).FullName
-          $fsrcnn = Join-Path $env:FORMABOX_MODEL_DIR 'FSRCNN_x2.pb'
-          Invoke-WebRequest -TimeoutSec 45 -Uri 'https://raw.githubusercontent.com/Saafke/FSRCNN_Tensorflow/6a4812c4ef1c4f5947d79beafa32a05a6eb4a94d/models/FSRCNN_x2.pb' -OutFile $fsrcnn
-          if ((Get-FileHash -LiteralPath $fsrcnn).Hash -ne '366b33f0084c7b3f2bf6724f0a2c77bca94fcec9d7b6d72389d330073b380d5c') {
-            throw 'FSRCNN test model SHA-256 mismatch'
-          }
           ./scripts/test-windows-installer.ps1 -Setup $setup.FullName -ExpectBundledEngines
       - name: Retain installer when validation fails
         if: failure()
