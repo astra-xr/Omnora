@@ -268,6 +268,8 @@ def invoke(id,inputs,params,ctx):
 
 def execute(req,progress=emit):
     from . import imageops,pdfops,mediaops,fileops,textops,privacyops # register
+    from . import advanced_documents, advanced_images, advanced_media, local_index
+    from . import file_compare, image_models, organize, visual_documents
     from . import studio_files, studio_images, studio_media, studio_pdf, studio_speech
     from . import pdfconversion, mediaworkbench, docworkbench
     from . import datatools, fileworkbench, privacystudio
@@ -278,7 +280,7 @@ def execute(req,progress=emit):
         not req['inputs'] and ('steps' in req or not spec or spec[0]['minimum'])
     ):
         raise InvalidRequest('请选择输入文件或目录')
-    if ('steps' in req) == ('tool' in req):
+    if sum(key in req for key in ('tool', 'steps', 'workflow')) != 1:
         raise InvalidRequest('请指定单个工具或工作流')
     steps = req.get('steps')
     if 'steps' in req and (not isinstance(steps, list) or not 1 <= len(steps) <= 32 or
@@ -294,11 +296,16 @@ def execute(req,progress=emit):
     if commit_id and any(isinstance(item.get('params'), dict) and 'password' in item['params']
                          for item in (steps if steps is not None else [req])):
         raise InvalidRequest('含密码的任务不能写入提交回执')
+    if 'workflow' in req:
+        from .workflow import normalize_workflow, run_workflow
+        graph = normalize_workflow(req['workflow'])
     inputs=[checked_path(x) for x in req['inputs']]
     output=extended_path(checked_path(req.get('output'),allow_missing=True))
     job=commit_id or uuid.uuid4().hex[:12]; final=output/f'Omnora-{job}'
     if any(p.is_dir() and display_path(output).is_relative_to(display_path(p)) for p in inputs): raise ValueError('输出目录不能位于输入文件夹内部')
     output.mkdir(parents=True,exist_ok=True)
+    if 'workflow' in req:
+        return run_workflow(graph, inputs, output, cancel, progress, commit_id or uuid.uuid4().hex)
     if req.get('tool') == 'folder.batch':
         return studio_files.run_folder_batch(Context(output, cancel, progress), inputs, req.get('params', {}))
     if final.exists():

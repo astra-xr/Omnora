@@ -24,6 +24,15 @@ https://pypi.org/project/openpyxl/3.1.5/#files
 The transitive package versions and license notices are in the same directories.
 whisper.cpp and the optional speech model have separate notices in engines/NOTICES.txt.
 
+OpenCV (Apache-2.0) and NumPy (BSD-3-Clause) are provided for local image
+analysis. See the wheel notices for additional component license texts.
+The OpenCV wheel's videoio FFmpeg plugin is omitted. Corresponding sources:
+https://github.com/opencv/opencv-python/tree/88
+https://github.com/opencv/opencv/tree/4.12.0
+https://github.com/numpy/numpy/tree/v2.2.6
+The optional FSRCNN model is downloaded with user consent under Apache-2.0:
+https://github.com/Saafke/FSRCNN_Tensorflow/tree/6a4812c4ef1c4f5947d79beafa32a05a6eb4a94d
+
 Microsoft Visual C++ v143 CRT and OpenMP runtime — Redistributable components from the
 Microsoft Visual Studio toolchain.
 https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files

@@ -70,7 +70,7 @@ try {
     $diagnostics = & $stagedPython -B -X utf8 -m formabox doctor
     if ($LASTEXITCODE -ne 0) { throw 'The staged Python worker could not start' }
     $available = $diagnostics | ConvertFrom-Json
-    $externalEngines = @('ffmpeg', 'tesseract', 'LibreOffice', 'whisper-cli')
+    $externalEngines = @('ffmpeg', 'tesseract', 'LibreOffice', 'whisper-cli', 'pillow-heif')
     $missing = @($available.PSObject.Properties | Where-Object { !$_.Value -and $_.Name -notin $externalEngines })
     if ($missing.Count) { throw "Python worker is missing staged dependencies: $($missing.Name -join ', ')" }
     $licenses = New-Item -ItemType Directory -Path (Join-Path $payload 'licenses')

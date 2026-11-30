@@ -15,14 +15,18 @@ MODEL_SHA = 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21'
 MODEL_URL = 'https://github.com/astra-xr/Omnora/releases/download/v0.9.0/Whisper-Multilingual-Tiny.bin'
 
 
-def model_path(ctx, allow_download):
+def model_directory():
     base = os.environ.get('LOCALAPPDATA') if os.name == 'nt' else os.environ.get('XDG_CACHE_HOME')
     base = Path(base) if base else Path.home()/'.cache'
     configured = os.environ.get('FORMABOX_MODEL_DIR')
-    directory = checked_path(configured or str(base/'Omnora'/'models'), allow_missing=True)
+    return checked_path(configured or str(base/'Omnora'/'models'), allow_missing=True)
+
+
+def model_path(ctx, allow_download):
+    directory = model_directory()
     model = directory/MODEL
-    if not configured and not model.exists():
-        previous = base/'FormaBox'/'models'/MODEL
+    if not os.environ.get('FORMABOX_MODEL_DIR') and not model.exists():
+        previous = directory.parents[1]/'FormaBox'/'models'/MODEL
         if previous.is_file():
             previous = checked_path(str(previous))
             if digest(previous, ctx=ctx) == MODEL_SHA:

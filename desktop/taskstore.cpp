@@ -393,6 +393,16 @@ bool TaskStore::prune()
            fail(query.lastError().text());
 }
 
+bool TaskStore::contains(const QString &taskId) const
+{
+    if (!available())
+        return false;
+    QSqlQuery query(m_database);
+    query.prepare("SELECT 1 FROM tasks WHERE id=?");
+    query.addBindValue(taskId);
+    return query.exec() && query.next();
+}
+
 QList<TaskStore::Record> TaskStore::load()
 {
     struct Row { Record record; QVariant owner; QByteArray stored; };

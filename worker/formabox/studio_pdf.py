@@ -8,7 +8,7 @@ import io
 import json
 import statistics
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 from pypdf import PdfReader, PdfWriter
 
 from .core import extended_path, integer, param, tool, truth
@@ -24,9 +24,9 @@ def snapshot(document, index, limit=900, dpi=150):
             return image.convert('RGB')
 
 
-def image_page(writer, image, dpi=150):
+def image_page(writer, image, dpi=150, quality=92):
     with io.BytesIO() as stream:
-        image.save(stream, 'PDF', resolution=dpi, quality=92)
+        image.save(stream, 'PDF', resolution=dpi, quality=quality)
         writer.add_page(PdfReader(stream).pages[0])
 
 
@@ -84,7 +84,38 @@ def clean_scan(image):
     return output, blank, angle
 
 
-def scan_pages(paths):
+def prepare_scan(image, params, page, rotations):
+    if truth(params['shadow']):
+        with image.convert('L') as gray:
+            reduced = gray.copy()
+            reduced.thumbnail((280, 280))
+            with reduced.filter(ImageFilter.MaxFilter(17)).filter(ImageFilter.GaussianBlur(7)) as light:
+                background = light.resize(gray.size, Image.Resampling.BILINEAR)
+                with ImageChops.subtract(gray, background, offset=245) as leveled:
+                    adjusted = ImageOps.autocontrast(leveled, cutoff=(0, 1)).convert('RGB')
+            reduced.close()
+            background.close()
+        with adjusted:
+            output, blank, angle = clean_scan(adjusted)
+    else:
+        output, blank, angle = clean_scan(image)
+    turn = rotations.get(str(page), 0)
+    if turn:
+        with output:
+            output = output.rotate(-turn, expand=True)
+    return output, blank, angle
+
+
+def scan_rotations(params):
+    values = json.loads(params['rotations'])
+    if (not isinstance(values, dict) or len(values) > 100 or
+            any(key not in {str(n) for n in range(1, 101)} or type(value) is not int
+                or value not in (0, 90, 180, 270) for key, value in values.items())):
+        raise ValueError('扫描页旋转记录无效')
+    return values
+
+
+def scan_pages(paths, selected=None):
     import pypdfium2 as pdfium
 
     count = 0
@@ -93,32 +124,42 @@ def scan_pages(paths):
             count += 1
             if count > 100:
                 raise ValueError('每批最多 100 页')
-            yield rgb_image(path, (2800, 2800)), path.name
+            if selected is None or count == selected:
+                yield rgb_image(path, (2800, 2800)), path.name
         else:
             source = open_pdf(extended_path(path))
+            start = count
             count += len(source.pages)
             if count > 100:
                 raise ValueError('每批最多 100 页')
+            if selected is not None and not start < selected <= count:
+                continue
             with closing(pdfium.PdfDocument(str(extended_path(path)))) as document:
-                for index in range(len(document)):
+                indices = range(len(document)) if selected is None else [selected - start - 1]
+                for index in indices:
                     yield snapshot(document, index, 2600, 220), f'{path.name} · {index+1}'
 
 
 @tool('pdf.clean_scan', 'PDF', '扫描件整理',
       [param('ocr', '生成可搜索文字层', 'true', 'bool'),
        param('language', 'OCR 语言', 'chi_sim+eng'),
+       param('shadow', '去除阴影（灰度）', 'false', 'bool'),
+       param('quality', '图片压缩质量', '92', 'number'),
+       param('rotations', '各页旋转记录', '{}', 'internal'),
        param('remove', '排除页码', '', 'internal')], maximum=100, engines=['pypdfium2', 'tesseract'],
       description='纠偏、去暗边，预览空白页后选择保留范围，再合成 PDF。')
 def clean_scans(ctx, inputs, params):
     removed = set(pages(params['remove'], 100)) if str(params['remove']).strip() else set()
+    rotations = scan_rotations(params)
+    quality = integer(params, 'quality', 45, 95)
     writer = PdfWriter()
     for index, (image, label) in enumerate(scan_pages(inputs)):
         ctx.tick(index, 0, label)
         with image:
             if index not in removed:
-                cleaned, _, _ = clean_scan(image)
+                cleaned, _, _ = prepare_scan(image, params, index + 1, rotations)
                 with cleaned:
-                    image_page(writer, cleaned, 170)
+                    image_page(writer, cleaned, 170, quality)
     if not writer.pages:
         raise ValueError('至少保留一页')
     if not truth(params['ocr']):

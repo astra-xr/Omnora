@@ -5,6 +5,7 @@ import QtQuick.Layouts
 SurfaceDialog {
     id: pane
     required property var controller
+    signal indexedPdfRequested(string path, int page)
     property string toolId: ""
     property var paths: []
     property var options: ({})
@@ -50,6 +51,9 @@ SurfaceDialog {
     readonly property bool isArchive: toolId === "file.archive"
     readonly property bool isSilence: toolId === "audio.silence"
     readonly property bool isScan: toolId === "pdf.clean_scan"
+    readonly property bool isIndex: toolId === "file.index_search"
+    readonly property bool isOrganize: toolId === "file.organize"
+    readonly property bool isComparison: toolId === "file.compare_versions"
     readonly property bool isAudioTimeline: toolId === "audio.timeline"
     readonly property bool isCaption: toolId === "subtitle.edit"
     readonly property bool isMarkdown: toolId === "doc.markdown"
@@ -209,6 +213,8 @@ SurfaceDialog {
         }
         if (isScan)
             params.remove = rows.filter((row, i) => !chosen[i]).map(row => row.page).join(",")
+        if (isOrganize)
+            params.plan = fingerprint
         if (isTimeline)
             params.clips = JSON.stringify(rows.map(row => ({source: row.source, start: row.start, end: row.end})))
         if (isCaption)
@@ -258,10 +264,20 @@ SurfaceDialog {
                 pane.page = result.page
             }
             if (result.rows !== undefined) {
-                pane.rows = Array.from(result.rows, (row, index) => Object.assign({archiveIndex: index}, row))
-                pane.chosen = pane.rows.map(row => pane.isScan ? !row.blank : !row.directory)
-                if (pane.isScan && !pane.chosen.some(Boolean))
-                    pane.chosen = pane.rows.map(() => true)
+                if (result.replacePage) {
+                    const updated = pane.rows.slice()
+                    const index = updated.findIndex(row => row.page === result.replacePage)
+                    if (index >= 0)
+                        updated[index] = Object.assign({archiveIndex: index}, result.rows[0])
+                    pane.rows = updated
+                } else {
+                    pane.rows = Array.from(result.rows, (row, index) => Object.assign({archiveIndex: index}, row))
+                    pane.chosen = pane.rows.map(row => pane.isScan ? !row.blank : !row.directory)
+                    if (pane.isScan && !pane.chosen.some(Boolean))
+                        pane.chosen = pane.rows.map(() => true)
+                }
+                if ((pane.isIndex || pane.isComparison) && result.limited)
+                    pane.note = "只显示前 " + pane.rows.length + " 条结果"
                 if (pane.isSilence && result.total > pane.rows.length)
                     pane.note = "检测到 " + result.total + " 段，界面可选前 " + pane.rows.length + " 段"
             }
@@ -538,12 +554,31 @@ SurfaceDialog {
                     checked: !!pane.chosen[modelData.archiveIndex]
                     onToggled: pane.setSelected(modelData.archiveIndex, checked)
                 }
-                Image {
+                ColumnLayout {
                     visible: pane.isScan
-                    Layout.preferredWidth: 60
-                    Layout.preferredHeight: 72
-                    fillMode: Image.PreserveAspectFit
-                    source: modelData.thumbnail || ""
+                    RowLayout {
+                        Repeater {
+                            model: [modelData.original || "", modelData.thumbnail || ""]
+                            delegate: Image {
+                                required property var modelData
+                                Layout.preferredWidth: 114
+                                Layout.preferredHeight: 126
+                                fillMode: Image.PreserveAspectFit
+                                source: modelData
+                            }
+                        }
+                    }
+                    GlowButton {
+                        compact: true
+                        text: "旋转本页 90°"
+                        enabled: pane.isScan && !pane.controller.inspecting
+                        onClicked: {
+                            const turns = JSON.parse(pane.options.rotations || "{}")
+                            turns[modelData.page] = ((turns[modelData.page] || 0) + 90) % 360
+                            pane.setOption("rotations", JSON.stringify(turns))
+                            pane.request("scan_page", {page: modelData.page})
+                        }
+                    }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -554,6 +589,39 @@ SurfaceDialog {
                               (modelData.angle ? " · 纠偏 " + modelData.angle + "°" : "")
                         textFormat: Text.PlainText
                         elide: Text.ElideMiddle
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: pane.isIndex || pane.isOrganize
+                        text: pane.isIndex ? ((modelData.page ? "第 " + modelData.page + " 页 · " : "") +
+                              (modelData.excerpt || modelData.path || "")) :
+                              (modelData.source || "") + " → " + (modelData.target || "") +
+                              (modelData.error ? " · " + modelData.error : "")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        visible: pane.isComparison
+                        Layout.fillWidth: true
+                        Label { text: modelData.status || ""; textFormat: Text.PlainText }
+                        Label {
+                            Layout.fillWidth: true; Layout.preferredWidth: 1
+                            text: modelData.before || "—"; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                        }
+                        Label {
+                            Layout.fillWidth: true; Layout.preferredWidth: 1
+                            text: modelData.after || "—"; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                        }
+                    }
+                    GlowButton {
+                        visible: pane.isIndex && modelData.suffix === "pdf" && !!modelData.openPath
+                        text: modelData.page ? "打开这一页" : "打开 PDF"
+                        compact: true
+                        enabled: !pane.controller.inspecting
+                        onClicked: {
+                            pane.close()
+                            pane.indexedPdfRequested(modelData.openPath, Math.max(0, (modelData.page || 1) - 1))
+                        }
                     }
                     RangeSlider {
                         id: timelineRange
@@ -665,6 +733,7 @@ SurfaceDialog {
                      (!pane.isRedaction || pane.areas.length > 0) &&
                      (pane.toolId !== "pdf.table_xlsx" || pane.cells.length > 0) &&
                      (!pane.isScan || pane.chosen.some(Boolean)) &&
+                     (!pane.isOrganize || (pane.rows.length > 0 && !pane.rows.some(row => !!row.error))) &&
                      (!pane.isArchive || pane.options.operation !== "提取" || pane.chosen.some(Boolean))
             Layout.margins: 8
             onClicked: pane.saveResult()

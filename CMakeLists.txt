@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 1.1.0 LANGUAGES CXX)
+project(Omnora VERSION 2.1.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -49,7 +49,8 @@ qt_add_resources(Omnora "branding"
 if(WIN32)
     target_sources(Omnora PRIVATE desktop/windowframe_win.cpp desktop/windowframe_win.h)
     target_link_libraries(Omnora PRIVATE dwmapi comctl32)
-    set(icon_resource "${branding_dir}/formabox.rc")
+    set(icon_resource "${CMAKE_CURRENT_BINARY_DIR}/formabox.rc")
+    configure_file("${branding_dir}/formabox.rc" "${icon_resource}" @ONLY)
     set_source_files_properties("${icon_resource}" PROPERTIES
         OBJECT_DEPENDS "${branding_dir}/formabox.ico")
     foreach(target Omnora OmnoraLauncher)
@@ -58,10 +59,11 @@ if(WIN32)
     endforeach()
 endif()
 target_sources(Omnora PRIVATE desktop/projectcatalog.cpp desktop/projectcatalog.h)
+target_sources(Omnora PRIVATE desktop/flowschedule.cpp desktop/flowschedule.h)
 set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml CommandPalette.qml TaskList.qml AppearanceSettings.qml
     GlowButton.qml PdfWorkbench.qml EngineSettings.qml TaskResults.qml TaskHistory.qml RenamePreview.qml StudioPreview.qml
     Favorites.qml ImageWorkbench.qml ImageComparePane.qml PdfReader.qml PdfReadingPage.qml ToolWorkspace.qml MediaStudio.qml
-    DocumentStudio.qml ProjectWorkbench.qml CollectionStudio.qml)
+    DocumentStudio.qml ProjectWorkbench.qml CollectionStudio.qml FlowEditor.qml FlowRules.qml)
 set_source_files_properties(desktop/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 foreach(qml IN LISTS omnora_qml)
     set_source_files_properties("desktop/qml/${qml}" PROPERTIES QT_RESOURCE_ALIAS "${qml}")

@@ -1,5 +1,80 @@
 # 实际测试记录
 
+## 2.1.1 · 文件工作台扩展
+
+2026-11-30 使用 Windows x64、MSVC 19.44、Windows SDK 10.0.26100.0 和 Qt 6.8.3。运行 `cmake --build build/windows-2.1.1-check --parallel 3` 和 `cmake --install build/windows-2.1.1-check --config Release --prefix build/Omnora-2.1.1-dev`，均返回 0。暂存版六项的启动和专项检查均返回 0，覆盖安装、桌面运行、任务队列、转 WebP、选择预设和合并 PDF。快捷操作使用了带空格的中文路径。队列同时启动哈希和格式识别，验证第三个任务暂停后仍在等待、恢复后实际完成。
+
+本机启用 FFmpeg、Tesseract、LibreOffice、whisper.cpp 及 OpenCV，`scripts/build-windows.ps1 -TestOnly` **111 项通过**。修复阶段确认 SQLite 结构校验及 Windows 普通路径与扩展路径转换的回归。Python 退出阶段有一条 pyreadline3 句柄关闭警告，测试返回 0。
+
+使用 `python -B -X utf8 tests/smoke_tools.py` 实跑 **121 项，120 项通过、1 项缺少依赖、0 项失败**。缺少依赖的工具为 HEIC。实测包含 GrabCut 透明度、FSRCNN 真实模型推理、字幕 OCR、目录版本对照和整理副本恢复。Windows 安装态的 OpenCV 打包及资源管理器快捷方式注册由发布流程检查。
+
+使用 LibreOffice 重开原版式 Word 导出并转回 PDF，验证三页横竖混排尺寸和页面图像。此回归覆盖 Word 包关系命名空间和内容类型的兼容问题。
+
+覆盖前备份变更文件。覆盖后核对暂存与部署文件的 SHA-256 和两个 EXE 的版本属性。根目录启动器的 `--verify-install`、`--verify-runtime`、`--verify-queue` 均返回 0，部署 worker 返回 2.1.1。
+
+## 2.1.0 · 专业工具扩展
+
+2026-11-30 在 Windows x64 使用 MSVC 19.44、Windows SDK 10.0.26100.0 和 Qt 6.8.3 构建。`cmake --build build/windows-2.1.0-check --parallel 3` 与 `cmake --install build/windows-2.1.0-check --config Release --prefix build/Omnora-2.1.0-dev` 均通过。暂存程序和项目根目录启动器的 `--verify-install`、`--verify-runtime` 均返回 0。桌面自检从 PDF 原有批注列表标记移除，导出新副本并检查输入保留，也覆盖原有启动、主题、工作流和恢复回归。覆盖前备份变更文件，覆盖后逐项核对部署摘要，实际 worker 报告 2.1.0 与 114 项工具。
+
+启用本地 FFmpeg、Tesseract、LibreOffice 和 whisper.cpp，运行 `python -B -X utf8 -m pytest -q -ra tests`，**107 项通过，0 项失败，0 项跳过**。新增回归核对动画时长、TIFF 不同尺寸和透明通道、降噪后 Alpha、旧 PDF 批注编辑及移除、CLI 密码参数和音频采样率、声道。Python 退出时 pyreadline3 有一条句柄关闭警告，退出码为 0。
+
+运行 `python -B -X utf8 tests/smoke_tools.py` 实跑 **114 项工具，113 项通过、1 项缺少依赖、0 项失败**。使用本地 OpenCV 读取真实二维码，使用现有语音模型验证转写。HEIC 需要 pillow-heif 与 HEVC 编码器，本机缺少该 Python 组件，下载未取得 Windows wheel。实跑确认缺依赖时返回错误且不提交输出。
+
+使用 LibreOffice 重开原生 Word 表格并导出 PDF，确认选定工作表的两格正文存在。用 FFmpeg 对 MP3、FLAC 和 M4A 的封面解码，核对更新标题后可继续编辑专辑并保留封面。验证 CLI 从保存的图工作流执行实际文件哈希，保留原件。发布与真实休眠的待验收项见[下一步](maintenance/NEXT.md)。
+
+## 2.0.2 · Windows 恢复与自动触发
+
+2026-11-30 使用 Windows x64、MSVC 19.44 和 Qt 6.8.3，运行 `cmake --build build/windows-2.0.2-check --parallel 3` 与 `cmake --install build/windows-2.0.2-check --config Release --prefix build/Omnora-2.0.2-dev`，均返回 0。结合本地 FFmpeg、Tesseract、LibreOffice 和 whisper.cpp，在离线依赖配置下运行 `scripts/build-windows.ps1 -TestOnly`，可编辑包升级到 2.0.2，**101 项通过，0 项失败，0 项跳过**。Python 退出阶段仍出现一条 pyreadline3 句柄关闭警告，进程返回 0。
+
+暂存版与项目根目录启动器均通过 `--verify-install` 和 `--verify-runtime`。自检向 Qt 原生窗口发送 `WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC`，验证恢复间隔短于 30 秒时重新等待完整稳定期，挂起批次使用原编号提交一次。既有的 1001 份文件分批、重启去重和失败恢复回归通过。覆盖时备份了变更文件，并核对桌面、启动器及 worker。真实 Windows 电源状态切换待验收。
+
+使用 `.venv/Scripts/python.exe -B -X utf8 .dev/mixed-202-20261130/mixed.py` 和 `dist/worker` 实跑四轮，每轮六个相同的混合工作流。每个工作流含六张图片、一份四页 PDF、一段 720p 视频、一份 RTF 和 50 份文本。检查了图片和视频重新解码、Office PDF 正文、哈希内容、原件 SHA-256 和暂存清理，**24 个任务、312 份产物全部通过**。
+
+| 并发 worker | 六任务用时（两轮） | 进程树采样峰值内存 | 采样峰值进程数 |
+| --- | --- | --- | --- |
+| 1 | 43.88 秒、45.27 秒 | 513.23–513.78 MiB | 5 |
+| 2 | 22.62 秒、23.92 秒 | 1025.21–1026.04 MiB | 10 |
+
+按单、双、双、单顺序执行。每 50 毫秒递归采样 worker 及其子进程的常驻内存，记录到 FFmpeg 和 LibreOffice 子进程。常驻内存之和可能重复计入共享页，数值用于同机比较。长视频、大目录和长时间运行仍需专门验收。
+
+运行 `scripts/package-windows.ps1 -PrepareOnly -BuildDirectory build/windows-2.0.2-check -EngineBundleDirectory dist/engines`，为 2.0.2 生成安装暂存目录。移除引擎路径覆盖后，随包 Python 版本核对通过，两项桌面自检均返回 0。随包 FFmpeg、LibreOffice 和 whisper.cpp 通过引擎诊断，OCR 仍报 `create AppContainer profile (0x80070057)`。重试 `makensis.exe /VERSION`，进程仍因系统 DLL 重定位错误无法启动。
+
+解析发布流程 YAML，并对新加入的 1.1.0 升级步骤执行 PowerShell 语法及模拟数据测试。摘要与文件匹配时通过，下载内容变化、摘要缺失或附件名称不符时拒绝。已定位 1.1.0 的已验收安装构建，当前命令环境无法下载对应文件。因此本轮未实际运行 1.1.0 安装和升级。
+
+## 2.0.1 · 规则管理与工作流编辑
+
+### 2026-11-30 Windows 构建与本地覆盖
+
+Windows x64 使用 MSVC 19.44、Windows SDK 10.0.26100.0 和 Qt 6.8.3。直接配置本地工具链路径和编译环境，`cmake -S . -B build/windows-2.0.1-check -G Ninja`（Release 配置）、`cmake --build build/windows-2.0.1-check --parallel 2`、`cmake --install build/windows-2.0.1-check --config Release --prefix build/Omnora-2.0.1-dev` 均返回 0。
+
+`scripts/build-windows.ps1 -TestOnly` 首次在隔离安装阶段缺少离线 setuptools wheel。随后配置本地 FFmpeg、Tesseract、LibreOffice 和 whisper.cpp，直接运行 `python -B -X utf8 -m pytest -q -ra tests` 通过 101 项。设置 `PIP_NO_INDEX=1` 和 `PIP_NO_BUILD_ISOLATION=0`，使用虚拟环境已有的 setuptools 重跑 `-TestOnly`，可编辑包升级至 2.0.1，**101 项通过，0 项失败，0 项跳过**。Python 退出时 pyreadline3 有一条句柄关闭警告，测试退出码为 0。
+
+暂存版和项目根目录启动器的 `--verify-install`、`--verify-runtime` 均返回 0。原生窗口测试使用 150% 缩放。规则测试覆盖旧规则迁移、64 MiB 文件仍打开写入、模拟长轮询间隔后的稳定等待、重启去重与挂起提交重检。1001 份样本分成 1000 和 1 两批，确认各路径只提交一次。部署前备份了本轮替换的文件，部署后核对了 2.0.1 worker 版本及桌面文件 SHA-256。
+
+通过部署后的 worker JSONL 接口实跑批量哈希工作流。单 worker 和两个独立 worker 各执行 12 批，每批 1000 份文件，核对全部哈希、提交清理和源文件保留。两轮分别耗时 70.55 秒和 26.31 秒，同一输入目录按上述顺序复用。该批只包含哈希任务，耗时受文件缓存影响。采样未覆盖虚拟环境启动器的子进程，资源预算待用整棵进程树重测。
+
+`scripts/package-windows.ps1 -PrepareOnly` 生成含内置引擎和 Python 的安装暂存目录。暂存版的两个桌面自检均返回 0。使用随包 Python 执行 `python -B -X utf8 tests/smoke_tools.py`，**94 项通过，5 项失败，0 项阻塞**，失败项为 `image.ocr`、`pdf.ocr`、`image.region_ocr`、`pdf.clean_scan` 和 `pdf.ocr_layout`。当前测试进程处于 AppContainer，应用启动 OCR 隔离程序时返回 `create AppContainer profile (0x80070057)`。随包 Tesseract 单独用 `chi_sim` 读出「中文识别测试」。内置 FFmpeg、LibreOffice、whisper.cpp 引擎诊断通过。暂存版使用本机现有 Python 依赖，其中 et-xmlfile、psutil、PyYAML、regex 和 charset-normalizer 的版本与正式打包锁定值有差异。
+
+安装事务助手使用已验证的 1.1.0 桌面文件和独立夹具。锁定 worker 文件后，`apply` 在部分替换时返回 32，`recover` 返回 0，四个旧文件的 SHA-256 均与原文件一致。解除锁定后，`apply` 和 `accept` 均返回 0，桌面和 worker 与 2.0.1 构建一致，中文路径中的用户文件保留。覆盖升级脚本现接受 `-PreviousVersion 1.1.0`。本机 `makensis.exe /VERSION` 报系统 DLL 重定位错误，无法生成安装 EXE，正式安装和升级测试待独立 Windows 环境。真实休眠唤醒待实机测试。
+
+### 2026-11-29 源码验证
+
+Windows 本地执行 `python -B -X utf8 -m pytest -q -ra tests/test_workflow_graph.py tests/test_stability.py tests/test_data_files_privacy.py`，21 项通过。工作流用例覆盖带文字层和无文字层的 PDF、文件名及大小组合筛选、预演格式不兼容、预演无写入、扫描件与图片任务跨进程恢复、故障重试、损坏缓存与重复内容的路径校验。
+
+Qt 6.8.3 的 `qmlformat` 成功解析四个变更的 QML 文件。用本地 `qmltestrunner` 和 Fusion 样式实测鼠标拖线、阻止环路、节点分组和条件编辑，以及规则面板与测试控制器的保存、执行交互，两个用例均通过。使用本机 MinGW 的 `g++ -std=c++20 -fsyntax-only` 检查更改的 `flowschedule.cpp`、`controller.cpp` 和 `main.cpp`，退出码为 0。
+
+当日的全量测试和 CMake 构建因 Visual Studio 遥测请求被自动审查中止，相关桌面用例留待下一次 Windows 构建执行。
+
+## 2.0.0 · 文件自动化开发版
+
+Windows x64 以 MSVC 14.44 和 Qt 6.8.3 构建，开发版部署在 `build/Omnora-2.0.0-dev`。从该目录启动 `Omnora.exe --verify-install` 和 `Omnora.exe --verify-runtime`，退出码均为 0。桌面自检覆盖既有流程、工作流示例与真实文件哈希任务、目录监听的稳定等待和防重复提交、间隔到期触发。
+
+运行 `python -m pytest -q -ra tests` 共通过 95 项。该次的 3 个 LibreOffice 用例随后启用本地引擎单独重跑，全部通过。新增的 7 项自动化用例覆盖取消恢复、不同分支分别执行、输入变化、同一任务互斥、无环及参数校验。其中一个用例生成真实扫描 PDF 和 PNG，在 Tesseract 识别完成、图片压缩前使 worker 直接退出。新进程读取同一任务，复用 OCR 文件并生成 WebP，检查结果包含对应文字层、复用文件的修改时间一致且原件仍在。
+
+本轮交付开发版程序。大目录、系统睡眠唤醒、跨启动的桌面目录监听以及安装器升级回滚仍待专项验收。
+
+窗口边缘回归在 150% 缩放捕获到 Windows 客户区为 1882×1286 像素，Qt 绘制区域为 1860×1230 像素。修复后在本机 150% 和 Qt 折算的 100% 下检查客户区尺寸、调整大小、标题栏双击、最大化工作区、还原和最小化。两次开发版完整桌面自检均返回 0。根目录启动器与 `dist` 程序已更新至带边框修复的 2.0.0 开发版。
+
 ## 1.1.0 · 桌面工作台重构
 
 Windows x64 验收使用 MSVC 2022 与 Qt 6.8.3。独立 Windows 验收通过窗口拖动、最大化和缩放、分类和搜索、深浅主题、命令面板方向键与 Enter、图像和 PDF 工作台、项目保存及重载，以及任务记录与导出回归。Windows 常规 worker 测试通过 80 项、跳过 11 项引擎相关用例。Linux 通过 89 项、跳过 2 项 Windows 专项。[桌面与后端验收](https://github.com/astra-xr/Omnora/actions/runs/46235812251)

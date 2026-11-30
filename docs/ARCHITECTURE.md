@@ -20,6 +20,8 @@ Qt 通过 `python -m formabox list` 获得 JSON 数组工具规格，规格含 i
 
 运行时使用 `python -m formabox run --request -`，stdin 写入单个 UTF-8 JSON 对象再关闭。单进程一次任务。请求可包含整数 `protocol_version: 1`，省略时按现有请求处理。显式传入其他版本或类型时，worker 在读取输入文件或创建输出目录前返回 `unsupported_protocol`。桌面发送版本 1，也能读取旧 worker 省略版本号的消息。`list` 与 `doctor` 保持原有的数组和对象结构。
 
+2.1.0 可用 `python -m formabox describe image.animation` 查询单项参数，使用 `python -m formabox apply image.animation -i input.gif -o output --param format=webp` 直接执行工具。`apply-workflow graph.json -i input.gif -o output` 运行保存的图工作流。输入选项可重复指定。敏感参数通过 `--params-stdin` 接收 UTF-8 JSON 对象。执行仍使用同一事务和 JSONL 事件格式。
+
 `run` 的 stdout 是 UTF-8 JSONL，每条消息含 `event` 和 `protocol_version`。可先发送 `progress`（`current`、`total`、`message`），最后发送且只发送一条 `result`、`error` 或 `cancelled`。成功消息包含 `directory` 和 `files`，进程退出码为 0。失败消息保留 `message` 和诊断字段 `type`，退出码为 1。取消消息保留 `message`，退出码为 2。失败和取消消息另有稳定的 `error_code`。进度目前通常按文件计数，单个长任务可能长时间不变化。预览与引擎诊断返回单个 JSON 对象，保留 `result` 或 `error`，增加 `protocol_version`，整体失败时增加 `error_code`。引擎诊断中的各引擎继续用对应项的 `ok` 表示状态。
 
 自动调用应读取 `error_code`。`invalid_request` 表示无法解析请求或缺少请求结构，`unsupported_protocol` 表示协议版本错误，`invalid_argument` 表示工具或参数无效。`file_not_found`、`permission_denied`、`file_conflict` 和 `io_error` 区分文件系统问题。`missing_dependency`、`engine_failed` 和 `timeout` 区分依赖缺失、外部程序失败和超时。`cancelled` 表示取消，`task_failed` 用作其他失败。桌面将错误码保存到对应任务，并会单独报告无效消息、进程启动或输出验证错误。
@@ -27,6 +29,10 @@ Qt 通过 `python -m formabox list` 获得 JSON 数组工具规格，规格含 i
 桌面端为每个任务写入独立的取消标记。worker 在循环和外部进程轮询时检查，库内部的单次长调用可能需要由 Windows Job Object 在宽限期后回收。强制终止可以留下未提交的暂存目录。请求及单条事件上限为 16 MiB，超限时拒绝处理或终止对应工作进程。磁盘空间或配额不足返回 `insufficient_space`，正常清理流程保留已有结果。
 
 任务输出到同一输出根下的 `Omnora-<随机ID>/`。处理结束后将临时目录改名提交，保留原始文件。工作流按步骤使用独立子目录，失败时整批清理。文件夹批处理逐文件提交，旧的批处理目录仍可用于续跑。
+
+2.0.0 的图工作流在协议版本 1 中新增独立的 `workflow` 请求字段。节点可从输入文件或多个上游接收产物，支持按后缀包含或排除。图在创建输出目录前做结构和无环验证。运行时以任务 ID 锁定同一输出目录，将每个成功处理单元连同校验记录原子提交到恢复目录。重试校验源文件、图定义和已保存产物。末端产物验证后整目录改名，供原有保存回执和历史恢复流程读取。细节见[工作流使用说明](WORKFLOWS.md)。
+
+桌面触发器使用独立的规则文件和跨窗口锁。触发时先保存输入列表和预分配的任务 ID，再写入任务队列。若在这两次写入间重启，会以原 ID 查找已有任务，避免重复提交。执行仍由现有队列调度。
 
 普通桌面 worker 任务在使用绝对输出路径且不含密码时，以任务 ID 作为输出编号。worker 在暂存目录写入仅含相对产物路径和元数据的提交回执，随整个目录改名。若进程在提交后、SQLite 记账前退出，恢复时校验任务 ID、路径、文件类型和大小，写回完成事件和产物记录，再清理内部回执。仅停留在暂存目录的结果不视为已提交。同一任务使用相同的输出编号，重试遇到已存在的目标时不覆盖。文件夹批处理沿用逐文件续跑，PDF 工作台直接保存沿用原有原子写入。
 

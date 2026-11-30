@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <QObject>
 #include <QUrl>
 #include <QProcess>
@@ -7,9 +8,11 @@
 #include <QHash>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QWindow>
 #include <QJsonObject>
 #include <memory>
 #include "engineregistry.h"
+#include "flowschedule.h"
 #include "inspectionrunner.h"
 #include "previewservice.h"
 #include "projectcatalog.h"
@@ -38,7 +41,7 @@ public:
  QVariantList jobs() const {return m_jobs;}
  QString status() const {return m_status;}
  QString historyWarning() const { return m_historyWarning; }
- bool busy() const {return active>=0 || !pending.isEmpty();}
+ bool busy() const;
  QString outputDefault() const;
  bool systemDark() const;
  bool inspecting() const { return inspection.busy(); }
@@ -56,6 +59,7 @@ public:
  Q_INVOKABLE void clearStudioPreview();
  Q_INVOKABLE void playStudioSample(const QUrl &url);
  Q_INVOKABLE void copyText(const QString &text);
+ Q_INVOKABLE void toggleWindowMaximized(QWindow *window);
  bool hasBundledEngines() const { return engineRegistry.hasBundledEngines(); }
  QVariantList engineOptions() const { return engineRegistry.options(); }
  Q_INVOKABLE QString savePreset(QString name, const QString &tool, const QVariantMap &params,
@@ -83,7 +87,16 @@ public:
  Q_INVOKABLE QString saveWorkbench(const QString &kind, const QString &output, int revision = -1);
  Q_INVOKABLE void submit(QString tool,QVariantList inputs,QVariantMap params,QString output);
  Q_INVOKABLE void submitWorkflow(QVariantList steps,QVariantList inputs,QString output);
+ Q_INVOKABLE QString submitGraph(const QVariantMap &workflow, const QVariantList &inputs, const QString &output);
+ void resetFlowObservations() { flowSchedule.resetObservations(); }
+ Q_INVOKABLE QVariantMap flowRule() const { return flowSchedule.settings(); }
+ Q_INVOKABLE QString configureFlow(const QVariantMap &configuration);
+ Q_INVOKABLE QString flowRuleAction(const QString &id, const QString &operation);
+ Q_INVOKABLE void previewGraph(const QVariantMap &workflow, const QVariantList &inputs);
+ Q_INVOKABLE QVariantList flowNodes(const QString &taskId) const;
+ Q_INVOKABLE bool revealFlowOutput(const QString &taskId, const QString &relative);
  Q_INVOKABLE void cancel(int index);
+ Q_INVOKABLE void pauseQueued(int index, bool paused);
  Q_INVOKABLE void retry(int index);
  Q_INVOKABLE QString readWorkflow(const QUrl &url);
  Q_INVOKABLE bool writeWorkflow(const QUrl &url, const QString &text);
@@ -98,6 +111,7 @@ signals:
  void favoritesChanged();
  void projectsChanged();
  void studioPreviewReady(QVariantMap preview, QString error);
+ void flowPreviewReady(QVariantMap result, QString error);
  void imageWorkbenchReady(int revision, QVariantMap preview, QString error);
  void pdfReaderReady(QString action, QVariantMap result, QString error);
  void enginesChecked(QVariantMap results, QString message);
@@ -105,38 +119,59 @@ signals:
  void pdfCompressionReady(QVariantMap preview, QString error);
  void renamePreviewReady(QVariantList rows, QString plan, QString error);
 private:
- struct Request {int index; QJsonObject json;};
+ struct Request {int index; QJsonObject json; bool paused = false;};
+ struct WorkerSlot {
+  WorkerProcess worker;
+  QTimer cancelDeadline;
+  QJsonObject request, outcome;
+  QByteArray buffer;
+  QString protocolError;
+  std::unique_ptr<QTemporaryDir> temp;
+  int index = -1;
+  bool heavy = false;
+  bool cancelTimedOut = false;
+ };
  const EngineRegistry engineRegistry;
  ToolRegistry toolRegistry;
  InspectionRunner inspection;
  PreviewService previews;
  TaskStore taskStore;
  ProjectCatalog projectCatalog;
+ FlowSchedule flowSchedule;
+ QTimer triggerTimer;
+ QString lastTriggerError;
  QVariantList m_projects;
  QString m_activeProject;
  void recordProjectTask(const QVariantMap &task);
  QString m_historyWarning;
- QVariantList m_jobs; QString m_status; WorkerProcess worker; QByteArray buffer; QQueue<Request> pending; int active=-1;
- QTimer cancelDeadline;
- bool cancelTimedOut = false;
+ QVariantList m_jobs;
+ QString m_status;
+ std::array<WorkerSlot, 2> workers;
+ QQueue<Request> pending;
  QVariantList m_presets;
  QStringList m_favorites;
  QString storePreset(QString name, QVariantMap preset, const QVariantList &inputs);
  QString presetParameters(const QString &tool, const QVariantMap &params, QVariantMap &values) const;
  QString writePresets(const QVariantList &presets);
- std::unique_ptr<QTemporaryDir> temp;
- QJsonObject activeRequest, outcome;
  QHash<int,QJsonObject> retryRequests;
- QString protocolError;
  QVariantMap candidateEngines;
  bool saveEngines = false;
  void finishEngineCheck(const QJsonValue &result, QString error);
  QString recordPreviewExport(const PreviewService::SavedPreview &saved, const QString &title);
- void finishJob(QVariantMap values);
- void readWorkerOutput(bool finished = false);
+ void attachWorker(WorkerSlot &slot);
+ void startJob(WorkerSlot &slot, Request request, bool heavy);
+ void finishJob(WorkerSlot &slot, QVariantMap values);
+ void readWorkerOutput(WorkerSlot &slot, bool finished = false);
  bool storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight);
  void reportHistoryError(const QString &error);
- void enqueue(QJsonObject request, QString title, int existing = -1);
+ void enqueue(QJsonObject request, QString title, int existing = -1, const QString &jobId = {});
+ QString submitGraphJob(const QVariantMap &workflow, const QVariantList &inputs, const QString &output, const QString &jobId);
+ QString flowOutputRoot(const QString &taskId, QString *state = nullptr) const;
  void update(int index, QVariantMap values, const QJsonObject *request = nullptr, bool inFlight = false);
- void setStatus(QString); void startNext(); void processLine(QByteArray); void finalize(int,QProcess::ExitStatus); void configure(QProcess&, const QVariantMap *overrides = nullptr); void loadHistory();
+ void setStatus(QString);
+ void startNext();
+ void processLine(WorkerSlot &slot, QByteArray line);
+ void finalize(WorkerSlot &slot, int code, QProcess::ExitStatus status);
+ void configure(QProcess&, const QVariantMap *overrides = nullptr);
+ void loadHistory();
 };

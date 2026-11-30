@@ -1,4 +1,5 @@
 #include <QDebug>
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -29,9 +30,33 @@
 #include "workerprotocol.h"
 #ifdef Q_OS_WIN
 #include "windowframe_win.h"
+#include <QAbstractNativeEventFilter>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+
+namespace {
+class PowerResumeFilter final : public QAbstractNativeEventFilter {
+public:
+    explicit PowerResumeFilter(std::function<void()> onResume) : m_onResume(std::move(onResume))
+    {
+        QCoreApplication::instance()->installNativeEventFilter(this);
+    }
+
+    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *) override
+    {
+        if (eventType == "windows_generic_MSG") {
+            const auto &event = *static_cast<const MSG *>(message);
+            if (event.message == WM_POWERBROADCAST && event.wParam == PBT_APMRESUMEAUTOMATIC)
+                m_onResume();
+        }
+        return false;
+    }
+
+private:
+    const std::function<void()> m_onResume;
+};
+}
 #endif
 
 static bool invokeQml(QJSValue object, const char *method, const QJSValueList &arguments = {})
@@ -201,7 +226,9 @@ static bool verifyFileTools(QQmlApplicationEngine &engine, QObject *root, Contro
     const auto rows = rename.property("rows").toVariant().toList();
     if (!rename.property("applicable").toBool() || rows.size() != 2 ||
         rows.first().toMap().value("name") != "new-08.jpg" || rows.last().toMap().value("name") != "new-09.png") {
-        qWarning("Rename preview did not preserve the supplied order.");
+        qWarning() << "Rename preview did not preserve the supplied order."
+                   << rename.property("notice").toString() << "rows:" << rows.size()
+                   << "loading:" << rename.property("loading").toBool();
         return false;
     }
     return runTask(controller, [&] { return invokeQml(rename, "submitPreview"); }) &&
@@ -636,12 +663,28 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         invokeQml(reader, "markSearchHit") && reader.property("dirty").toBool() &&
         invokeQml(reader, "exportPdf") &&
         waitUntil([&] { return !reader.property("dirty").toBool() && lastOutput(controller, "annotated.pdf").isFile(); }) &&
-        contents(pdf) == initialPdf && invokeQml(reader, "leave");
+        contents(pdf) == initialPdf;
     QObject::disconnect(logFailure);
     if (!error.isEmpty())
         qWarning().noquote() << error;
     if (!passed)
         return false;
+
+    const auto markedPdf = lastOutput(controller, "annotated.pdf").filePath();
+    const auto initialMarked = contents(markedPdf);
+    const auto originalMarks = [&] { return reader.property("originalAnnotations").property(0); };
+    if (!invokeQml(reader, "openDocument", {QJSValue(markedPdf)}) ||
+        !waitUntil([&] { return !controller.inspecting() && originalMarks().property("length").toInt() > 0; }) ||
+        !invokeQml(reader, "showOriginal", {QJSValue(0), originalMarks().property(0)}) ||
+        !invokeQml(reader, "changeOriginal", {QJSValue("remove")}) ||
+        !invokeQml(reader, "exportPdf") ||
+        !waitUntil([&] {
+            const auto output = lastOutput(controller, "annotated.pdf");
+            return !reader.property("dirty").toBool() && output.isFile() && output.filePath() != markedPdf;
+        }) || contents(markedPdf) != initialMarked || !invokeQml(reader, "leave") ||
+        !waitUntil([&] { return !controller.inspecting() && !readerDialog->property("visible").toBool(); }))
+        return false;
+    qInfo("PDF reader checks passed: export original annotation removal to a new copy.");
 
     auto *workspaceObject = root->findChild<QObject *>("toolWorkspace");
     auto *studioObject = root->findChild<QObject *>("studioPreview");
@@ -656,12 +699,16 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
                                                  {"documents", "doc.markdown"}};
     for (const auto &[category, first] : entries) {
         if (!invokeQml(window, "openToolWorkspace", {QJSValue(category)}) ||
-            workspace.property("selected").property("id").toString() != first)
+            workspace.property("selected").property("id").toString() != first) {
+            qWarning() << "Workspace catalogue verification failed:" << category << first;
             return false;
+        }
     }
     if (!invokeQml(workspace, "runOperation") ||
-        !waitUntil([&] { return !controller.inspecting() && studio.property("ready").toBool(); }))
+        !waitUntil([&] { return !controller.inspecting() && studio.property("ready").toBool(); })) {
+        qWarning("Markdown preview did not open from the document workspace.");
         return false;
+    }
     studio.setProperty("documentDraft", QStringLiteral("# 万象工作台\n\n<script>literal</script>"));
     if (!invokeQml(studio, "request", {QJSValue("evaluate")}) ||
         !waitUntil([&] { return !controller.inspecting() && studio.property("documentHtml").toString().contains("<h1>"); }) ||
@@ -701,6 +748,221 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         return false;
     return controller.removeProject(projectId).isEmpty() && controller.activeProject().isEmpty() &&
            QFileInfo::exists(hashed) && contents(png) == initialPng;
+}
+
+static bool verifyAutomation(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir fixture;
+    auto *editorObject = root->findChild<QObject *>("flowEditor");
+    if (!fixture.isValid() || !editorObject)
+        return false;
+    auto editor = engine.newQObject(editorObject);
+    if (!invokeQml(editor, "template") || editor.property("nodes").property("length").toInt() != 4)
+        return false;
+    const auto templateNodes = editor.property("nodes");
+    const auto first = templateNodes.property(0).property("id");
+    const auto last = templateNodes.property(3).property("id");
+    const auto wire = editor.property("wire");
+    if (!wire.callWithInstance(editor, {first, last}).toBool() ||
+        wire.callWithInstance(editor, {last, first}).toBool())
+        return false;
+    editor.setProperty("chosenId", first);
+    if (!invokeQml(editor, "update", {engine.toScriptValue(QVariantMap{{"group", "QA"}})}) ||
+        editor.property("groupBounds").callWithInstance(editor).property("length").toInt() != 1)
+        return false;
+
+    const QVariantList nodes{QVariantMap{{"id", "text"}, {"kind", "filter"}, {"from", QStringList{"input"}},
+                                         {"extensions", QStringList{"txt"}}},
+                             QVariantMap{{"id", "hash"}, {"kind", "tool"}, {"tool", "file.hash"},
+                                         {"from", QStringList{"text"}}}};
+    const QVariantMap workflow{{"version", 1}, {"nodes", nodes}};
+    const auto source = fixture.filePath("source");
+    const auto output = fixture.filePath("results");
+    const auto database = fixture.filePath("scheduler");
+    if (!QDir().mkpath(source))
+        return false;
+    const auto path = QDir(source).filePath("input.txt");
+    QFile sample(path);
+    if (!sample.open(QIODevice::WriteOnly) || sample.write("data") != 4)
+        return false;
+    sample.close();
+    if (!runTask(controller, [&] { return controller.submitGraph(workflow, {path}, output).isEmpty(); }))
+        return false;
+    const auto job = controller.jobs().constLast().toMap();
+    const auto report = job.value("outputs").toList();
+    if (report.size() != 1 || report.first().toMap().value("name") != "hashes.json")
+        return false;
+    const auto steps = controller.flowNodes(job.value("taskId").toString());
+    if (steps.size() != 2 || steps.last().toMap().value("state") != "done" ||
+        !steps.last().toMap().contains("elapsed_ms") || steps.last().toMap().value("files").toList().size() != 1)
+        return false;
+
+    QEventLoop preview;
+    QVariantList previewNodes;
+    QObject::connect(&controller, &Controller::flowPreviewReady, &preview,
+                     [&](const QVariantMap &result, const QString &error) {
+        if (error.isEmpty()) previewNodes = result.value("nodes").toList();
+        QTimer::singleShot(0, &preview, &QEventLoop::quit);
+    });
+    QTimer::singleShot(6000, &preview, &QEventLoop::quit);
+    controller.previewGraph(workflow, {path});
+    preview.exec();
+    if (previewNodes.size() != 2 || previewNodes.first().toMap().value("matched").toInt() != 1)
+        return false;
+
+    if (!QDir().mkpath(database))
+        return false;
+    const auto now = QDateTime::currentMSecsSinceEpoch() + 1000;
+    const QVariantMap config{{"source", source}, {"output", output}, {"mode", "folder"},
+                             {"minutes", 10}, {"settle", 3}, {"workflow", workflow}};
+    const QFileInfo original(path);
+    const auto stamp = QString::number(original.size()) + ':' + QString::number(original.lastModified().toMSecsSinceEpoch());
+    const auto legacy = QJsonDocument(QJsonObject{{"version", 1}, {"configuration", QJsonObject::fromVariantMap(config)},
+                                                  {"seen", QJsonObject{{"input.txt", stamp}}}}).toJson();
+    QFile state(QDir(database).filePath("flow-automation.json"));
+    if (!state.open(QIODevice::WriteOnly) || state.write(legacy) != legacy.size())
+        return false;
+    state.close();
+    int count = 0;
+    const FlowSchedule::Submit observe = [&](const auto &plan, const auto &paths, const auto &target, const auto &id) -> QString {
+        if (QJsonObject::fromVariantMap(plan) != QJsonObject::fromVariantMap(workflow) ||
+            paths != QVariantList{path} || target != output || id.isEmpty())
+            return "Invalid automated request";
+        ++count;
+        return {};
+    };
+    {
+        FlowSchedule schedule(database);
+        const auto rules = schedule.settings().value("rules").toList();
+        if (rules.size() != 1 || rules.first().toMap().value("id") != "legacy" ||
+            !schedule.poll(observe, now).isEmpty() || count != 0)
+            return false;
+        auto watcher = config;
+        watcher["id"] = "legacy";
+        auto interval = config;
+        interval["mode"] = "interval";
+        interval["name"] = "Interval fixture";
+        auto paused = config;
+        paused["name"] = "Manual fixture";
+        paused["enabled"] = false;
+        paused["days"] = QVariantList{QDateTime::fromMSecsSinceEpoch(now).date().addDays(1).dayOfWeek()};
+        if (!schedule.configure(watcher).isEmpty() || !schedule.configure(interval).isEmpty() ||
+            !schedule.configure(paused).isEmpty() || !sample.open(QIODevice::Append) || !sample.resize(64 * 1024 * 1024))
+            return false;
+        if (!schedule.poll(observe, now + 3000).isEmpty() || !schedule.poll(observe, now + 6000).isEmpty())
+            return false;
+#ifdef Q_OS_WIN
+        if (count != 0)
+            return false;
+#endif
+        sample.close();
+        const auto beforeWake = count;
+        if (!schedule.poll(observe, now + 45'000).isEmpty() || count != beforeWake ||
+            !schedule.poll(observe, now + 48'000).isEmpty() || count != 1 ||
+            !schedule.poll(observe, now + 601'000).isEmpty() || count != 1 ||
+            !schedule.poll(observe, now + 604'000).isEmpty() || count != 2)
+            return false;
+        const auto id = schedule.settings().value("rules").toList().last().toMap().value("id").toString();
+        if (id.isEmpty() || !schedule.action(id, "run").isEmpty() ||
+            !schedule.poll(observe, now + 607'000).isEmpty() || count != 2 ||
+            !schedule.poll(observe, now + 610'000).isEmpty() || count != 3 ||
+            !schedule.poll(observe, now + 613'000).isEmpty() || count != 3 ||
+            !schedule.action(id, "remove").isEmpty())
+            return false;
+    }
+    FlowSchedule reopened(database);
+    if (reopened.settings().value("rules").toList().size() != 2 ||
+        !reopened.poll(observe, now + 1'905'000).isEmpty() || count != 3)
+        return false;
+
+#ifdef Q_OS_WIN
+    if (QGuiApplication::platformName() == "windows") {
+        FlowSchedule resumeSchedule(fixture.filePath("short-resume"));
+        PowerResumeFilter filter([&] { resumeSchedule.resetObservations(); });
+        const auto hwnd = reinterpret_cast<HWND>(qobject_cast<QQuickWindow *>(root)->winId());
+        QString pending;
+        const FlowSchedule::Submit defer = [&](const auto &, const auto &, const auto &, const QString &id) {
+            pending = id;
+            return QStringLiteral("fixture: queue unavailable");
+        };
+        if (!resumeSchedule.configure(config).isEmpty() || !resumeSchedule.poll(defer, now).isEmpty())
+            return false;
+        SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
+        if (!resumeSchedule.poll(defer, now + 5000).isEmpty() || !pending.isEmpty() ||
+            resumeSchedule.poll(defer, now + 8000).isEmpty() || pending.isEmpty())
+            return false;
+
+        const FlowSchedule::Submit retry = [&](const auto &plan, const auto &paths, const auto &target, const QString &id) {
+            return id == pending ? observe(plan, paths, target, id) : QStringLiteral("fixture: task identifier changed");
+        };
+        SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
+        if (!resumeSchedule.poll(retry, now + 11'000).isEmpty() || count != 3 ||
+            !resumeSchedule.poll(retry, now + 14'000).isEmpty() || count != 4 ||
+            !resumeSchedule.poll(retry, now + 17'000).isEmpty() || count != 4)
+            return false;
+        qInfo("Windows power resume checks passed: restart settling and retry the same pending task once.");
+    }
+#endif
+    return true;
+}
+
+static bool verifyAutomationBacklog()
+{
+    QTemporaryDir fixture;
+    if (!fixture.isValid() || !QDir().mkpath(fixture.filePath("files")))
+        return false;
+    const auto source = fixture.filePath("files");
+    const auto output = fixture.filePath("out");
+    const auto database = fixture.filePath("schedule");
+    const auto originalName = QStringLiteral("file-0000.txt");
+    const auto original = QDir(source).filePath(originalName);
+    const auto createFixture = [](const QString &path, const QByteArray &contents) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size() && file.flush();
+    };
+    for (int index = 0; index < 1001; ++index) {
+        const auto name = QStringLiteral("file-%1.txt").arg(index, 4, 10, QChar('0'));
+        if (!createFixture(QDir(source).filePath(name), "data"))
+            return false;
+    }
+    const QVariantList nodes{QVariantMap{{"id", "hash"}, {"kind", "tool"}, {"tool", "file.hash"},
+                                         {"from", QStringList{"input"}}}};
+    const QVariantMap config{{"source", source}, {"output", output}, {"mode", "folder"}, {"settle", 3},
+                             {"workflow", QVariantMap{{"version", 1}, {"nodes", nodes}}}};
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    QString uncommitted;
+    {
+        FlowSchedule schedule(database);
+        if (!schedule.configure(config).isEmpty())
+            return false;
+        const FlowSchedule::Submit defer = [&](const auto &, const auto &files, const auto &, const auto &task) {
+            if (files.size() == 1000)
+                uncommitted = task;
+            return QStringLiteral("fixture: queue unavailable");
+        };
+        if (!schedule.poll(defer, now).isEmpty() || schedule.poll(defer, now + 3000).isEmpty() ||
+            uncommitted.isEmpty() || !createFixture(original, "updated"))
+            return false;
+    }
+    FlowSchedule reopened(database);
+    QSet<QString> seen;
+    QList<qsizetype> batches;
+    const FlowSchedule::Submit record = [&](const auto &, const auto &files, const auto &target, const auto &id) -> QString {
+        if (id.isEmpty() || id == uncommitted || target != output)
+            return QStringLiteral("fixture: stale pending task");
+        for (const auto &item : files) {
+            if (seen.contains(item.toString()))
+                return QStringLiteral("fixture: repeated file");
+            seen.insert(item.toString());
+        }
+        batches.append(files.size());
+        return {};
+    };
+    return reopened.poll(record, now + 60'000).isEmpty() && batches.isEmpty() &&
+           reopened.poll(record, now + 63'000).isEmpty() && batches.isEmpty() &&
+           reopened.poll(record, now + 66'000).isEmpty() && batches == QList<qsizetype>{1000} &&
+           reopened.poll(record, now + 69'000).isEmpty() && batches == QList<qsizetype>{1000, 1} &&
+           reopened.poll(record, now + 72'000).isEmpty() && batches.size() == 2 && seen.size() == 1001;
 }
 
 static bool verifyToolCatalogueReload(Controller &controller, const QVariantList &initialTools)
@@ -1111,6 +1373,54 @@ static bool verifyWorkerProcessTrees()
 }
 #endif
 
+static bool verifyQueue(Controller &controller)
+{
+    QTemporaryDir fixtures;
+    QFile input(fixtures.filePath("queue.txt"));
+    if (!fixtures.isValid() || !input.open(QIODevice::WriteOnly) || input.write("a\nb\n") != 4)
+        return false;
+    input.close();
+    const QVariantList inputs{input.fileName()};
+    const auto output = fixtures.filePath("out");
+    const auto initial = controller.jobs().size();
+    const auto state = [&](qsizetype offset) {
+        return controller.jobs().value(initial + offset).toMap().value("state").toString();
+    };
+    bool ranTogether = false;
+    bool ranWhilePaused = false;
+    QEventLoop wait;
+    QObject::connect(&controller, &Controller::jobsChanged, &wait, [&] {
+        ranTogether |= state(0) == QStringLiteral("运行中") && state(1) == QStringLiteral("运行中");
+        ranWhilePaused |= state(2) == QStringLiteral("运行中");
+        if (state(0) == QStringLiteral("完成") && state(1) == QStringLiteral("完成"))
+            wait.quit();
+    });
+    controller.submit("file.hash", inputs, {}, output);
+    controller.submit("file.identify", inputs, {}, output);
+    controller.submit("file.split", inputs, {}, output);
+    if (controller.jobs().size() != initial + 3 || state(2) != QStringLiteral("等待"))
+        return false;
+    controller.pauseQueued(initial + 2, true);
+    if (!controller.jobs().constLast().toMap().value("paused").toBool())
+        return false;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    QObject::connect(&deadline, &QTimer::timeout, &wait, &QEventLoop::quit);
+    deadline.start(8000);
+    wait.exec();
+    if (!ranTogether || ranWhilePaused || controller.busy() || state(2) != QStringLiteral("等待"))
+        return false;
+    QObject::disconnect(&controller, nullptr, &wait, nullptr);
+    QObject::connect(&controller, &Controller::jobsChanged, &wait, [&] {
+        if (!controller.busy() && state(2) != QStringLiteral("等待"))
+            wait.quit();
+    });
+    controller.pauseQueued(initial + 2, false);
+    deadline.start(8000);
+    wait.exec();
+    return state(2) == QStringLiteral("完成") && input.exists();
+}
+
 static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
     if (root->property("title").toString() != QStringLiteral("万象 · Omnora"))
@@ -1187,9 +1497,12 @@ static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controll
     const bool historyWorks = invokeQml(history, "showTask", {QJSValue(job.value("taskId").toString()),
                                                               QJSValue(job.value("title").toString())}) &&
                               history.property("records").property("length").toInt() == 3 && invokeQml(history, "close");
-    if (historyWorks)
-        qInfo("Desktop checks passed: task execution history and existing desktop workflows.");
-    return historyWorks;
+    if (!historyWorks || !verifyAutomation(engine, root, controller) || !verifyAutomationBacklog()) {
+        qWarning("Task history or file automation verification failed.");
+        return false;
+    }
+    qInfo("Desktop checks passed: task history, workflow editor, folder and interval triggers.");
+    return true;
 }
 
 int main(int argc, char **argv)
@@ -1206,13 +1519,18 @@ int main(int argc, char **argv)
     auto arguments = app.arguments();
     const bool verifyImport = arguments.removeAll("--verify-send-to") > 0;
     const bool verifyQuick = arguments.removeAll("--verify-quick") > 0;
+    const bool verifyPresets = arguments.removeAll("--verify-presets") > 0;
     const auto sendTo = arguments.indexOf("--send-to");
     const auto options = sendTo < 0 ? arguments : arguments.first(sendTo);
     const bool verifyInstall = options.contains("--verify-install");
     const bool verifyRuntime = options.contains("--verify-runtime");
-    const bool verify = verifyQuick || verifyImport || verifyInstall || verifyRuntime;
+    const bool verifyTaskQueue = options.contains("--verify-queue");
+    const bool showPresets = options.contains("--quick-presets");
+    const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime || verifyTaskQueue;
     const QString quickTool = options.contains("--quick-office") ? "doc.pdf" :
-                              options.contains("--quick-photo") ? "image.compress" : "";
+                              options.contains("--quick-photo") ? "image.compress" :
+                              options.contains("--quick-pdf") ? "pdf.merge" :
+                              options.contains("--quick-webp") ? "image.convert" : "";
     QVariantList launchedFiles;
     if (sendTo >= 0) {
         for (const auto &path : arguments.sliced(sendTo + 1)) {
@@ -1248,6 +1566,9 @@ int main(int argc, char **argv)
     const auto taskDirectory = verify ? verificationSettings->filePath("history") :
                                localData.isEmpty() ? QString{} : QDir(localData).filePath("Omnora");
     Controller controller(taskDirectory);
+#ifdef Q_OS_WIN
+    PowerResumeFilter powerResume([&] { controller.resetFlowObservations(); });
+#endif
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("backend", &controller);
     engine.rootContext()->setContextProperty("launchFiles", launchedFiles);
@@ -1266,6 +1587,8 @@ int main(int argc, char **argv)
 #endif
         if (!verifyInstall)
             window->show();
+        if (showPresets && !launchedFiles.isEmpty())
+            QTimer::singleShot(0, window, [window] { QMetaObject::invokeMethod(window, "openPresets"); });
     }
 
     if (!quickTool.isEmpty() || verifyQuick) {
@@ -1273,11 +1596,11 @@ int main(int argc, char **argv)
         const auto submit = [&] {
             if (submitted || controller.tools().isEmpty() || engine.rootObjects().isEmpty()) return;
             submitted = true;
-            const QStringList formats = quickTool == "doc.pdf"
+            const QStringList formats = quickTool == "pdf.merge" ? QStringList{"pdf"} : quickTool == "doc.pdf"
                 ? QStringList{"doc", "docx", "odt", "rtf", "xls", "xlsx", "ppt", "pptx"}
                 : QStringList{"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "avif"};
             const auto suffixes = controller.inputSuffixes(launchedFiles);
-            if (quickTool.isEmpty() || suffixes.isEmpty() ||
+            if (quickTool.isEmpty() || suffixes.isEmpty() || (quickTool == "pdf.merge" && suffixes.size() < 2) ||
                 std::any_of(suffixes.cbegin(), suffixes.cend(), [&](const QString &suffix) { return !formats.contains(suffix); })) {
                 if (verifyQuick) app.exit(3);
                 else engine.rootObjects().constFirst()->setProperty("workflowNotice", QStringLiteral("所选文件与右键快捷操作不匹配"));
@@ -1285,7 +1608,8 @@ int main(int argc, char **argv)
             }
             const auto destination = verifyQuick ? verificationSettings->filePath("quick-output") : controller.outputDefault();
             const QVariantMap params = quickTool == "image.compress"
-                ? QVariantMap{{"format", "jpg"}, {"target_kib", "100"}} : QVariantMap{};
+                ? QVariantMap{{"format", "jpg"}, {"target_kib", "100"}} : quickTool == "image.convert"
+                ? QVariantMap{{"format", "webp"}} : QVariantMap{};
             controller.submit(quickTool, launchedFiles, params, destination);
         };
         QObject::connect(&controller, &Controller::toolsChanged, &app, [&app, submit] {
@@ -1296,14 +1620,16 @@ int main(int argc, char **argv)
                 if (controller.busy() || controller.jobs().isEmpty()) return;
                 const auto job = controller.jobs().constLast().toMap();
                 const auto outputs = job.value("outputs").toList();
-                if (job.value("state").toString() != QStringLiteral("完成") || outputs.size() != launchedFiles.size()) {
+                const auto count = quickTool == "pdf.merge" ? 1 : launchedFiles.size();
+                if (job.value("state").toString() != QStringLiteral("完成") || outputs.size() != count) {
                     app.exit(4);
                     return;
                 }
                 const bool passed = std::all_of(outputs.cbegin(), outputs.cend(), [&](const QVariant &value) {
                     const QFileInfo file(value.toMap().value("path").toString());
-                    return file.isFile() && (quickTool == "doc.pdf" ? file.suffix() == "pdf" :
-                                              file.suffix() == "jpg" && file.size() <= 100*1024);
+                    return file.isFile() && (quickTool == "doc.pdf" || quickTool == "pdf.merge" ? file.suffix() == "pdf" :
+                                             quickTool == "image.convert" ? file.suffix() == "webp" :
+                                             file.suffix() == "jpg" && file.size() <= 100*1024);
                 });
                 app.exit(passed ? 0 : 5);
             });
@@ -1323,6 +1649,17 @@ int main(int argc, char **argv)
                 return;
             }
             auto *root = engine.rootObjects().constFirst();
+            if (verifyTaskQueue) {
+                app.exit(verifyQueue(controller) ? 0 : 7);
+                return;
+            }
+            if (verifyPresets) {
+                auto *manager = root->findChild<QObject *>("presetManager");
+                const bool ready = showPresets && !launchedFiles.isEmpty() && manager && manager->property("visible").toBool() &&
+                    engine.newQObject(root).property("inputs").toVariant().toList() == launchedFiles;
+                app.exit(ready ? 0 : 8);
+                return;
+            }
             const bool checkImport = verifyImport || sendTo >= 0;
             const bool launchPassed = !checkImport ||
                 (sendTo >= 0 && !launchedFiles.isEmpty() &&
@@ -1340,7 +1677,10 @@ int main(int argc, char **argv)
         const auto scheduleVerification = [&app, exitWhenReady] { QTimer::singleShot(100, &app, exitWhenReady); };
         QObject::connect(&controller, &Controller::toolsChanged, &app, scheduleVerification);
         scheduleVerification();
-        QTimer::singleShot(45'000, &app, [&] { app.exit(2); });
+        QTimer::singleShot(45'000, &app, [&] {
+            if (!verificationStarted)
+                app.exit(2);
+        });
     }
     return app.exec();
 }

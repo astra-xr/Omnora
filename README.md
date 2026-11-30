@@ -2,9 +2,24 @@
 
 万象是一个免费、开源的 Windows 文件处理工作台。它把图片、PDF、音视频、文档、数据与归档工具放进同一个工作空间，也支持串联操作和本地项目管理。文件在本机处理，无需注册账号。
 
-**万象 1.1.0 · Windows x64 完整版**。支持 64 位 Windows 10（1809 及以上）和 Windows 11。
+**万象 2.1.1 · Windows x64**。支持 64 位 Windows 10（1809 及以上）和 Windows 11。
 
-## 1.1.0 相比 1.0.0 的变化
+## 2.1.1 新增功能
+
+| 工作台 | 功能 |
+| --- | --- |
+| 本地资料 | 索引 PDF、DOCX 和文本正文，也可勾选图片 OCR。搜索结果显示片段，可跳到 PDF 对应页。 |
+| 文件整理 | 按扩展名或年份预演，检查重名后导出副本。通过整理记录校验副本，再撤销或恢复。 |
+| 扫描件 | 原图与处理后对照，调整旋转、阴影和压缩，支持导出带可搜索文字层的 PDF。 |
+| 文件对照 | 比较 PDF、DOCX 正文、XLSX 原始单元格或目录内容。XLSX 可按选定的键列对齐。 |
+| Word 导出 | 将原始 PDF 页面以图像嵌入 Word，保留视觉布局。另有可编辑文字导出。 |
+| Windows 快捷操作 | 安装后通过资源管理器右键的「发送到」合并 PDF、转 WebP 或选择预设。Windows 11 可从「显示更多选项」进入。 |
+| 任务队列 | 哈希、格式识别及轻量文本任务最多同时运行两个，其余任务独占执行。等待中的任务可暂停排队和继续。 |
+| 本地图片处理 | 提供矩形引导抠图、FSRCNN 两倍超分，以及将按毫秒命名的字幕图片转为 SRT。超分的公开模型可勾选下载，校验后离线运行。 |
+
+共 **121 项工具**。功能边界和验收记录见[路线图](ROADMAP.md)及[版本状态](docs/maintenance/STATUS.md)。
+
+## 主要功能
 
 | 工作区 | 新增内容 |
 | --- | --- |
@@ -15,19 +30,21 @@
 | 文档和数据 | Markdown 编辑、预览与导出，Office/OpenDocument 同类互转、模板和 EPUB 章节提取。支持 JSON、CSV、XML、YAML 互转、表格筛选与字段映射、正则替换及编码检测。 |
 | 文件、归档、隐私和项目 | 查重分组并导出目录副本、相似图片、正则改名、归档筛选和校验。清理 PDF 与 Office 常见文档属性，可确认候选识别区域并导出遮盖副本，按项目整理输入、任务和产物。人脸候选需要可选 OpenCV。 |
 
-工具数从 **79** 增至 **99**。PDF 转 DOCX 以可编辑文字和 OCR 为主。归档整理和遮盖操作输出副本，Office 属性清理保留正文。验收进度见[维护记录](docs/maintenance/STATUS.md)。
-
 ## 下载安装
 
-1. 从 [v1.1.0 Release](https://github.com/astra-xr/Omnora/releases/tag/v1.1.0) 下载 [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v1.1.0/Omnora-1.1.0-Windows-x64-Full-Setup.exe)。
+1. 从 [v2.1.1 Release](https://github.com/astra-xr/Omnora/releases/tag/v2.1.1) 下载 [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v2.1.1/Omnora-2.1.1-Windows-x64-Full-Setup.exe)。
 2. 关闭正在运行的万象，再运行中文安装向导。升级时沿用当前安装目录，设置、预设和任务历史继续保存在原位置。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。
 3. 安装完成后，从桌面或开始菜单打开「万象」。卸载入口在 Windows「设置 → 应用」。
 
-**完整包内置 Qt、Python、FFmpeg 8.1.2、Tesseract 5.5.4（英文和简体中文语言包）、LibreOffice 26.8.3.1 和 whisper.cpp。** 装一次万象即可使用音视频转换、图片和扫描 PDF OCR、Word / Excel / PPT 转 PDF，无需单独安装或手动配置引擎。
+**完整包内置 Qt、Python、FFmpeg 8.1.2、Tesseract 5.5.4（英文和简体中文语言包）、LibreOffice 26.8.3.1、whisper.cpp 和 OpenCV。** 装一次万象即可使用音视频转换、图片和扫描 PDF OCR、Word / Excel / PPT 转 PDF，无需单独安装或手动配置这些引擎。
 
 安装包暂未签名，Windows SmartScreen 可能显示未知发布者。可使用 Release 的 `.sha256` 文件核对下载。对应源码附件供开发者查阅，日常使用下载完整安装包即可。
 
 ## 使用万象
+
+万象支持动图转换、多页 TIFF、二维码读取、降噪和纯色背景抠图。视频可重封装为 MKV，音频支持多轨混音、标签封面和自选采样率、声道。PDF 阅读器可修改原有便签或从副本移除批注。文档支持 Excel 转 Word 表格、EPUB 章节转 PDF 和 DOCX 正文脱敏副本。
+
+二维码识别、矩形引导抠图和超分使用 OpenCV，HEIC 导出使用可选的 pillow-heif 组件。自动触发规则在 Windows 唤醒后会重新确认文件稳定，工作流支持分支、预演和失败恢复。[文件自动化工作流](docs/WORKFLOWS.md)
 
 首页提供文件拖入区、常用工具和最近任务。点工具卡片的星标可以收藏，「编辑常用」可以调整顺序。左栏可浏览分类、收藏、最近使用及任务中心。顶部搜索查找全部工具，`Ctrl+K` 打开命令面板，支持方向键选择及 Enter 打开。
 

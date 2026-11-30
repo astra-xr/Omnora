@@ -26,6 +26,7 @@ public:
     bool migrate(const QList<Record> &records);
     QList<Record> load();
     QVariantList events(const QString &taskId);
+    bool contains(const QString &taskId) const;
     bool save(const Record &record, bool inFlight);
     bool clearHistory();
 

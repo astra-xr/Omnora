@@ -9,7 +9,7 @@ import pypdfium2 as pdfium
 from pypdfium2 import raw
 from pypdf import PdfReader, PdfWriter
 from pypdf.annotations import Highlight, Rectangle, Text
-from pypdf.generic import ArrayObject, FloatObject, NameObject
+from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, TextStringObject
 
 from .core import checked_path, extended_path
 
@@ -22,6 +22,7 @@ MARK_TYPES = {
     raw.FPDF_ANNOT_TEXT: '便签', raw.FPDF_ANNOT_FREETEXT: '文字批注', raw.FPDF_ANNOT_HIGHLIGHT: '高亮',
     raw.FPDF_ANNOT_UNDERLINE: '下划线', raw.FPDF_ANNOT_STRIKEOUT: '删除线', raw.FPDF_ANNOT_SQUARE: '矩形框',
 }
+EXISTING_MARKS = {'/Text', '/FreeText', '/Highlight', '/Underline', '/StrikeOut', '/Square'}
 
 
 def revision(path):
@@ -74,7 +75,8 @@ def existing_annotations(page):
         if not annotation:
             continue
         try:
-            kind = MARK_TYPES.get(raw.FPDFAnnot_GetSubtype(annotation))
+            subtype = raw.FPDFAnnot_GetSubtype(annotation)
+            kind = MARK_TYPES.get(subtype)
             if not kind:
                 continue
             text = ''
@@ -83,7 +85,7 @@ def existing_annotations(page):
                 value = (c_ushort * (size // 2))()
                 if raw.FPDFAnnot_GetStringValue(annotation, b'Contents', value, size) == size:
                     text = bytes(value)[:-2].decode('utf-16-le', errors='replace')
-            found.append(dict(kind=kind, text=text))
+            found.append(dict(kind=kind, text=text, index=index, editable=subtype == raw.FPDF_ANNOT_TEXT))
         finally:
             raw.FPDFPage_CloseAnnot(annotation)
     return found
@@ -171,17 +173,59 @@ def native_annotation(page, item):
     return annotation
 
 
+def edit_existing_annotations(writer, edits):
+    removed = {}
+    visited = set()
+    for change in edits:
+        if not isinstance(change, dict):
+            raise ValueError('批注改动格式无效')
+        page = page_index(change.get('page'), len(writer.pages))
+        index = change.get('index')
+        items = writer.pages[page].get('/Annots', ArrayObject()).get_object()
+        if (not isinstance(items, ArrayObject) or type(index) is not int or
+                not 0 <= index < len(items) or (page, index) in visited):
+            raise ValueError('原有批注的编号无效或重复')
+        visited.add((page, index))
+        annotation = items[index].get_object()
+        if not isinstance(annotation, DictionaryObject) or annotation.get('/Subtype') not in EXISTING_MARKS:
+            raise ValueError('该项不能作为普通批注编辑')
+        operation = change.get('operation')
+        if operation == 'remove':
+            indexes = removed.setdefault(page, set())
+            indexes.add(index)
+            if '/Popup' in annotation:
+                popup = annotation.raw_get('/Popup')
+                indexes.update(offset for offset, value in enumerate(items) if value == popup)
+        elif operation == 'text' and annotation.get('/Subtype') == '/Text':
+            text = change.get('text')
+            if not isinstance(text, str) or len(text) > 1000 or '\0' in text:
+                raise ValueError('便签最多 1000 个字符')
+            annotation[NameObject('/Contents')] = TextStringObject(text)
+            annotation.pop('/RC', None)
+        else:
+            raise ValueError('该批注不支持此项修改')
+    for page, indexes in removed.items():
+        items = writer.pages[page]['/Annots']
+        items[:] = [value for index, value in enumerate(items) if index not in indexes]
+    if removed:
+        writer.compress_identical_objects(remove_identicals=False, remove_orphans=True)
+
+
 def annotated_copy(document, source, request, output):
     additions, bookmarks = request.get('annotations'), request.get('bookmarks')
+    existing = request.get('existing_edits', [])
     if not isinstance(additions, list) or len(additions) > 400:
         raise ValueError('一次最多添加 400 条批注')
-    if not isinstance(bookmarks, list) or len(bookmarks) > 200 or not (additions or bookmarks):
+    if not isinstance(existing, list) or len(existing) > 400:
+        raise ValueError('一次最多修改 400 条原有批注')
+    if not isinstance(bookmarks, list) or len(bookmarks) > 200 or not (additions or bookmarks or existing):
         raise ValueError('请选择要保存的批注或书签，书签上限 200 个')
     with source.open('rb') as stream:
         original = PdfReader(stream)
         if original.is_encrypted:
             raise ValueError('请先解密 PDF 再导出带批注副本')
         writer = PdfWriter(clone_from=original)
+        edit_existing_annotations(writer, existing)
         for item in additions:
             if not isinstance(item, dict):
                 raise ValueError('批注格式无效')

@@ -18,7 +18,8 @@ SurfaceDialog {
     property var annotations: []
     property var images: ({})
     property var originalAnnotations: ({})
-    property string originalNote: ""
+    property var originalEdits: []
+    property var originalNote: null
     property var matches: []
     property int hit: -1
     property int currentPage: 0
@@ -33,6 +34,7 @@ SurfaceDialog {
     property string action: ""
     property var pendingNote: null
     property string switchingTo: ""
+    property int requestedPage: 0
     property string exportDirectory: ""
     readonly property bool shownDocument: sizes.length > 0
     readonly property bool busy: action !== ""
@@ -68,7 +70,8 @@ SurfaceDialog {
         annotations = []
         images = {}
         originalAnnotations = {}
-        originalNote = ""
+        originalEdits = []
+        originalNote = null
         matches = []
         searchLimited = false
         hit = -1
@@ -87,14 +90,20 @@ SurfaceDialog {
     }
 
     function openDocument(path) {
+        openDocumentAt(path, 0)
+    }
+
+    function openDocumentAt(path, page) {
         if (!path || controller.inspecting)
             return
         if (dirty && shownDocument) {
             switchingTo = path
+            requestedPage = page
             discardDialog.open()
             return
         }
         resetDocument()
+        requestedPage = page
         sourcePath = path
         request("open")
     }
@@ -104,6 +113,7 @@ SurfaceDialog {
             return
         if (dirty) {
             switchingTo = ""
+            requestedPage = 0
             discardDialog.open()
         } else {
             close()
@@ -235,12 +245,41 @@ SurfaceDialog {
         dirty = true
     }
 
+    function originalChange(page, index) {
+        return originalEdits.find(item => item.page === page && item.index === index)
+    }
+
+    function showOriginal(page, item) {
+        const change = originalChange(page, item.index)
+        originalNote = Object.assign({page: page}, item)
+        originalEdit.text = change?.operation === "text" ? change.text : item.text
+        originalNoteDialog.open()
+    }
+
+    function changeOriginal(operation) {
+        if (!originalNote)
+            return
+        const page = originalNote.page
+        const index = originalNote.index
+        const pending = originalEdits.filter(item => item.page !== page || item.index !== index)
+        if (operation) {
+            if (pending.length >= 400) {
+                message = "最多修改 400 条原有批注"
+                return
+            }
+            pending.push({page: page, index: index, operation: operation, text: originalEdit.text})
+        }
+        originalEdits = pending
+        dirty = true
+        originalNoteDialog.close()
+    }
+
     function exportPdf() {
-        if (!shownDocument || controller.inspecting || !(annotations.length || bookmarks.length))
+        if (!shownDocument || controller.inspecting || !(annotations.length || bookmarks.length || originalEdits.length))
             return
         exportDirectory = outputDirectory
         message = ""
-        request("export", {annotations: annotations, bookmarks: bookmarks})
+        request("export", {annotations: annotations, bookmarks: bookmarks, existing_edits: originalEdits})
     }
 
     onClosed: {
@@ -271,7 +310,8 @@ SurfaceDialog {
                 pane.signature = result.signature
                 pane.sizes = result.sizes
                 pane.outline = result.outline
-                pages.positionViewAtBeginning()
+                pane.goToPage(Math.min(pane.requestedPage, pane.sizes.length - 1))
+                pane.requestedPage = 0
             } else if (action === "pages") {
                 const next = Object.assign({}, pane.images)
                 const notes = Object.assign({}, pane.originalAnnotations)
@@ -321,22 +361,46 @@ SurfaceDialog {
             pane.dirty = false
             const next = pane.switchingTo
             if (next)
-                pane.openDocument(next)
+                pane.openDocumentAt(next, pane.requestedPage)
             else
                 pane.close()
         }
     }
     Dialog {
         id: originalNoteDialog
+        objectName: "pdfOriginalNoteDialog"
         title: "PDF 原有批注"
         anchors.centerIn: Overlay.overlay
         width: Math.min(parent.width - 32, 430)
         modal: true
-        standardButtons: Dialog.Close
-        ScrollView {
-            width: originalNoteDialog.availableWidth
-            height: 140
-            TextArea { text: pane.originalNote; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap }
+        contentItem: ColumnLayout {
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 140
+                TextArea {
+                    id: originalEdit
+                    objectName: "pdfOriginalNoteEdit"
+                    readOnly: !pane.originalNote?.editable
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                GlowButton {
+                    objectName: "pdfOriginalNoteSave"
+                    text: "保存便签"
+                    enabled: !!pane.originalNote?.editable && originalEdit.length <= 1000
+                    onClicked: pane.changeOriginal("text")
+                }
+                GlowButton { text: "从副本移除"; onClicked: pane.changeOriginal("remove") }
+                GlowButton {
+                    text: "撤销改动"
+                    enabled: !!pane.originalNote && !!pane.originalChange(pane.originalNote.page, pane.originalNote.index)
+                    onClicked: pane.changeOriginal("")
+                }
+                GlowButton { text: "关闭"; onClicked: originalNoteDialog.close() }
+            }
         }
     }
     Dialog {
@@ -562,10 +626,12 @@ SurfaceDialog {
                         Label { anchors.centerIn: parent; text: "本页无已读取的批注"; visible: parent.count === 0 }
                         delegate: ItemDelegate {
                             required property var modelData
+                            readonly property var change: pane.originalChange(pane.currentPage, modelData.index)
                             width: ListView.view.width
-                            text: modelData.kind + (modelData.text ? " · " + modelData.text : "")
-                            enabled: !!modelData.text
-                            onClicked: { pane.originalNote = modelData.text; originalNoteDialog.open() }
+                            text: modelData.kind + (change?.operation === "remove" ? " · 待移除" :
+                                (change?.text || modelData.text ? " · " + (change?.text ?? modelData.text) : ""))
+                            enabled: !pane.busy
+                            onClicked: pane.showOriginal(pane.currentPage, modelData)
                         }
                     }
                 }
@@ -673,7 +739,7 @@ SurfaceDialog {
             GlowButton { text: "输出目录"; onClicked: folderDialog.open() }
             GlowButton {
                 text: "导出 PDF 副本"; primary: true
-                enabled: !pane.busy && (pane.annotations.length > 0 || pane.bookmarks.length > 0)
+                enabled: !pane.busy && (pane.annotations.length > 0 || pane.bookmarks.length > 0 || pane.originalEdits.length > 0)
                 onClicked: pane.exportPdf()
             }
             GlowButton { text: "关闭"; enabled: !pane.busy || pane.action === "pages"; onClicked: pane.leave() }

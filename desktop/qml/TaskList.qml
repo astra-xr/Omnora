@@ -65,7 +65,7 @@ Item {
                         elide: Text.ElideRight
                     }
                 }
-                Label { text: task.state; color: stateColor; font.pixelSize: 11 }
+                Label { text: task.paused ? "已暂停" : task.state; color: stateColor; font.pixelSize: 11 }
                 Label {
                     visible: !!when
                     text: when ? Qt.formatDateTime(new Date(when), "MM-dd HH:mm") : ""
@@ -81,12 +81,19 @@ Item {
                 GlowButton {
                     quiet: true; compact: true
                     visible: !pane.compact && task.canRetry === true
-                    text: task.canResume ? "继续" : "重试"
+                    text: task.graph && task.state === "失败" && task.canResume ? "重试失败项" : task.canResume ? "继续" : "重试"
                     onClicked: pane.controller.retry(modelData.index)
                 }
                 GlowButton {
                     quiet: true; compact: true
+                    visible: !pane.compact && waiting
+                    text: task.paused ? "继续排队" : "暂停排队"
+                    onClicked: pane.controller.pauseQueued(modelData.index, !task.paused)
+                }
+                GlowButton {
+                    quiet: true; compact: true
                     text: "记录"
+                    Accessible.name: "执行记录"
                     onClicked: pane.recordsRequested(task)
                 }
                 GlowButton {

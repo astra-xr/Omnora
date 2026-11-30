@@ -39,6 +39,9 @@ def stage_runtime(destination: Path) -> None:
             if not source.is_relative_to(package_root) or source.suffix == ".pyc":
                 continue
             relative = source.relative_to(package_root)
+            if name == "opencv-python-headless" and relative.name.startswith("opencv_videoio_ffmpeg"):
+                # Omnora video tools use the separate, licensed FFmpeg process.
+                continue
             target = lib / "site-packages" / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             copy2(source, target)

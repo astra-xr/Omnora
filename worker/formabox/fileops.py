@@ -140,16 +140,74 @@ def empty_directories(ctx,inputs,p):
                 directories.add(output_path(folder))
     return report(ctx,'empty-directories.json',sorted(directories))
 
-@tool('file.identify','文件','文件真实类型识别')
+SIGNATURES = (
+    (b'%PDF-', 'PDF', ('.pdf',)),
+    (b'\x89PNG\r\n\x1a\n', 'PNG', ('.png',)),
+    (b'\xff\xd8\xff', 'JPEG', ('.jpg', '.jpeg')),
+    (b'GIF87a', 'GIF', ('.gif',)), (b'GIF89a', 'GIF', ('.gif',)),
+    (b'II*\0', 'TIFF', ('.tiff', '.tif')), (b'MM\0*', 'TIFF', ('.tiff', '.tif')),
+    (b'8BPS', 'PSD', ('.psd', '.psb')),
+    (b'fLaC', 'FLAC', ('.flac',)), (b'OggS', 'Ogg', ('.ogg', '.oga', '.ogv', '.opus')),
+    (b'ID3', 'MP3', ('.mp3',)),
+    (b'7z\xbc\xaf\x27\x1c', '7z', ('.7z',)),
+    (b'Rar!\x1a\x07', 'RAR', ('.rar',)),
+    (b'\x1f\x8b\x08', 'GZIP', ('.gz', '.tgz', '.svgz')),
+    (b'\xfd7zXZ\0', 'XZ', ('.xz', '.txz')),
+    (b'BZh', 'BZIP2', ('.bz2', '.tbz2')),
+    (b'\x7fELF', 'ELF', ()),
+    (b'MZ', 'Windows PE/EXE candidate', ('.exe', '.dll', '.sys', '.scr', '.ocx')),
+    (b'SQLite format 3\0', 'SQLite', ('.db', '.sqlite', '.sqlite3')),
+    (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', 'OLE compound document', ('.doc', '.xls', '.ppt', '.msi', '.msg')),
+    (b'\x1a\x45\xdf\xa3', 'EBML', ('.mkv', '.webm', '.mka')),
+    (b'\x00asm\x01\0\0\0', 'WebAssembly', ('.wasm',)),
+)
+ZIP_CONTENTS = (
+    ('word/document.xml', 'DOCX', ('.docx', '.docm', '.dotx', '.dotm')),
+    ('xl/workbook.xml', 'XLSX', ('.xlsx', '.xlsm', '.xltx', '.xltm')),
+    ('ppt/presentation.xml', 'PPTX', ('.pptx', '.pptm', '.ppsx', '.potx')),
+    ('META-INF/container.xml', 'EPUB', ('.epub',)),
+    ('AndroidManifest.xml', 'APK', ('.apk',)),
+    ('META-INF/MANIFEST.MF', 'JAR', ('.jar', '.war', '.ear')),
+)
+
+
+def type_signature(file):
+    with file.open('rb') as stream:
+        header = stream.read(512)
+    if header.startswith((b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')):
+        if file.stat().st_size <= 32 * 1024**2:
+            try:
+                with zipfile.ZipFile(file) as container:
+                    names = set(container.namelist())
+                for entry, kind, extensions in ZIP_CONTENTS:
+                    if entry in names:
+                        return kind, extensions
+            except zipfile.BadZipFile:
+                pass
+        return 'ZIP/container', ('.zip', '.docx', '.xlsx', '.pptx', '.epub', '.jar', '.apk',
+                                 '.odt', '.ods', '.odp', '.cbz', '.kmz')
+    if len(header) >= 16 and header[4:8] == b'ftyp':
+        brand = header[8:12]
+        if brand in (b'avif', b'avis'):
+            return 'AVIF', ('.avif',)
+        if brand in (b'heic', b'heix', b'hevc', b'hevx', b'mif1', b'msf1'):
+            return 'HEIF', ('.heic', '.heif')
+        return 'ISO-BMFF', ('.mp4', '.mov', '.m4a', '.m4v', '.3gp', '.heic', '.heif', '.avif')
+    if header.startswith(b'RIFF'):
+        return {b'WEBP': ('WebP', ('.webp',)), b'WAVE': ('WAV', ('.wav',)),
+                b'AVI ': ('AVI', ('.avi',))}.get(header[8:12], ('RIFF', ()))
+    if header[257:262] == b'ustar':
+        return 'TAR', ('.tar',)
+    return next(((kind, extensions) for magic, kind, extensions in SIGNATURES if header.startswith(magic)),
+                ('unknown', ()))
+
+
+@tool('file.identify', '文件', '文件真实类型识别',
+      description='识别常用文档、图片、音视频、归档及程序的文件头，提示扩展名不符。')
 def identify(ctx,inputs,p):
     data=[]
     for f in regular_files(inputs,ctx):
-        with f.open('rb') as stream: h=stream.read(64)
-        kind='unknown'; ext=[]
-        for sig,k,e in [(b'%PDF-','PDF',['.pdf']),(b'\x89PNG\r\n\x1a\n','PNG',['.png']),(b'\xff\xd8\xff','JPEG',['.jpg','.jpeg']),(b'GIF8','GIF',['.gif']),(b'PK\x03\x04','ZIP/container',['.zip','.docx','.xlsx','.pptx','.epub','.jar','.apk']),(b'MZ','Windows PE/EXE candidate',['.exe','.dll','.sys','.scr']),(b'\x7fELF','ELF',[])]:
-            if h.startswith(sig): kind=k; ext=e; break
-        if h[4:8]==b'ftyp': kind='ISO-BMFF'; ext=['.mp4','.mov','.m4a','.heic','.heif','.avif']
-        if h.startswith(b'RIFF') and h[8:12]==b'WEBP': kind='WebP'; ext=['.webp']
+        kind, ext = type_signature(f)
         data.append(dict(file=output_path(f),signature=kind,extension_mismatch=bool(ext and f.suffix.lower() not in ext),extension_guess=mimetypes.guess_type(f.name)[0]))
     return report(ctx,'types.json',data)
 

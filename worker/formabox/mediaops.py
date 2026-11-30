@@ -132,10 +132,25 @@ def subtitle_transcript(ctx, inputs, params):
     return outputs
 
 
-@tool('audio.convert','音频','音频转换 / 视频提取音频',[param('format','格式','mp3','choice',list(AUDIO)),param('bitrate','有损码率 kbps','192','number')],engines=['ffmpeg'])
+@tool('audio.convert','音频','音频转换 / 视频提取音频',[
+    param('format','格式','mp3','choice',list(AUDIO)), param('bitrate','有损码率 kbps','192','number'),
+    param('sample_rate','采样率 Hz（0 自动）','0','choice',['0','16000','22050','32000','44100','48000','96000']),
+    param('channels','声道数（0 自动）','0','choice',['0','1','2']),
+],engines=['ffmpeg'])
 def audio(ctx,inputs,p):
     ext=choice(p,'format',AUDIO); b=integer(p,'bitrate',32,320); args=['-vn','-map','0:a:0',*AUDIO[ext]]
     if ext not in ('wav','flac'): args+=['-b:a',f'{b}k']
+    rate = choice(p, 'sample_rate', ('0', '16000', '22050', '32000', '44100', '48000', '96000'))
+    channels = choice(p, 'channels', ('0', '1', '2'))
+    if rate != '0':
+        # Opus only accepts the sampling frequencies defined for libopus.
+        if ext == 'opus' and rate not in ('16000', '48000'):
+            raise ValueError('Opus 请使用 16000 或 48000 Hz，或选择自动')
+        if ext == 'mp3' and rate == '96000':
+            raise ValueError('MP3 的采样率不能选择 96000 Hz')
+        args += ['-ar', rate]
+    if channels != '0':
+        args += ['-ac', channels]
     return batch(ctx,inputs,ext,lambda f,d:ff(ctx,f,d,args))
 
 @tool('audio.trim','音频','音频剪切',[param('start','起始秒','0','number'),param('duration','持续秒','10','number')],engines=['ffmpeg'])

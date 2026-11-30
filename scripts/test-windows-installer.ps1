@@ -21,6 +21,9 @@ $desktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 
 $sendToShortcut = Join-Path ([Environment]::GetFolderPath('SendTo')) '万象（Omnora）.lnk'
 $quickOffice = Join-Path ([Environment]::GetFolderPath('SendTo')) '万象 - Office 转 PDF.lnk'
 $quickPhoto = Join-Path ([Environment]::GetFolderPath('SendTo')) '万象 - 图片压缩到 100 KiB.lnk'
+$quickPdf = Join-Path ([Environment]::GetFolderPath('SendTo')) '万象 - 合并 PDF.lnk'
+$quickWebp = Join-Path ([Environment]::GetFolderPath('SendTo')) '万象 - 图片转 WebP.lnk'
+$quickPresets = Join-Path ([Environment]::GetFolderPath('SendTo')) '万象 - 选择预设.lnk'
 
 try {
     Invoke-CheckedProcess $setupPath "/S /D=$target"
@@ -28,6 +31,8 @@ try {
         !(Test-Path -LiteralPath $uninstaller) -or !(Test-Path -LiteralPath $shortcut) -or
         !(Test-Path -LiteralPath $desktopShortcut) -or !(Test-Path -LiteralPath $sendToShortcut) -or
         !(Test-Path -LiteralPath $quickOffice) -or !(Test-Path -LiteralPath $quickPhoto) -or
+        !(Test-Path -LiteralPath $quickPdf) -or !(Test-Path -LiteralPath $quickWebp) -or
+        !(Test-Path -LiteralPath $quickPresets) -or
         (Get-ItemProperty -LiteralPath $registry).InstallLocation -ne $target) {
         throw 'Installation files, shortcuts, or uninstall registration are missing'
     }
@@ -106,6 +111,13 @@ sys.exit("Windows junction was accepted")' $junction
     & $python -c 'import sys; from PIL import Image; [Image.new("RGB", (160, 100), "teal").save(p) for p in sys.argv[1:]]' @quickInputs
     if ($LASTEXITCODE) { throw 'Unable to generate quick-action inputs' }
     Invoke-CheckedProcess $quickPhoto ('--verify-quick "{0}" "{1}"' -f $quickInputs[0], $quickInputs[1])
+    Invoke-CheckedProcess $quickWebp ('--verify-quick "{0}" "{1}"' -f $quickInputs[0], $quickInputs[1])
+    Invoke-CheckedProcess $quickPresets ('--verify-presets "{0}" "{1}"' -f $quickInputs[0], $quickInputs[1])
+    $quickPdfs = @(Join-Path $testRoot '合并 甲.pdf'; Join-Path $testRoot '合并 乙.pdf')
+    & $python -c 'import sys; from pypdf import PdfWriter; w = PdfWriter(); w.add_blank_page(120, 160); [w.write(p) for p in sys.argv[1:]]' @quickPdfs
+    if ($LASTEXITCODE) { throw 'Unable to generate quick PDF inputs' }
+    Invoke-CheckedProcess $quickPdf ('--verify-quick "{0}" "{1}"' -f $quickPdfs[0], $quickPdfs[1])
+    Invoke-CheckedProcess (Join-Path $target 'Omnora.exe') '--verify-queue'
     if ($ExpectBundledEngines) {
         $document = Join-Path $testRoot '快捷测试 文档.rtf'
         Set-Content -LiteralPath $document -Encoding ascii -Value '{\rtf1\ansi FormaBox quick Office test}'
@@ -123,8 +135,14 @@ sys.exit("Windows junction was accepted")' $junction
     if ($report.summary.failed -ne 0 -or $report.tools.'pdf.render'.status -ne 'passed') {
         throw 'Installed worker failed or the bundled PDF renderer is missing'
     }
-    if ($ExpectBundledEngines -and $report.summary.blocked -ne 0) {
-        throw 'At least one packaged tool was unavailable with the bundled engines'
+    if ($ExpectBundledEngines) {
+        $optionalTools = @('image.heic')
+        $blocked = @($report.tools.PSObject.Properties | Where-Object { $_.Value.status -eq 'blocked' })
+        $required = @($blocked | Where-Object { $_.Name -notin $optionalTools })
+        if ($required.Count) {
+            throw "Tools were unavailable with the bundled engines: $($required.Name -join ', ')"
+        }
+        if ($blocked.Count) { Write-Host "Optional tools skipped: $($blocked.Name -join ', ')" }
     }
 
     $userFile = Join-Path $target 'python/keep.txt'
@@ -134,6 +152,8 @@ sys.exit("Windows junction was accepted")' $junction
         (Test-Path -LiteralPath $registry) -or (Test-Path -LiteralPath $shortcut) -or
         (Test-Path -LiteralPath $desktopShortcut) -or (Test-Path -LiteralPath $sendToShortcut) -or
         (Test-Path -LiteralPath $quickOffice) -or (Test-Path -LiteralPath $quickPhoto) -or
+        (Test-Path -LiteralPath $quickPdf) -or (Test-Path -LiteralPath $quickWebp) -or
+        (Test-Path -LiteralPath $quickPresets) -or
         !(Test-Path -LiteralPath $userFile)) {
         throw 'Uninstall did not remove registered app files or did not preserve the user file'
     }

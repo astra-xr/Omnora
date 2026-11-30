@@ -7,7 +7,7 @@ from .core import Context, TOOLS, checked_path, extended_path, integer, invoke, 
 from .imageops import load, save_png
 from .studio_files import archive_revision, archive_rows, batch_plan
 from .studio_media import detect_silence, probe, supported_encoders, video_still
-from .studio_pdf import clean_scan, open_pdf, scan_pages, snapshot, table_rows
+from .studio_pdf import open_pdf, prepare_scan, scan_pages, scan_rotations, snapshot, table_rows
 from .mediaworkbench import audio_range, caption_rows, media_info, waveform
 from .docworkbench import epub_read, markdown_html, markdown_source
 from .fileworkbench import duplicate_plan, preview_asset
@@ -26,7 +26,8 @@ def preview_tool(request):
     allowed = {'image.id_photo', 'image.region_ocr', 'pdf.redact', 'pdf.clean_scan', 'pdf.table_xlsx',
                'video.timeline', 'audio.silence', 'file.archive', 'folder.batch',
                'audio.timeline', 'subtitle.edit', 'doc.markdown', 'doc.epub',
-               'file.dedupe_collection', 'file.inspect_asset', 'privacy.assist'}
+               'file.dedupe_collection', 'file.inspect_asset', 'privacy.assist',
+               'file.index_search', 'file.organize', 'file.compare_versions'}
     if not isinstance(tool, str) or tool not in allowed:
         raise ValueError('此工具没有交互预览')
     values = request.get('inputs')
@@ -42,6 +43,20 @@ def preview_tool(request):
     params.update(configured)
     ctx = Context(extended_path(checked_path(request.get('output'))), progress=lambda *a, **fields: None)
     purpose = request.get('purpose', 'initial')
+    if tool == 'file.index_search':
+        from .local_index import find_matches
+
+        matches = find_matches(ctx, paths[0], params)
+        return dict(rows=matches['matches'], limited=matches['limited'])
+    if tool == 'file.organize':
+        from .organize import organize_plan
+
+        rows, _, fingerprint = organize_plan(ctx, paths, params)
+        return dict(rows=rows, fingerprint=fingerprint)
+    if tool == 'file.compare_versions':
+        from .file_compare import compare_versions
+
+        return compare_versions(ctx, paths, params, 250)
     if tool == 'file.inspect_asset':
         return preview_asset(ctx, paths[0])
     if tool == 'file.dedupe_collection':
@@ -78,14 +93,25 @@ def preview_tool(request):
         return dict(rows=rows, fingerprint=before)
     if tool == 'pdf.clean_scan':
         rows = []
-        for index, (image, label) in enumerate(scan_pages(paths), 1):
+        rotations = scan_rotations(params)
+        selected = integer(request, 'page', 1, 100) if purpose == 'scan_page' else None
+        for index, (image, label) in enumerate(scan_pages(paths, selected), selected or 1):
             with image:
-                clean, blank, angle = clean_scan(image)
+                originals = f'original-{index}.jpg'
+                before = image.copy()
+                with before:
+                    before.thumbnail((420, 460))
+                    before.save(ctx.path(originals), quality=86)
+                clean, blank, angle = prepare_scan(image, params, index, rotations)
                 with clean:
                     filename = f'page-{index}.jpg'
-                    clean.thumbnail((240, 280))
+                    clean.thumbnail((420, 460))
                     clean.save(ctx.path(filename), quality=85)
-            rows.append(dict(name=label, page=index, blank=blank, angle=angle, thumbnail=filename))
+            rows.append(dict(name=label, page=index, blank=blank, angle=angle, thumbnail=filename, original=originals))
+            if selected:
+                return dict(rows=rows, replacePage=selected)
+        if selected:
+            raise ValueError('扫描页超出范围')
         return dict(rows=rows)
     if tool == 'video.timeline':
         if purpose == 'hardware':

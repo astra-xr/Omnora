@@ -144,7 +144,7 @@ def test_pdf_reader_searches_and_writes_portable_annotations(tmp_path):
     reopened = read_pdf(dict(path=str(destination), action='open'))
     old_marks = read_pdf(dict(path=str(destination), action='pages', pages=[1], output=str(folder),
                               signature=reopened['signature']))['pages'][0]['annotations']
-    assert old_marks == [dict(kind='便签', text='本地便签')]
+    assert old_marks == [dict(kind='便签', text='本地便签', index=0, editable=True)]
     with closing(pypdfium2.PdfDocument(destination)) as pdf, closing(pdf[0]) as page, \
             closing(page.render(scale=3, draw_annots=True)) as bitmap, bitmap.to_pil() as after, \
             Image.open(folder / 'page-0.png') as before:

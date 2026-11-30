@@ -7,6 +7,9 @@ SurfaceDialog {
     required property var controller
     property string taskId: ""
     property var records: []
+    property var nodes: []
+    property bool showNodes: false
+    property string notice: ""
     title: "执行记录"
     anchors.centerIn: Overlay.overlay
     width: Math.min(parent.width - 32, 680)
@@ -17,7 +20,20 @@ SurfaceDialog {
         taskId = id
         title = taskTitle + " · 执行记录"
         records = controller.taskEvents(id)
+        nodes = controller.flowNodes(id)
+        showNodes = nodes.length > 0
+        notice = ""
         open()
+    }
+    Timer {
+        running: dialog.visible
+        repeat: true
+        interval: 2200
+        onTriggered: {
+            const snapshot = dialog.controller.flowNodes(dialog.taskId)
+            if (JSON.stringify(snapshot) !== JSON.stringify(dialog.nodes))
+                dialog.nodes = snapshot
+        }
     }
 
     Connections {
@@ -29,12 +45,19 @@ SurfaceDialog {
     }
 
     contentItem: ColumnLayout {
+        RowLayout {
+            visible: dialog.nodes.length > 0
+            GlowButton { text: "节点执行"; primary: dialog.showNodes; onClicked: dialog.showNodes = true }
+            GlowButton { text: "任务事件"; primary: !dialog.showNodes; onClicked: dialog.showNodes = false }
+        }
         Label {
+            visible: !dialog.showNodes
             Layout.fillWidth: true
             text: dialog.records.length ? (dialog.records[0].attempt > 0
                     ? "已记录重试 " + (dialog.records[0].attempt - 1) + " 次" : "旧版导入记录") : "暂无执行记录"
         }
         ListView {
+            visible: !dialog.showNodes
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -64,9 +87,54 @@ SurfaceDialog {
             }
             ScrollBar.vertical: ScrollBar {}
         }
+        ListView {
+            id: nodeList
+            visible: dialog.showNodes
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: 12
+            model: dialog.nodes
+            delegate: Column {
+                id: entry
+                required property var modelData
+                width: nodeList.width - 12
+                spacing: 4
+                Label {
+                    font.bold: true
+                    text: entry.modelData.label + " (" + entry.modelData.id + ") · " +
+                          ({done:"完成", failed:"失败", running:"执行中", waiting:"等待",
+                            skipped:"跳过", blocked:"等待上游", cancelled:"已取消", interrupted:"中断"})[entry.modelData.state]
+                }
+                Label {
+                    text: (entry.modelData.elapsed_ms !== undefined ? entry.modelData.elapsed_ms + " ms" : "等待计时") +
+                          (entry.modelData.total !== undefined ? " · " + entry.modelData.completed + "/" + entry.modelData.total : "") +
+                          (entry.modelData.reused ? " · 复用 " + entry.modelData.reused + " 项" : "")
+                    color: Theme.secondary
+                }
+                Label {
+                    width: parent.width; text: (entry.modelData.errors || []).join("\n")
+                    wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText
+                    visible: !!text; color: Theme.warning
+                }
+                Repeater {
+                    model: entry.modelData.files || []
+                    delegate: GlowButton {
+                        required property string modelData
+                        text: modelData.split("/").pop()
+                        ToolTip.text: modelData
+                        ToolTip.visible: hovered
+                        onClicked: dialog.notice = dialog.controller.revealFlowOutput(dialog.taskId, modelData)
+                                                   ? "" : "产物目录已移动或无法访问"
+                    }
+                }
+            }
+            ScrollBar.vertical: ScrollBar {}
+        }
     }
 
     footer: RowLayout {
+        Label { text: dialog.notice; visible: !!text; color: Theme.warning; Layout.leftMargin: 8 }
         Item { Layout.fillWidth: true }
         GlowButton { text: "关闭"; Layout.margins: 8; onClicked: dialog.close() }
     }

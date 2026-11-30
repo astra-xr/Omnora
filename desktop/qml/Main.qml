@@ -57,6 +57,7 @@ ApplicationWindow {
     }
     readonly property var commands: workspaceCommands.concat([
         {id: "tasks", label: "任务中心", category: "操作", glyph: "tasks", kind: "navigation"},
+        {id: "flow", label: "文件自动化工作流", category: "操作", glyph: "grid", kind: "navigation"},
         {id: "presets", label: "常用预设", category: "操作", glyph: "star", kind: "navigation"},
         {id: "settings", label: "设置", category: "操作", glyph: "settings", kind: "navigation"}
     ], backend.tools.map(tool => ({
@@ -65,23 +66,28 @@ ApplicationWindow {
     readonly property var previewTools: ["image.id_photo", "image.region_ocr", "pdf.redact", "pdf.clean_scan",
                                         "pdf.table_xlsx", "video.timeline", "audio.silence", "file.archive", "folder.batch",
                                         "audio.timeline", "subtitle.edit", "doc.markdown", "doc.epub",
-                                        "file.dedupe_collection", "file.inspect_asset", "privacy.assist"]
+                                        "file.dedupe_collection", "file.inspect_asset", "privacy.assist",
+                                        "file.index_search", "file.organize", "file.compare_versions"]
     readonly property var workspaces: ({
         pdf: {name: "PDF 转换与 OCR", tools: ["pdf.docx", "pdf.table_xlsx", "pdf.ocr", "pdf.ocr_layout", "pdf.clean_scan",
-            "pdf.text_compare", "pdf.compare", "pdf.render", "pdf.text", "pdf.from_images"]},
+            "pdf.visual_docx", "pdf.text_compare", "pdf.compare", "pdf.render", "pdf.text", "pdf.from_images"]},
         video: {name: "视频工作台", tools: ["video.timeline", "video.convert", "video.target_size", "video.trim",
-            "video.frames", "video.contact_sheet", "video.gif", "subtitle.extract", "subtitle.embed"]},
+            "video.frames", "video.contact_sheet", "video.gif", "video.remux", "subtitle.extract", "subtitle.embed",
+            "subtitle.image_ocr"]},
         audio: {name: "音频与字幕", tools: ["audio.timeline", "subtitle.edit", "audio.transcribe",
             "audio.silence", "audio.convert", "audio.volume", "audio.denoise", "audio.concat", "audio.split",
+            "audio.mix", "audio.tags", "audio.center_cut",
             "subtitle.extract", "subtitle.embed", "subtitle.convert", "subtitle.shift"]},
         documents: {name: "文档工作台", tools: ["doc.markdown", "doc.pdf", "doc.office_convert", "doc.epub",
+            "doc.sheet_to_word", "doc.epub_pdf",
             "doc.template", "text.encoding", "text.diff", "text.clean"]},
         data: {name: "数据与开发者工具", tools: ["data.convert", "data.table", "text.detect_encoding", "text.regex",
             "text.diff", "text.encoding", "data.json", "data.csv_json", "data.json_csv", "file.hash"]},
         files: {name: "文件与归档", tools: ["file.dedupe_collection", "file.similar_images", "file.rename",
             "file.archive", "file.inspect_asset", "file.duplicates", "file.compare", "file.large", "file.empty_dirs",
-            "file.zip", "file.unzip"]},
-        privacy: {name: "隐私工具", tools: ["privacy.doc_metadata", "privacy.assist", "pdf.redact", "privacy.image_clean",
+            "file.zip", "file.unzip", "file.index", "file.index_search", "file.identify",
+            "file.organize", "file.organize_undo", "file.compare_versions"]},
+        privacy: {name: "隐私工具", tools: ["privacy.doc_metadata", "privacy.assist", "privacy.docx_text", "pdf.redact", "privacy.image_clean",
             "privacy.image_redact", "privacy.encrypt", "privacy.decrypt", "privacy.image_info"]}
     })
     readonly property bool hasStudioPreview: selected !== null && previewTools.includes(selected.id) &&
@@ -211,6 +217,7 @@ ApplicationWindow {
             if (page === "tasks") showCategory("全部工具")
             chooseTool(entry.tool)
         } else if (entry.id === "tasks") showTasks()
+        else if (entry.id === "flow") flowEditor.show(inputs, output.text)
         else if (entry.id === "presets") presetManager.open()
         else showSettings("appearance")
     }
@@ -292,29 +299,41 @@ ApplicationWindow {
         const video = ["mp4", "mkv", "webm", "mov", "avi", "m4v"]
         const audio = ["mp3", "wav", "flac", "aac", "ogg", "opus", "m4a"]
         let ids = []
-        if (suffixes.every(suffix => office.includes(suffix)))
+        if (suffixes.every(suffix => office.includes(suffix))) {
             ids = ["doc.pdf"]
+            if (suffixes.every(suffix => suffix === "xlsx"))
+                ids.push("doc.sheet_to_word")
+            if (suffixes.every(suffix => suffix === "docx"))
+                ids.push("privacy.docx_text")
+        }
+        else if (suffixes.every(suffix => suffix === "gif"))
+            ids = ["image.animation"]
         else if (suffixes.every(suffix => workbenchImages.includes(suffix)))
-            ids = ["image.compress", "pdf.from_images", "image.ocr", "image.id_photo", "image.region_ocr"]
+            ids = ["image.compress", "pdf.from_images", "image.ocr", "image.id_photo", "image.region_ocr", "image.denoise", "image.tiff_pages"]
         else if (suffixes.every(suffix => suffix === "pdf"))
             ids = ["pdf.compose", "pdf.compress_target", "pdf.text", "pdf.number", "pdf.watermark", "pdf.crop", "pdf.clean_scan", "pdf.compare",
                    "pdf.docx", "pdf.ocr_layout", "pdf.text_compare"]
         else if (suffixes.every(suffix => suffix === "pdf" || workbenchImages.includes(suffix)))
             ids = ["pdf.compose"]
         else if (suffixes.every(suffix => video.includes(suffix)))
-            ids = ["video.convert", "video.target_size", "video.frames", "audio.convert", "video.timeline", "subtitle.extract"]
+            ids = ["video.convert", "video.target_size", "video.frames", "audio.convert", "video.timeline", "subtitle.extract", "video.remux"]
         else if (suffixes.every(suffix => suffix === "srt" || suffix === "vtt"))
             ids = ["subtitle.convert", "subtitle.shift", "subtitle.transcript", "subtitle.edit"]
-        else if (suffixes.every(suffix => audio.includes(suffix)))
-            ids = ["audio.convert", "audio.concat", "audio.silence", "audio.transcribe", "audio.timeline"]
+        else if (suffixes.every(suffix => audio.includes(suffix))) {
+            ids = ["audio.convert", "audio.concat", "audio.silence", "audio.transcribe", "audio.timeline", "audio.mix"]
+            if (paths.length === 1 && ["mp3", "m4a", "flac"].includes(suffixes[0]))
+                ids.push("audio.tags")
+        }
         else if (suffixes.every(suffix => ["md", "markdown"].includes(suffix)))
             ids = ["doc.markdown"]
         else if (suffixes.every(suffix => suffix === "epub"))
-            ids = ["doc.epub"]
+            ids = ["doc.epub", "doc.epub_pdf"]
+        else if (suffixes.every(suffix => suffix === "sqlite"))
+            ids = ["file.index_search"]
         else if (suffixes.every(suffix => ["zip", "7z", "tar", "tgz", "gz"].includes(suffix)))
             ids = ["file.archive", "file.unzip"].filter(id => id !== "file.unzip" || suffixes.every(suffix => suffix === "zip"))
         else if (suffixes.length === 1 && suffixes[0] === "")
-            ids = ["folder.batch"]
+            ids = ["folder.batch", "file.index"]
         else if (suffixes.every(suffix => suffix === "txt"))
             ids = ["text.clean", "text.encoding"]
 
@@ -326,6 +345,10 @@ ApplicationWindow {
         pdfWorkbench.open()
         const suffixes = backend.inputSuffixes(inputs)
         pdfWorkbench.importPaths(inputs.filter((path, i) => suffixes[i] === "pdf" || workbenchImages.includes(suffixes[i])))
+    }
+
+    function openPresets() {
+        presetManager.open()
     }
 
     function openToolWorkspace(kind) {
@@ -540,7 +563,14 @@ ApplicationWindow {
         }
     }
     RenamePreview { id: renamePreview; objectName: "renamePreview"; controller: backend }
-    StudioPreview { id: studioPreview; controller: backend }
+    StudioPreview {
+        id: studioPreview
+        controller: backend
+        onIndexedPdfRequested: (path, page) => {
+            pdfReader.open()
+            pdfReader.openDocumentAt(path, page)
+        }
+    }
     ToolWorkspace {
         id: toolWorkspace
         objectName: "toolWorkspace"
@@ -578,6 +608,7 @@ ApplicationWindow {
     TaskHistory { id: taskHistory; objectName: "taskHistory"; controller: backend }
     SurfaceDialog {
         id: presetManager
+        objectName: "presetManager"
         title: "常用预设"
         anchors.centerIn: Overlay.overlay
         width: Math.min(parent.width - 36, 650)
@@ -654,6 +685,7 @@ ApplicationWindow {
         }
     }
 
+    FlowEditor { id: flowEditor; controller: backend }
     AppearanceSettings {
         id: appearanceSettings
         objectName: "appearanceSettings"
@@ -732,7 +764,7 @@ ApplicationWindow {
                 enabled: !projectWorkbench.visible && !toolWorkspace.visible && !imageWorkbench.visible &&
                          !pdfReader.visible && !pdfWorkbench.visible && !presetManager.visible && !renamePreview.visible &&
                          !studioPreview.visible && !favorites.visible && !taskResults.visible && !taskHistory.visible &&
-                         !commandPalette.visible && !appearanceSettings.visible && !clearHistoryPrompt.visible &&
+                         !commandPalette.visible && !appearanceSettings.visible && !clearHistoryPrompt.visible && !flowEditor.visible &&
                          !(engineSettings.item && engineSettings.item.visible)
                 RowLayout {
                     id: brand
@@ -832,7 +864,7 @@ ApplicationWindow {
                     quiet: true; compact: true
                     Accessible.name: root.visibility === Window.Maximized ? "还原窗口" : "最大化窗口"
                     ToolTip.text: Accessible.name; ToolTip.visible: hovered
-                    onClicked: root.visibility === Window.Maximized ? root.showNormal() : root.showMaximized()
+                    onClicked: backend.toggleWindowMaximized(root)
                 }
                 GlowButton {
                     objectName: "closeWindowButton"
@@ -909,6 +941,7 @@ ApplicationWindow {
                     Navigator { glyph: "star"; label: "收藏"; selected: root.page === "catalog" && root.category === "收藏" && !root.searchQuery; onClicked: root.showCategory("收藏") }
                     Navigator { glyph: "clock"; label: "最近使用"; selected: root.page === "catalog" && root.category === label && !root.searchQuery; onClicked: root.showCategory(label) }
                     Navigator { glyph: "tasks"; label: "任务中心"; selected: root.page === "tasks"; onClicked: root.showTasks() }
+                    Navigator { glyph: "grid"; label: "文件自动化"; onClicked: flowEditor.show(root.inputs, output.text) }
                     Label {
                         visible: !root.navigationCollapsed
                         text: "工具分类"; color: Theme.muted; font.pixelSize: 11

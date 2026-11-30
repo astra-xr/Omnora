@@ -67,6 +67,12 @@ jobs:
           $setup = Get-ChildItem build/installers -Filter '*-Full-Setup.exe' -File
           $env:FORMABOX_TEST_AUDIO = (Resolve-Path 'build/engine-sources/speech-test.wav').Path
           $env:FORMABOX_TEST_MODEL = (Resolve-Path 'build/engine-sources/Whisper-Multilingual-Tiny.bin').Path
+          $env:FORMABOX_MODEL_DIR = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'omnora-image-model')).FullName
+          $fsrcnn = Join-Path $env:FORMABOX_MODEL_DIR 'FSRCNN_x2.pb'
+          Invoke-WebRequest -TimeoutSec 45 -Uri 'https://raw.githubusercontent.com/Saafke/FSRCNN_Tensorflow/6a4812c4ef1c4f5947d79beafa32a05a6eb4a94d/models/FSRCNN_x2.pb' -OutFile $fsrcnn
+          if ((Get-FileHash -LiteralPath $fsrcnn).Hash -ne '366b33f0084c7b3f2bf6724f0a2c77bca94fcec9d7b6d72389d330073b380d5c') {
+            throw 'FSRCNN test model SHA-256 mismatch'
+          }
           ./scripts/test-windows-installer.ps1 -Setup $setup.FullName -ExpectBundledEngines
       - name: Retain installer when validation fails
         if: failure()
@@ -100,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        previous: ['0.9.0', '0.9.3', '0.9.4', '1.0.0']
+        previous: ['0.9.0', '0.9.3', '0.9.4', '1.0.0', '1.1.0']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -110,6 +116,7 @@ jobs:
       - name: Verify upgrade and rollback
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
           PREVIOUS_VERSION: ${{ matrix.previous }}
         run: |
           $setup = (Get-ChildItem build/installers -Filter '*-Full-Setup.exe' -File).FullName
@@ -121,7 +128,18 @@ jobs:
             '1.0.0' = @('Omnora-1.0.0-Windows-x64-Full-Setup.exe', 'b195e92a5b5b30c3daa49c82fa31a83112c9b1d8be468d820fe08975dc3d5617')
           }
           $version = $env:PREVIOUS_VERSION
-          $name, $digest = $legacy[$version]
+          if ($version -eq '1.1.0') {
+            $name = 'Omnora-1.1.0-Windows-x64-Full-Setup.exe'
+            $release = gh api "repos/astra-xr/Omnora/releases/tags/v$version"
+            if ($LASTEXITCODE) { throw "Unable to read published release v$version" }
+            $assets = @(($release | ConvertFrom-Json).assets | Where-Object { $_.name -ceq $name })
+            if ($assets.Count -ne 1 -or $assets[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') {
+              throw "Missing SHA-256 for published installer fixture $version"
+            }
+            $digest = $assets[0].digest.Substring(7)
+          } else {
+            $name, $digest = $legacy[$version]
+          }
           $previous = Join-Path $fixtures.FullName $name
           curl.exe --fail --location --retry 3 --output $previous "https://github.com/astra-xr/Omnora/releases/download/v$version/$name"
           if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $previous).Hash -ne $digest) {

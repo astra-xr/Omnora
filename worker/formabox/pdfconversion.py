@@ -107,10 +107,16 @@ def write_word(ctx, path, groups):
             word_paragraph(body, page_break=True)
         for line in text.splitlines() or ['']:
             word_paragraph(body, line)
+    write_word_package(path, root)
+
+
+def write_word_package(path, root, *, jpeg=False):
     with ZipFile(path, 'x', ZIP_DEFLATED) as archive:
         archive.writestr('[Content_Types].xml',
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+              + ('<Default Extension="xml" ContentType="application/xml"/>'
+                 '<Default Extension="jpg" ContentType="image/jpeg"/>' if jpeg else '') +
             '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
             '</Types>')
         archive.writestr('_rels/.rels',

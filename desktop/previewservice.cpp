@@ -447,8 +447,9 @@ void PreviewService::finishStudio(const QJsonValue &result, QString error)
             QVariantList rows;
             for (const auto &value : details.value("rows").toList()) {
                 auto row = value.toMap();
-                if (row.contains("thumbnail"))
-                    row["thumbnail"] = resolve(row.value("thumbnail"));
+                for (const auto *key : {"thumbnail", "original"})
+                    if (row.contains(key))
+                        row[key] = resolve(row.value(key));
                 rows.append(row);
             }
             details["rows"] = rows;

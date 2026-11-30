@@ -40,6 +40,12 @@ def pdf_pages(path):
     return len(PdfReader(path).pages)
 
 
+def word_body_contains(path, *parts):
+    with zipfile.ZipFile(path) as archive:
+        body = archive.read('word/document.xml')
+    return all(part in body for part in parts)
+
+
 def text_pdf(path, value):
     writer = PdfWriter()
     page = writer.add_blank_page(320, 200)
@@ -216,6 +222,33 @@ def run_suite(root):
     check('image.grid', [image, image], lambda p: image_info(p[0])[1] == (288, 288)
           and Image.open(p[0]).getpixel((48, 48)) == (255, 0, 0, 255)
           and Image.open(p[0]).getpixel((48, 192))[3] == 0, {'cell_size': 96, 'background': 'transparent'})
+    motion = samples / '双色 GIF.gif'
+    Image.new('RGB', (40, 50), 'red').save(motion, save_all=True, append_images=[Image.new('RGB', (40, 50), 'blue')],
+                                          duration=[90, 130], loop=2)
+    check('image.animation', [motion], lambda p: Image.open(p[0]).n_frames == 2 and Image.open(p[0]).info['loop'] == 2)
+    check('image.tiff_pages', [image, image], lambda p: Image.open(p[0]).n_frames == 2)
+    check('image.heic', [image], lambda p: p[0].suffix == '.heic' and b'ftyp' in p[0].read_bytes()[:16])
+    check('image.denoise', [image], lambda p: image_info(p[0]) == ('PNG', (320, 240)))
+    check('image.chroma_key', [image], lambda p: Image.open(p[0]).getpixel((0, 0))[3] == 0)
+    subject = samples / '主体样本.png'
+    scenery = Image.new('RGB', (140, 100), 'skyblue')
+    ImageDraw.Draw(scenery).ellipse((45, 25, 95, 75), fill='navy')
+    scenery.save(subject)
+    check('image.subject_cutout', [subject], lambda p: Image.open(p[0]).getpixel((0, 0))[3] == 0
+          and Image.open(p[0]).getpixel((70, 50))[3] == 255)
+    from formabox.image_models import FSRCNN_NAME
+    from formabox.studio_speech import model_directory
+    if availability['OpenCV'] and not (model_directory() / FSRCNN_NAME).is_file():
+        entries['image.super_resolution'] = {'status': 'blocked', 'details': '需要已校验的 FSRCNN 测试模型'}
+    else:
+        check('image.super_resolution', [subject], lambda p: image_info(p[0]) == ('PNG', (280, 200)))
+    qr = image
+    if availability['OpenCV']:
+        import cv2
+        qr = samples / '二维码.png'
+        pixels = cv2.QRCodeEncoder_create().encode('Omnora local QR')
+        Image.fromarray(pixels).resize((290, 290), Image.Resampling.NEAREST).save(qr)
+    check('image.qr_scan', [qr], lambda p: read_json(p[0])[0]['codes'][0]['text'] == 'Omnora local QR')
 
     check('pdf.merge', [pdf, pdf], lambda p: pdf_pages(p[0]) == 4)
     check('pdf.split', [pdf], lambda p: len(p) == 2 and all(pdf_pages(f) == 1 for f in p))
@@ -243,6 +276,7 @@ def run_suite(root):
           {'language': 'eng'})
 
     check('video.convert', [video], lambda p: media_test(p[0], '0:v:0'), {'format': 'webm'})
+    check('video.remux', [video], lambda p: media_test(p[0], '0:v:0') and media_test(p[0], '0:a:0'))
     check('video.compress', [video], lambda p: media_test(p[0], '0:v:0'), {'height': 80, 'fps': 10})
     check('video.trim', [video], lambda p: media_test(p[0], '0:v:0'), {'start': .1, 'duration': .5})
     check('video.gif', [video], lambda p: image_info(p[0])[0] == 'GIF' and Image.open(p[0]).n_frames > 1,
@@ -257,6 +291,15 @@ def run_suite(root):
           '00:00:00,250 --> 00:00:02,250' in p[0].read_text(encoding='utf-8'), {'offset_ms': -750})
     check('subtitle.transcript', [captions], lambda p: p[0].read_text(encoding='utf-8') == '演示字幕\n')
     check('audio.convert', [video], lambda p: media_test(p[0], '0:a:0'), {'format': 'flac'})
+    check('audio.mix', [first_audio, second_audio], lambda p: 1.49 < wav_duration(p[0]) < 1.51,
+          {'delays': '0,1'})
+    check('audio.tags', [second_audio, image], lambda p: media_test(p[0], '0:v:0') and media_test(p[0], '0:a:0'),
+          {'title': 'Omnora tag'})
+    stereo = samples / '居中立体声.wav'
+    with wave.open(str(stereo), 'wb') as stream:
+        stream.setparams((2, 2, 16000, 0, 'NONE', 'not compressed'))
+        stream.writeframes(b'\x32\x03\x32\x03' * 8000)
+    check('audio.center_cut', [stereo], lambda p: set(wave.open(str(p[0]), 'rb').readframes(8000)) == {0})
     check('audio.trim', [video], lambda p: .45 < wav_duration(p[0]) < .55, {'start': .1, 'duration': .5})
     check('audio.volume', [video], lambda p: wav_duration(p[0]) > .9, {'db': -10, 'normalize': True})
     check('audio.denoise', [video], lambda p: wav_duration(p[0]) > .9)
@@ -271,6 +314,13 @@ def run_suite(root):
     check('file.large', [plain, other], lambda p: len(read_json(p[0])) == 2, {'limit_mib': 0})
     check('file.empty_dirs', [samples], lambda p: read_json(p[0]) == [str(empty)])
     check('file.identify', [pdf], lambda p: read_json(p[0])[0]['signature'] == 'PDF')
+    index_copy = check('file.index', [plain, pdf], lambda p: p[0].read_bytes().startswith(b'SQLite format 3'))
+    check('file.index_search', index_copy[:1] or [None],
+          lambda p: [row['name'] for row in read_json(p[0])['matches']] == [pdf.name], {'suffix': 'pdf'})
+    organized = check('file.organize', [plain, pdf], lambda p: (p[0] / 'txt' / plain.name).read_bytes() == plain.read_bytes())
+    check('file.organize_undo', organized[1:2] or [None], lambda p: read_json(p[0])['state'] == '已撤销'
+          and (organized[1].parent / '已撤销' / 'txt' / plain.name).is_file(), {'confirm': True})
+    check('file.compare_versions', [left, right], lambda p: read_json(p[0])['rows'][0]['status'] == '修改')
     parts = check('file.split', [data], lambda p: len(p) == 3 and len(read_json(p[0])['parts']) == 2, {'size_mib': 1})
     check('file.join', parts[:1] or [None], lambda p: p[0].read_bytes() == data.read_bytes())
     archive = check('file.zip', [plain], lambda p: zipfile.is_zipfile(p[0]))
@@ -297,6 +347,20 @@ def run_suite(root):
     epub_fixture(ebook)
     check('doc.epub', [ebook], lambda p: p[0].read_text(encoding='utf-8').startswith('## 第 1 章\n\n电子书正文')
           and '隐藏脚本' not in p[0].read_text(encoding='utf-8'))
+    check('doc.epub_pdf', [ebook], lambda p: pdf_pages(p[0]) == 1)
+    from openpyxl import Workbook
+    workbook = Workbook()
+    workbook.active.append(['Sheet value', 'Omnora document'])
+    sheet_source = samples / '表格.xlsx'
+    workbook.save(sheet_source)
+    check('doc.sheet_to_word', [sheet_source], lambda p: word_body_contains(p[0], b'Omnora document', b'<w:tbl>'))
+    from formabox.core import Context
+    from formabox.pdfconversion import write_word
+    privacy_sample = samples / '隐私文档.docx'
+    write_word(Context(samples), privacy_sample, ['Private term 13800138000 keep'])
+    check('privacy.docx_text', [privacy_sample], lambda p: word_body_contains(p[0], b'keep')
+          and not word_body_contains(p[0], b'Private term') and not word_body_contains(p[0], b'13800138000'),
+          {'terms': 'Private term'})
     xml = samples / '结构.xml'
     xml.write_text('<root id="A"><item>中文</item></root>', encoding='utf-8')
     check('data.convert', [xml], lambda p: read_json(p[0])['children'][0]['text'] == '中文')
@@ -332,6 +396,7 @@ def run_suite(root):
     text_pdf(before_pdf, 'Edition alpha')
     text_pdf(after_pdf, 'Edition beta')
     check('pdf.docx', [before_pdf], lambda p: b'Edition alpha' in zipfile.ZipFile(p[0]).read('word/document.xml'))
+    check('pdf.visual_docx', [pdf], lambda p: 'word/media/page-2.jpg' in zipfile.ZipFile(p[0]).namelist())
     check('pdf.text_compare', [before_pdf, after_pdf],
           lambda p: 'Edition alpha' in p[0].read_text(encoding='utf-8') and 'Edition beta' in p[0].read_text(encoding='utf-8'))
     check('pdf.ocr_layout', [scan_pdf], lambda p: any(word['text'] == 'HELLO' and len(word['box']) == 4
@@ -352,6 +417,10 @@ def run_suite(root):
           {'start': '.1', 'end': '.6', 'gain': '-3'})
     check('subtitle.edit', [captions], lambda p: '已编辑字幕' in p[0].read_text(encoding='utf-8'),
           {'cues': '[{"start":20,"end":460,"text":"已编辑字幕"}]'})
+    timed = samples / '1000-2300.png'
+    timed.write_bytes(ocr.read_bytes())
+    check('subtitle.image_ocr', [timed], lambda p: '00:00:01,000 --> 00:00:02,300' in p[0].read_text(encoding='utf-8')
+          and 'HELLO' in p[0].read_text(encoding='utf-8'), {'language': 'eng'})
     muxed = check('subtitle.embed', [video, captions], lambda p: media_test(p[0], '0:v:0'), {'format': 'mp4'})
     check('subtitle.extract', muxed or [None], lambda p: '演示字幕' in p[0].read_text(encoding='utf-8'))
     check('file.archive', archive or [None], lambda p: next(p[0].iterdir()).read_bytes() == plain.read_bytes())
