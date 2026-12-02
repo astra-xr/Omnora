@@ -49,6 +49,12 @@ SurfaceDialog {
             visible: dialog.nodes.length > 0
             GlowButton { text: "节点执行"; primary: dialog.showNodes; onClicked: dialog.showNodes = true }
             GlowButton { text: "任务事件"; primary: !dialog.showNodes; onClicked: dialog.showNodes = false }
+            GlowButton {
+                text: "工作流报告"
+                visible: dialog.nodes.length > 0 && dialog.controller.hasFlowReport(dialog.taskId)
+                onClicked: dialog.notice = dialog.controller.openFlowReport(dialog.taskId)
+                                           ? "" : "报告暂不可用"
+            }
         }
         Label {
             visible: !dialog.showNodes
@@ -104,7 +110,8 @@ SurfaceDialog {
                     font.bold: true
                     text: entry.modelData.label + " (" + entry.modelData.id + ") · " +
                           ({done:"完成", failed:"失败", running:"执行中", waiting:"等待",
-                            skipped:"跳过", blocked:"等待上游", cancelled:"已取消", interrupted:"中断"})[entry.modelData.state]
+                            skipped:"跳过", blocked:"等待上游", cancelled:"已取消", interrupted:"中断",
+                            approval_required:"待人工确认"})[entry.modelData.state]
                 }
                 Label {
                     text: (entry.modelData.elapsed_ms !== undefined ? entry.modelData.elapsed_ms + " ms" : "等待计时") +
@@ -116,6 +123,22 @@ SurfaceDialog {
                     width: parent.width; text: (entry.modelData.errors || []).join("\n")
                     wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText
                     visible: !!text; color: Theme.warning
+                }
+                Label {
+                    width: parent.width
+                    visible: entry.modelData.state === "approval_required"
+                    text: entry.modelData.review_prompt || "请先检查下方产物。"
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+                GlowButton {
+                    text: "批准并继续"
+                    visible: entry.modelData.state === "approval_required"
+                    onClicked: {
+                        dialog.notice = dialog.controller.approveFlow(dialog.taskId, entry.modelData.id,
+                                                                        entry.modelData.review_token)
+                        if (!dialog.notice) dialog.close()
+                    }
                 }
                 Repeater {
                     model: entry.modelData.files || []

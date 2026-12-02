@@ -1,3 +1,6 @@
+#include <QCoreApplication>
+#include <QProcess>
+#include <QStandardPaths>
 #include "engineregistry.h"
 
 #include <QDir>
@@ -117,4 +120,24 @@ QString EngineRegistry::saveTested(const QVariantMap &candidates, const QVariant
     if (settings.status() != QSettings::NoError)
         return QStringLiteral("无法保存引擎设置");
     return {};
+}
+
+void configureWorkerProcess(QProcess &p, const EngineRegistry &engineRegistry, const QVariantMap *overrides){
+ QString python=qEnvironmentVariable("FORMABOX_PYTHON"); if(python.isEmpty()){
+  const QString bundled=QDir(QCoreApplication::applicationDirPath()).filePath("python/python.exe");
+  const QString development=QDir(QCoreApplication::applicationDirPath()).filePath("../.venv/Scripts/python.exe");
+  if(QFileInfo::exists(bundled))python=bundled;
+  else if(QFileInfo::exists(development))python=QFileInfo(development).absoluteFilePath();
+  else {
+#ifdef Q_OS_WIN
+  python=QStandardPaths::findExecutable("python.exe");
+#else
+  python=QStandardPaths::findExecutable("python3");
+#endif
+  }}
+ auto env=QProcessEnvironment::systemEnvironment();env.insert("PYTHONUTF8","1");env.insert("PYTHONSAFEPATH","1");
+ QString root=qEnvironmentVariable("FORMABOX_WORKER_DIR");if(root.isEmpty())root=QDir(QCoreApplication::applicationDirPath()).filePath("worker");
+ if(QFileInfo::exists(QDir(root).filePath("formabox"))){QString old=env.value("PYTHONPATH");env.insert("PYTHONPATH",root+(old.isEmpty()?QString():QString(QDir::listSeparator())+old));}
+ engineRegistry.configure(env, overrides);
+ p.setProcessEnvironment(env);p.setProgram(python);
 }

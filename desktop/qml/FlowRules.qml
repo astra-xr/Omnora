@@ -155,6 +155,13 @@ SurfaceDialog {
                     Label { text: "秒" }
                     CheckBox { id: enabledField; text: "启用"; checked: true }
                 }
+                CheckBox {
+                    text: "关闭窗口后在系统托盘继续运行"
+                    visible: trayAvailable
+                    enabled: pane.writable
+                    checked: pane.controller.keepInTray
+                    onToggled: pane.controller.keepInTray = checked
+                }
                 Flow {
                     Layout.fillWidth: true
                     Repeater {

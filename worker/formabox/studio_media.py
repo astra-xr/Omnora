@@ -9,7 +9,7 @@ import tempfile
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .core import EngineFailed, choice, copy_file, exe, integer, number, param, report, tool
-from .mediaops import batch, ff, ffmpeg_input
+from .mediaops import batch, ff, ffmpeg_input, media_input_options
 
 H264_ENCODERS = ('libx264', 'h264_nvenc', 'h264_qsv', 'h264_amf')
 
@@ -55,7 +55,7 @@ def probe(ctx, path, media):
     if not path.is_file():
         raise ValueError('请选择音视频文件')
     log = ctx.run([exe('ffmpeg'), '-hide_banner', '-loglevel', 'info', '-nostdin',
-                   '-protocol_whitelist', 'file,pipe', '-i', path, '-map', f'0:{media}:0',
+                   *media_input_options(path), '-map', f'0:{media}:0',
                    '-t', '0', '-f', 'null', '-'], timeout=30)
     match = re.search(r'^  Duration: (\d+):(\d+):(\d+(?:\.\d+)?)', log, re.MULTILINE)
     if not match:
@@ -145,17 +145,32 @@ def join_video(ctx, inputs, params):
     filters = (f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
                f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30')
     segments = timeline_segments(ctx, inputs, params['clips'])
-    encoder = choice(params, 'encoder', ('auto', *H264_ENCODERS))
+    requested = encoder = choice(params, 'encoder', ('auto', *H264_ENCODERS))
     if encoder != 'libx264':
         available = supported_encoders(ctx)
         if encoder == 'auto':
             encoder = next(iter(available[1:]), 'libx264')
         elif encoder not in available:
             raise ValueError(f'本机无法使用 {encoder}，可选择软件编码 libx264')
+    out = ctx.path('剪辑视频.mp4')
+    try:
+        encode_timeline(ctx, segments, filters, out, encoder)
+    except (EngineFailed, TimeoutError):
+        if requested != 'auto' or encoder == 'libx264':
+            raise
+        out.unlink(missing_ok=True)
+        ctx.tick(0, 100, f'{encoder} 编码失败，改用 libx264 重试')
+        encoder = 'libx264'
+        encode_timeline(ctx, segments, filters, out, encoder)
+    ctx.result_details[out] = dict(encoder=encoder)
+    ctx.tick(100, 100, f'视频已编码 · {encoder}')
+    return [out]
+
+
+def encode_timeline(ctx, segments, filters, out, encoder):
     total = sum(clip[2] for clip in segments)
     processed = 0.0
     options = ['-preset', 'fast'] if encoder == 'libx264' else ['-b:v', '4M']
-    out = ctx.path('剪辑视频.mp4')
     with tempfile.TemporaryDirectory(prefix='timeline-', dir=ctx.root) as staging:
         folder = Path(staging)
         names = []
@@ -178,8 +193,6 @@ def join_video(ctx, inputs, params):
         ctx.run([exe('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-nostdin', '-n',
                  '-protocol_whitelist', 'file,pipe', '-f', 'concat', '-safe', '1', '-i', playlist.name,
                  '-c', 'copy', '-movflags', '+faststart', out], cwd=folder)
-    ctx.tick(100, 100, '视频已编码')
-    return [out]
 
 
 def video_still(ctx, source, seconds, output, width=420):

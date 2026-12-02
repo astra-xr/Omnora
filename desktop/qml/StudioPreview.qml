@@ -111,7 +111,10 @@ SurfaceDialog {
         pageCount = Math.max(1, page)
         ready = false
         open()
-        request("initial")
+        if (isIndex && options.scope === "content" && !String(options.query || "").trim())
+            Qt.callLater(() => indexQuery.forceActiveFocus())
+        else
+            request("initial")
     }
 
     function request(purpose, extra) {
@@ -125,6 +128,21 @@ SurfaceDialog {
         note = ""
         controller.previewStudio(toolId, paths, params,
                                  Object.assign({purpose: purpose, page: page}, extra || {}))
+    }
+
+    function searchIndex() {
+        if (controller.inspecting || (options.scope === "content" && !String(options.query || "").trim()))
+            return
+        rows = []
+        ready = false
+        request("search")
+    }
+
+    function openIndexedPage(row) {
+        if (controller.inspecting || !row.openPath || row.suffix !== "pdf")
+            return
+        close()
+        indexedPdfRequested(row.openPath, Math.max(0, (row.page || 1) - 1))
     }
 
     function selectDuplicate(key, path) {
@@ -278,6 +296,8 @@ SurfaceDialog {
                 }
                 if ((pane.isIndex || pane.isComparison) && result.limited)
                     pane.note = "只显示前 " + pane.rows.length + " 条结果"
+                if (pane.isIndex && !pane.rows.length)
+                    pane.note = "没有找到匹配"
                 if (pane.isSilence && result.total > pane.rows.length)
                     pane.note = "检测到 " + result.total + " 段，界面可选前 " + pane.rows.length + " 段"
             }
@@ -322,6 +342,30 @@ SurfaceDialog {
 
     contentItem: ColumnLayout {
         spacing: 8
+        RowLayout {
+            Layout.fillWidth: true
+            visible: pane.isIndex
+            TextField {
+                id: indexQuery
+                objectName: "indexQuery"
+                Layout.fillWidth: true
+                text: pane.isIndex ? String(pane.options.query || "") : ""
+                placeholderText: pane.options.scope === "content" ? "输入要搜索的正文" : "输入文件名关键词"
+                enabled: !pane.controller.inspecting
+                onTextEdited: {
+                    pane.setOption("query", text)
+                    pane.ready = false
+                    pane.rows = []
+                    pane.note = ""
+                }
+                onAccepted: pane.searchIndex()
+            }
+            GlowButton {
+                text: "搜索"
+                enabled: !pane.controller.inspecting && (pane.options.scope !== "content" || !!indexQuery.text.trim())
+                onClicked: pane.searchIndex()
+            }
+        }
         CollectionStudio {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -618,10 +662,7 @@ SurfaceDialog {
                         text: modelData.page ? "打开这一页" : "打开 PDF"
                         compact: true
                         enabled: !pane.controller.inspecting
-                        onClicked: {
-                            pane.close()
-                            pane.indexedPdfRequested(modelData.openPath, Math.max(0, (modelData.page || 1) - 1))
-                        }
+                        onClicked: pane.openIndexedPage(modelData)
                     }
                     RangeSlider {
                         id: timelineRange

@@ -80,6 +80,7 @@ SurfaceDialog {
         while (nodes.some(node => node.id === "node" + suffix)) ++suffix
         const node = {id: "node" + suffix, kind, from: [selected ? selected.id : "input"]}
         if (kind === "filter") node.extensions = ["pdf"]
+        else if (kind === "approval") node.prompt = ""
         else {
             node.tool = "file.hash"
             node.mode = "each"
@@ -203,6 +204,21 @@ SurfaceDialog {
         return {version: 1, nodes: nodes}
     }
 
+    function runToSelected() {
+        const required = new Set()
+        const queue = [chosenId]
+        while (queue.length) {
+            const id = queue.pop()
+            const node = nodes.find(entry => entry.id === id)
+            if (!node || required.has(id)) continue
+            required.add(id)
+            queue.push(...node.from)
+        }
+        const plan = {version: 1, nodes: nodes.filter(node => required.has(node.id))}
+        const error = controller.submitGraph(plan, files, outputDirectory)
+        notice = error || "已提交所选节点及其上游，可在任务中心查看产物"
+    }
+
     function unfinishedBranch() {
         return nodes.find(node => node.kind === "filter" && !nodes.some(next => next.from.includes(node.id)))
     }
@@ -210,7 +226,7 @@ SurfaceDialog {
     function load(text) {
         try {
             const plan = JSON.parse(text)
-            const classes = ["filter", "tool"]
+            const classes = ["filter", "tool", "approval"]
             if (plan.version !== 1 || !Array.isArray(plan.nodes) || !plan.nodes.length || plan.nodes.length > 32)
                 throw Error("工作流需要版本 1 和 1–32 个节点")
             const ids = plan.nodes.map(node => node.id)
@@ -241,6 +257,7 @@ SurfaceDialog {
     }
 
     function nodeLabel(node) {
+        if (node.kind === "approval") return "人工确认"
         if (node.kind === "filter")
             return (node.match === "exclude" ? "排除 " : "筛选 ") + ((node.extensions || []).join(", ") || "文件属性")
         const item = tools.find(tool => tool.id === node.tool)
@@ -374,10 +391,31 @@ SurfaceDialog {
         RowLayout {
             objectName: "flowActionRow"
             Layout.fillWidth: true
-            GlowButton { text: "PDF 与照片示例"; onClicked: editor.template() }
-            GlowButton { text: "添加条件"; enabled: editor.nodes.length < 32; onClicked: editor.add("filter") }
-            GlowButton { text: "添加工具"; enabled: editor.nodes.length < 32; onClicked: editor.add("tool") }
+            GlowButton { text: "模板"; onClicked: flowTemplates.open()
+                Menu {
+                    id: flowTemplates
+                    MenuItem { text: "PDF 与照片示例"; onTriggered: editor.template() }
+                    MenuItem { text: "学习资料归档"; onTriggered: editor.load(editor.controller.flowTemplate("study")) }
+                    MenuItem { text: "课程录音转写"; onTriggered: editor.load(editor.controller.flowTemplate("lecture")) }
+                    MenuItem { text: "办公元数据清理"; onTriggered: editor.load(editor.controller.flowTemplate("metadata")) }
+                    MenuItem { text: "办公正文脱敏与审阅"; onTriggered: editor.load(editor.controller.flowTemplate("redaction")) }
+                }
+            }
+            GlowButton {
+                text: "添加节点"; enabled: editor.nodes.length < 32; onClicked: nodeKinds.open()
+                Menu {
+                    id: nodeKinds
+                    MenuItem { text: "条件"; onTriggered: editor.add("filter") }
+                    MenuItem { text: "处理工具"; onTriggered: editor.add("tool") }
+                    MenuItem { text: "人工确认"; onTriggered: editor.add("approval") }
+                }
+            }
             Item { Layout.fillWidth: true }
+            GlowButton {
+                text: "运行至此节点"
+                enabled: editor.files.length > 0 && !!editor.outputDirectory && !!editor.selected && editor.selected.kind === "tool"
+                onClicked: editor.runToSelected()
+            }
             GlowButton { text: "打开"; onClicked: openGraph.open() }
             GlowButton { text: "保存"; enabled: !!editor.nodes.length; onClicked: saveGraph.open() }
             GlowButton { text: "自动触发"; glyph: "clock"; onClicked: trigger.open() }
@@ -606,6 +644,14 @@ SurfaceDialog {
                         model: ["不限 PDF 文字层", "PDF 有文字层", "PDF 没有文字层"]
                         currentIndex: editor.condition("pdf_text", "eq") === null ? 0 : editor.condition("pdf_text", "eq") ? 1 : 2
                         onActivated: editor.editCondition("pdf_text", "eq", currentIndex ? currentIndex === 1 : null)
+                    }
+                    TextField {
+                        visible: !!editor.selected && editor.selected.kind === "approval"
+                        Layout.fillWidth: true
+                        placeholderText: "给审阅者的检查说明"
+                        maximumLength: 240
+                        text: visible ? editor.selected.prompt || "" : ""
+                        onEditingFinished: if (visible) editor.update({prompt: text})
                     }
                     ComboBox {
                         visible: !!editor.spec

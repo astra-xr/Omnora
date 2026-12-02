@@ -1,8 +1,9 @@
 """Portable local file indexes that can be created and queried without changing inputs."""
-from contextlib import closing
+from contextlib import closing, contextmanager
+import re
 import sqlite3
 
-from .core import Cancelled, checked_path, display_path, integer, param, regular_files, report, tool, truth
+from .core import Cancelled, checked_path, display_path, integer, param, regular_files, report, safe_name, tool, truth
 
 
 APPLICATION_ID = 0x4F4D4E52
@@ -10,6 +11,46 @@ MAX_FILES = 20_000
 SCHEMA = 'CREATE TABLE files (path TEXT PRIMARY KEY, name TEXT, folded TEXT, suffix TEXT, bytes INTEGER, modified_ns INTEGER)'
 TEXT_SCHEMA = 'CREATE TABLE passages (path TEXT, page INTEGER, text TEXT, folded TEXT)'
 MAX_TEXT = 12_000_000
+HAN = r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]'
+HAN_SPACES = re.compile(rf'(?<={HAN})\s+(?={HAN})')
+
+
+def scan_text(text):
+    return HAN_SPACES.sub('', text)
+
+
+@contextmanager
+def new_index(path, *, version=2):
+    with closing(sqlite3.connect(path)) as database, database:
+        database.execute(f'PRAGMA application_id = {APPLICATION_ID}')
+        database.execute(f'PRAGMA user_version = {version}')
+        database.execute(SCHEMA)
+        database.execute(TEXT_SCHEMA)
+        yield database
+        database.execute('CREATE INDEX by_suffix ON files(suffix)')
+        database.execute('CREATE INDEX by_file ON passages(path)')
+
+
+def register_index_file(database, key, file, info):
+    database.execute('INSERT INTO files VALUES (?, ?, ?, ?, ?, ?)',
+                     (key, file.name, file.name.casefold(), file.suffix[1:].casefold(),
+                      info.st_size, info.st_mtime_ns))
+
+
+def pdf_passages(ctx, file):
+    import pypdfium2 as pdfium
+
+    result = []
+    with closing(pdfium.PdfDocument(str(file))) as pdf:
+        if not 1 <= len(pdf) <= 300:
+            raise ValueError('每份 PDF 需要 1–300 页')
+        for number in range(len(pdf)):
+            ctx.check()
+            with closing(pdf[number]) as page, closing(page.get_textpage()) as text:
+                passage = text.get_text_bounded()[:60_000]
+                if passage.strip():
+                    result.append((number + 1, passage))
+        return len(pdf), result
 
 
 def read_passages(ctx, file, suffix, language, engine):
@@ -27,19 +68,7 @@ def read_passages(ctx, file, suffix, language, engine):
     if suffix == 'docx':
         return [(None, '\n'.join(body_paragraphs(file))[:60_000])]
     if suffix == 'pdf':
-        import pypdfium2 as pdfium
-
-        result = []
-        with closing(pdfium.PdfDocument(str(file))) as pdf:
-            if len(pdf) > 300:
-                raise ValueError('每份 PDF 最多索引 300 页')
-            for number in range(len(pdf)):
-                ctx.check()
-                with closing(pdf[number]) as page, closing(page.get_textpage()) as text:
-                    passage = text.get_text_bounded()[:60_000]
-                    if passage.strip():
-                        result.append((number + 1, passage))
-        return result
+        return pdf_passages(ctx, file)[1]
     if language and suffix in ('jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff', 'bmp'):
         with TemporaryDirectory(dir=ctx.root) as scratch, load(file) as source:
             source.thumbnail((2800, 2800))
@@ -67,20 +96,15 @@ def build_index(ctx, inputs, params):
     errors = []
     language = str(params['language']) if truth(params['image_ocr']) else ''
     engine = ocr_engine(ctx, language) if language else None
-    with closing(sqlite3.connect(output)) as database, database:
-        database.execute(f'PRAGMA application_id = {APPLICATION_ID}')
-        database.execute('PRAGMA user_version = 2')
-        database.execute(SCHEMA)
-        database.execute(TEXT_SCHEMA)
+    with new_index(output) as database:
         for count, file in enumerate(regular_files(inputs, ctx), 1):
             if count > MAX_FILES:
                 raise ValueError('索引最多记录 20000 份文件，请按目录分批')
             if count == 1 or count % 100 == 0:
                 ctx.tick(count, 0, f'已扫描 {count} 份文件')
             info = file.stat()
-            database.execute('INSERT INTO files VALUES (?, ?, ?, ?, ?, ?)',
-                             (str(display_path(file)), file.name, file.name.casefold(),
-                              file.suffix[1:].casefold(), info.st_size, info.st_mtime_ns))
+            key = str(display_path(file))
+            register_index_file(database, key, file, info)
             if not truth(params['content']) and not language:
                 continue
             suffix = file.suffix[1:].casefold()
@@ -103,11 +127,9 @@ def build_index(ctx, inputs, params):
                     raise ValueError('正文达到 1200 万字符上限，请分目录索引')
                 if text.strip():
                     database.execute('INSERT INTO passages VALUES (?, ?, ?, ?)',
-                                     (str(display_path(file)), page, text, text.casefold()))
+                                     (key, page, text, text.casefold()))
         if not count:
             raise ValueError('没有可建立索引的普通文件')
-        database.execute('CREATE INDEX by_suffix ON files(suffix)')
-        database.execute('CREATE INDEX by_file ON passages(path)')
     return [output, *report(ctx, '索引读取记录.json', {'files': count, '正文字符': total, '读取失败': errors})]
 
 
@@ -139,12 +161,14 @@ def find_matches(ctx, path, params):
         application = database.execute('PRAGMA application_id').fetchone()[0]
         version = database.execute('PRAGMA user_version').fetchone()[0]
         schema = database.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='files'").fetchone()
-        if application != APPLICATION_ID or version not in (1, 2) or schema != (SCHEMA,):
+        if application != APPLICATION_ID or version not in (1, 2, 3) or schema != (SCHEMA,):
             raise ValueError('索引结构无效，请重新建立索引')
         if scope == 'content':
             schema = database.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='passages'").fetchone()
-            if version != 2 or schema != (TEXT_SCHEMA,):
+            if version not in (2, 3) or schema != (TEXT_SCHEMA,):
                 raise ValueError('索引没有正文，请重新建立资料索引')
+            if version == 3:
+                query = scan_text(query)
             if not query:
                 raise ValueError('请输入要查找的正文')
             statement = ('SELECT files.path, name, suffix, bytes, modified_ns, page, '
@@ -165,6 +189,11 @@ def find_matches(ctx, path, params):
             item = dict(row)
             item['openPath'] = ''
             try:
+                if version == 3:
+                    relative = safe_name(item['path'])
+                    if not relative.lower().endswith('.pdf'):
+                        continue
+                    item['path'] = str(display_path(path.parent / relative))
                 target = checked_path(item['path'])
                 info = target.stat()
                 if target.is_file() and info.st_size == item['bytes'] and info.st_mtime_ns == item['modified_ns']:

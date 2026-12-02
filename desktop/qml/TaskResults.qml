@@ -10,7 +10,11 @@ SurfaceDialog {
     property var items: []
     property var selected: []
     property string notice: ""
+    property var retryItem: null
+    property var retryPaths: []
     signal resultFilesChosen(var paths)
+    signal scanSearchRequested(string path)
+    signal scanRetryRequested(string report, var paths)
 
     title: "任务结果"
     anchors.centerIn: Overlay.overlay
@@ -45,6 +49,31 @@ SurfaceDialog {
 
     function openItem(path) {
         notice = controller.openResult(jobIndex, path) ? "" : "无法打开此文件，请查看输出目录"
+    }
+
+    function searchScan(path) {
+        if (!controller.useResults(jobIndex, [path]).length) {
+            notice = "索引已移走或删除"
+            return
+        }
+        close()
+        scanSearchRequested(path)
+    }
+
+    function reviewRetry(item) {
+        retryItem = item
+        retryPaths = [item.scanFailures[0].path]
+        scanRetry.open()
+    }
+
+    function submitRetry() {
+        if (!retryPaths.length || !controller.useResults(jobIndex, [retryItem.path]).length) {
+            notice = "请选择要重试的文件，或检查入库记录是否仍在输出目录"
+            return
+        }
+        scanRetry.close()
+        close()
+        scanRetryRequested(retryItem.path, retryPaths)
     }
 
     function sizeLabel(bytes) {
@@ -103,6 +132,8 @@ SurfaceDialog {
                                 if (item.folder)
                                     return "文件夹"
                                 let info = dialog.sizeLabel(item.bytes)
+                                if (item.scanSucceeded !== undefined)
+                                    info = "已入库 " + item.scanSucceeded + " 份 · " + item.scanFailures.length + " 份待重试"
                                 if (item.original_bytes !== undefined)
                                     info = dialog.sizeLabel(item.original_bytes) + " → " + info
                                 if (item.target_bytes > 0)
@@ -116,7 +147,20 @@ SurfaceDialog {
                     }
                 }
                 GlowButton {
+                    visible: !!entry.modelData.scanIndex
+                    text: "搜索这批资料"
+                    enabled: entry.modelData.available && !dialog.controller.inspecting
+                    onClicked: dialog.searchScan(entry.modelData.path)
+                }
+                GlowButton {
+                    visible: (entry.modelData.scanFailures || []).length > 0
+                    text: "重试失败项"
+                    enabled: entry.modelData.available
+                    onClicked: dialog.reviewRetry(entry.modelData)
+                }
+                GlowButton {
                     text: "打开"
+                    visible: !entry.modelData.scanIndex
                     enabled: entry.modelData.canOpen
                     onClicked: dialog.openItem(entry.modelData.path)
                 }
@@ -134,6 +178,47 @@ SurfaceDialog {
                 highlighted: true
                 enabled: dialog.selected.length > 0
                 onClicked: dialog.useSelected()
+            }
+        }
+    }
+
+    Dialog {
+        id: scanRetry
+        title: "选择要重试的扫描件"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        width: Math.min(parent.width - 40, 660)
+        height: Math.min(parent.height - 40, 440)
+        contentItem: ListView {
+            clip: true
+            spacing: 6
+            model: dialog.retryItem ? dialog.retryItem.scanFailures : []
+            delegate: RowLayout {
+                id: failedFile
+                required property var modelData
+                width: ListView.view.width - 8
+                CheckBox {
+                    checked: dialog.retryPaths.includes(failedFile.modelData.path)
+                    onToggled: dialog.retryPaths = checked ? dialog.retryPaths.concat([failedFile.modelData.path])
+                        : dialog.retryPaths.filter(path => path !== failedFile.modelData.path)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: failedFile.modelData.path + "\n" + failedFile.modelData.reason
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                }
+            }
+            ScrollBar.vertical: ScrollBar {}
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            GlowButton { text: "取消"; onClicked: scanRetry.close() }
+            GlowButton {
+                text: "重试所选 (" + dialog.retryPaths.length + ")"
+                enabled: dialog.retryPaths.length > 0
+                highlighted: true
+                onClicked: dialog.submitRetry()
             }
         }
     }

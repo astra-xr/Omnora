@@ -92,7 +92,7 @@ Item {
                 }
                 GlowButton {
                     quiet: true; compact: true
-                    text: "记录"
+                    text: task.state === "待人工确认" ? "审阅" : "记录"
                     Accessible.name: "执行记录"
                     onClicked: pane.recordsRequested(task)
                 }

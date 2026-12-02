@@ -48,4 +48,10 @@ $test.ExitCode
 
 源码相同版本可从标签检出。任务历史位于本机 `%LOCALAPPDATA%\Omnora\tasks.sqlite`，用户偏好也保存在本机。需要迁移私人数据时，在两台设备之间单独备份。提交到 GitHub 的测试资料应使用公开素材或合成样本。
 
-发布前对齐 CMake 项目版本、worker 模块与包版本、README 和发行说明。发布工作流可在主分支手动触发，修改 `packaging/windows/release-notes.md` 也会触发。它先构建和验证全新安装，再用三个已发布的安装包并行验证升级回滚。最后校验安装包摘要并发布 Release。更新 FFmpeg 或 Whisper 模型时，同步更新发布工作流里的对应下载地址与摘要。发版前确认用户授权及标签是否存在。[第三方依赖与分发](../DEPENDENCIES.md)
+发布前对齐 CMake 项目版本、worker 模块与包版本、README 和发行说明。发布工作流可在主分支手动触发，修改 `packaging/windows/release-notes.md` 也会触发。它先构建和验证全新安装，再用已发布的安装包并行验证升级回滚，2.2.2 增加了 2.1.1 基线。最后校验安装包摘要并发布 Release。更新 FFmpeg 或 Whisper 模型时，同步更新发布工作流里的对应下载地址与摘要。发版前确认用户授权及标签是否存在。[第三方依赖与分发](../DEPENDENCIES.md)
+
+## 本机 x64 安装器
+
+本机 NSIS 无法启动时，`scripts/package-windows.ps1` 可选择 `-LocalNative`。它使用同一份完整包运行时、内置引擎和安装事务，生成可独立运行的 x64 Setup.exe 和 SHA-256。2.2.2 常规安装会注册到当前用户的 Windows 应用列表，并添加开始菜单、桌面和「发送到」快捷方式。卸载按安装清单删除程序文件，并清理仍指向该安装的快捷方式。发布流程使用现有 NSIS 配置。
+
+`scripts/test-windows-native-setup.ps1 -Setup` 可在未注册的测试目录验证首次安装、锁定文件后的回滚、重试和卸载。提供 `-PreviousSetup` 可从较旧的原生安装包测试覆盖升级。测试目录模式的安装参数为 `--quiet --side-by-side --directory PATH`。干净 Windows 的常规界面安装及实机休眠验收步骤见[下一步](NEXT.md)。

@@ -18,7 +18,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from openpyxl import load_workbook
 
 from formabox.__main__ import engine_availability
-from formabox.core import TOOLS, exe
+from formabox.core import TOOLS, exe, register_tools
 
 
 def read_json(path):
@@ -161,6 +161,7 @@ def run_suite(root):
         folder.mkdir()
         (folder / '对比.txt').write_text(folder.name, encoding='utf-8')
 
+    register_tools()
     availability = engine_availability()
     video = samples / '测试视频.mp4'
     first_audio = samples / '01 甲.wav'
@@ -391,6 +392,9 @@ def run_suite(root):
     check('image.region_ocr', [ocr], lambda p: 'HELLO 123' in p[0].read_text(encoding='utf-8'), {'language': 'eng'})
     check('pdf.clean_scan', [ocr], lambda p: pdf_pages(p[0]) == 1 and 'HELLO' in PdfReader(p[0]).pages[0].extract_text(),
           {'language': 'eng'})
+    check('pdf.scan_library', [scan_pdf],
+          lambda p: p[0].suffix == '.sqlite' and pdf_pages(p[2]) == 1 and
+          'HELLO' in PdfReader(p[2]).pages[0].extract_text(), {'language': 'eng'})
     check('pdf.compare', [pdf, scan_pdf], lambda p: 'id="d1"' in p[0].read_text(encoding='utf-8'))
     before_pdf, after_pdf = samples/'文字A.pdf', samples/'文字B.pdf'
     text_pdf(before_pdf, 'Edition alpha')

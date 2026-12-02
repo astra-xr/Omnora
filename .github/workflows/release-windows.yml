@@ -107,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        previous: ['0.9.0', '0.9.3', '0.9.4', '1.0.0', '1.1.0']
+        previous: ['0.9.0', '0.9.3', '0.9.4', '1.0.0', '1.1.0', '2.1.1']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -127,6 +127,7 @@ jobs:
             '0.9.3' = @('Omnora-0.9.3-Windows-x64-Full-Setup.exe', '15612f4b40298d56a88994cd3bc08c394104fd8115de59e93852113430b4f1a9')
             '0.9.4' = @('Omnora-0.9.4-Windows-x64-Full-Setup.exe', '09e7b50f6fd03390430ff974075051761cfa68b96d93008c042fdc4405766bbc')
             '1.0.0' = @('Omnora-1.0.0-Windows-x64-Full-Setup.exe', 'b195e92a5b5b30c3daa49c82fa31a83112c9b1d8be468d820fe08975dc3d5617')
+            '2.1.1' = @('Omnora-2.1.1-Windows-x64-Full-Setup.exe', '08370fef92d8295eb28a39b9547be8ffaea14bf0e9aaee7788c4c96627ca7528')
           }
           $version = $env:PREVIOUS_VERSION
           if ($version -eq '1.1.0') {

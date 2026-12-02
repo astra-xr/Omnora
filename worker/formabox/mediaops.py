@@ -5,10 +5,18 @@ from .core import *
 VIDEO={'mp4':['-c:v','libx264','-c:a','aac'],'mkv':['-c:v','libx264','-c:a','aac'],'webm':['-c:v','libvpx-vp9','-c:a','libopus'],'mov':['-c:v','libx264','-c:a','aac'],'avi':['-c:v','mpeg4','-c:a','libmp3lame']}
 AUDIO={'mp3':['-c:a','libmp3lame'],'wav':['-c:a','pcm_s16le'],'flac':['-c:a','flac'],'aac':['-c:a','aac'],'ogg':['-c:a','libvorbis'],'opus':['-c:a','libopus'],'m4a':['-c:a','aac']}
 
+MEDIA_DEMUXERS = ('aac,ac3,aiff,amr,ape,asf,au,avi,caf,dts,dv,eac3,flac,flv,h264,hevc,'
+                  'm4v,matroska,webm,mov,mp3,mpeg,mpegts,mpegvideo,mxf,ogg,rm,tta,vc1,w64,wav')
+
+
+def media_input_options(path):
+    return ['-protocol_whitelist', 'file,pipe', '-format_whitelist', MEDIA_DEMUXERS, '-i', str(path)]
+
+
 def ffmpeg_input(f):
     if not f.is_file(): raise ValueError('请选择音视频文件')
     return [exe('ffmpeg'),'-hide_banner','-loglevel','error','-nostdin','-n',
-            '-abort_on','empty_output','-protocol_whitelist','file,pipe','-i',str(f)]
+            '-abort_on', 'empty_output', *media_input_options(f)]
 
 def ff(ctx,f,dest,args):
     ctx.run([*ffmpeg_input(f),*args,str(dest)])

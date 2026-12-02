@@ -142,6 +142,10 @@ SurfaceDialog {
     function fetchVisible() {
         if (!visible || !shownDocument || controller.inspecting || renderFailedPage === currentPage)
             return
+        if (!Object.keys(images).length) {
+            request("pages", {pages: [currentPage]})
+            return
+        }
         const candidates = [currentPage]
         const x = pages.contentX + pages.width / 2
         const first = pages.indexAt(x, pages.contentY + 1)
@@ -284,8 +288,8 @@ SurfaceDialog {
 
     onClosed: {
         pageFetch.stop()
-        controller.clearWorkbench("reader")
         resetDocument()
+        controller.clearWorkbench("reader")
     }
     Timer { id: pageFetch; interval: 120; repeat: false; onTriggered: pane.fetchVisible() }
     Shortcut { sequence: "Ctrl+F"; enabled: pane.visible; onActivated: searchTerm.forceActiveFocus() }
@@ -312,6 +316,7 @@ SurfaceDialog {
                 pane.outline = result.outline
                 pane.goToPage(Math.min(pane.requestedPage, pane.sizes.length - 1))
                 pane.requestedPage = 0
+                Qt.callLater(pane.fetchVisible)
             } else if (action === "pages") {
                 const next = Object.assign({}, pane.images)
                 const notes = Object.assign({}, pane.originalAnnotations)
@@ -659,7 +664,8 @@ SurfaceDialog {
                     anchors.margins: 8
                     visible: pane.shownDocument
                     model: pane.sizes
-                    reuseItems: true
+                    objectName: "pdfPageList"
+                    reuseItems: pane.visible
                     cacheBuffer: 120
                     spacing: 12
                     clip: true
@@ -674,6 +680,7 @@ SurfaceDialog {
                         id: sheet
                         required property var modelData
                         required property int index
+                        readonly property bool imageReady: paper.imageStatus === Image.Ready
                         readonly property real aspect: modelData[0] / modelData[1]
                         width: pages.contentWidth
                         height: paper.height + 26

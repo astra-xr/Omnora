@@ -10,6 +10,7 @@ Item {
     property var annotations: []
     property var hitBoxes: []
     property var draft: null
+    readonly property int imageStatus: preview.item ? preview.item.status : Image.Null
     signal marked(var rect)
 
     function coordinate(x, y) {
@@ -18,21 +19,22 @@ Item {
     }
 
     Rectangle { anchors.fill: parent; color: "#ffffff"; radius: 2 }
-    Image {
-        id: rendered
+    Loader {
+        id: preview
         anchors.fill: parent
-        source: page.source
-        cache: false
-        asynchronous: true
-        mipmap: true
-        fillMode: Image.Stretch
+        active: page.source.toString().length > 0
+        sourceComponent: Image {
+            source: page.source
+            cache: false
+            fillMode: Image.Stretch
+        }
     }
-    BusyIndicator { anchors.centerIn: parent; running: rendered.status === Image.Loading }
+    BusyIndicator { anchors.centerIn: parent; running: page.imageStatus === Image.Loading }
     Label {
         anchors.centerIn: parent
         text: "等待读取页面"
         color: "#486071"
-        visible: rendered.status === Image.Null
+        visible: page.imageStatus === Image.Null
     }
     Repeater {
         model: page.hitBoxes
@@ -97,7 +99,7 @@ Item {
     }
     MouseArea {
         anchors.fill: parent
-        enabled: rendered.status === Image.Ready && page.mode !== "read"
+        enabled: page.imageStatus === Image.Ready && page.mode !== "read"
         cursorShape: Qt.CrossCursor
         preventStealing: true
         property var start: [0, 0]

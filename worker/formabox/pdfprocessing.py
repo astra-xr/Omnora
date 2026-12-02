@@ -127,7 +127,7 @@ def ocr_matrix(box, rotation, layer):
     return 0, -height / lx, width / ly, 0, left, top
 
 
-def add_ocr(ctx, path, lang, output_name):
+def add_ocr(ctx, path, lang, output_name, *, layout=None):
     import pypdfium2 as pdfium
 
     path = extended_path(path)
@@ -158,7 +158,7 @@ def add_ocr(ctx, path, lang, output_name):
                 box = original.get_bbox()
                 rotation = original.get_rotation()
             layer_path = work / 'recognized.pdf'
-            recognize_png(ctx, engine, work / 'page.png', layer_path, lang, pdf=True)
+            recognize_png(ctx, engine, work / 'page.png', layer_path, lang, pdf=True, layout=layout)
             if not layer_path.stat().st_size:
                 raise RuntimeError('Tesseract 未生成 OCR 文字层')
             layer = PdfReader(layer_path).pages[0]

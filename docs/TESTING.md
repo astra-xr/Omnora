@@ -1,5 +1,111 @@
 # 实际测试记录
 
+## 2.2.2 · Windows 本地覆盖与安装验收准备
+
+2026-12-02 在 Windows x64（系统构建 26200）使用 MSVC 19.44、Windows SDK 10.0.26100.0、Qt 6.8.3 和 Python 3.11。初次 CMake 编译探测的 Debug 配置返回 C1902，指定 `-DCMAKE_TRY_COMPILE_CONFIGURATION=Release` 后通过。运行 `cmake --build build/windows-2.2.2 --config Release --parallel 3` 与 `cmake --install build/windows-2.2.2 --config Release --prefix build/Omnora-2.2.2-local` 完成构建和暂存。
+
+首次离线运行 `scripts/build-windows.ps1 -TestOnly` 时，pip 无法在隔离构建环境取得 setuptools。复用虚拟环境中的 setuptools 后，首轮 119 项通过，4 项因测试通过 PATH 查找 FFmpeg 和 Tesseract 而跳过。将这两项随包引擎加入 PATH，并配置 LibreOffice、whisper.cpp、Tesseract 中英文语言包和既有 FSRCNN 模型后重跑，**123 项通过、0 项失败、0 项跳过**，用时 39.26 秒。覆盖了简体中文位图扫描样本识别和 Windows Unicode 长路径等既有回归。Python 退出时 pyreadline3 仍报告 `0xc0000008` 句柄清理警告，退出码为 0。项目所在 D 盘检查时可用空间约 152 GiB。
+
+暂存版的 `--verify-install`、`--verify-queue`、`--verify-runtime`、`--verify-tray`、`--verify-pdf-soak` 均返回 0。最后一项用软件渲染完成 240 页样本的 20 轮打开、渲染和关闭。备份变更文件后覆盖项目根启动器与 `dist`，逐项核对 SHA-256。通过根启动器复跑前四项和默认渲染的 `--verify-pdf-soak` 均返回 0，`dist/omnora-cli.exe --version` 返回 `2.2.2`。
+
+在本机用 Windows Shell COM 对八项快捷方式做独立目录测试，核对目标、参数、重复安装时复用有效链接、拒绝同名无关文件，以及卸载时清理匹配链接并保留无关文件。日志在 `.dev/verify-222`。完整的普通用户注册安装和升级需要干净系统验证。
+
+本机 `makensis.exe /VERSION` 仍报无效的系统 DLL 重定位。运行以下命令生成本地完整安装器。校验文件与实际 SHA-256 一致，安装包随带本机暂存的 Python 3.11、NumPy 1.26.4 与 OpenCV 4.10.0.84。
+
+```powershell
+./scripts/package-windows.ps1 -LocalNative -BuildDirectory build/windows-2.2.2 `
+    -Python (Resolve-Path '.venv/Scripts/python.exe').Path `
+    -QtPrefix 'D:/Assembler/Qt/6.8.3/msvc2022_64' `
+    -CompilerRuntime 'D:/Assembler/VS/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT' `
+    -EngineBundleDirectory dist/engines -OutputDirectory build/installers-2.2.2
+```
+
+用系统 PATH 和两个实际安装包运行以下命令。2.2.2 首次安装后回装 2.2.2，以及 2.2.1 首次安装后覆盖到 2.2.2，两组均通过。测试比较回滚后原桌面 EXE、工作进程模块、卸载器及个人文件的 SHA-256，确认解锁重试后应用与卸载器版本正确，已安装 CLI 返回 `2.2.2`。卸载后个人文件摘要保持一致。两组均在当前开发机的未注册中文目录执行，日志为 `.dev/verify-222/installer-fresh.log` 和 `.dev/verify-222/installer-upgrade.log`。
+
+```powershell
+$setup = 'build/installers-2.2.2/Omnora-2.2.2-Windows-x64-Full-Setup.exe'
+$previous = 'build/installers-2.2.1/Omnora-2.2.1-Windows-x64-Full-Setup.exe'
+./scripts/test-windows-native-setup.ps1 -Setup $setup
+./scripts/test-windows-native-setup.ps1 -Setup $setup -PreviousSetup $previous
+```
+
+清空引擎路径覆盖并将 PATH 限定为系统目录后，用安装暂存目录内的 `python.exe -B -X utf8 -m formabox check-engines` 诊断。随包 LibreOffice 的 Word 转 PDF、FFmpeg 的音频生成和 whisper.cpp 启动通过。随包 Tesseract 创建 AppContainer profile 返回 `0x80070057`，需要在受支持的干净 Windows 复测。
+
+`--verify-runtime` 中 Windows 恢复消息回归通过。`powercfg /a` 显示本机支持 S0 低功耗待机和休眠，`powercfg /waketimers` 要求提升权限。当前远程会话无可靠的唤醒及重连验证条件，真实休眠未执行。OCR 隔离专项的宿主回环连接在建立对照组时被环境拒绝，AppContainer 专项未跑完。实机步骤见[下一步](maintenance/NEXT.md)。
+
+GitHub 发布准备时，解析 Windows 发布工作流 YAML 与升级脚本 PowerShell 语法，核对发布任务依赖构建和升级两个验收任务。升级矩阵增加上一公开版本 2.1.1，输入安装包的 SHA-256 已与 GitHub Release 附件摘要核对。工具清单为 122 项，项目许可证及随包第三方声明均在。
+
+## 2.2.1 · PDF 阅读器内存复核
+
+2026-12-02 在 Windows x64 和 Qt 6.8.3 上复测 240 页 PDF。每轮打开并轮流跳到第 1、120、240 页，确认图像加载完成后关闭阅读器，并等待后台空闲和预览文件删除。
+
+只生成预览而不打开阅读器时，20 轮私有内存为 112.3 → 112.4 MiB。完整桌面运行中的增长来自被旧自检回调延迟销毁的页面对象。只在轮次间派发 Qt 延迟销毁事件就恢复到 123.5 → 117.8 MiB，确认了触发条件。正式自检改用独立的定时器回调执行每一轮，关闭后让事件循环处理清理再采样。
+
+新自检在软件渲染下为 121.7 → 124.4 MiB，默认渲染的第 5–20 轮为 294.5–298.3 MiB。两个模式均通过。自检比较第 5–9 轮和最后 5 轮的内存峰值，后者高出 64 MiB 以上时返回失败。测试程序使用本地 Qt 和 MSVC 编译链接，日常使用的桌面程序和完整安装包仍为 2.2.1。
+
+同一测试程序的 `--verify-install`、`--verify-queue`、`--verify-runtime` 和 `--verify-tray` 均返回 0。后端回归在项目目录内使用独立临时目录和 Python UTF-8 模式，配合本地引擎与 FSRCNN 模型运行，123 项通过。
+
+## 2.2.1 · 人工确认与本地安装
+
+2026-12-01 使用 Windows x64、MSVC 19.44、Qt 6.8.3 和本机 Windows SDK。直接调用已安装的编译工具完成 Release 构建。后端执行 python -B -m pytest -q -ra -p no:cacheprovider tests，共 123 项通过。实际 DOCX 样本验证正文遮盖、批准前暂停、错误凭据被拒绝、批准后复用副本以及原件保持一致。篡改暂存产物后，重新生成的副本要求新的确认。取消和续跑测试覆盖工作进程版本更新。
+
+Windows 运行 --verify-install、--verify-queue、--verify-runtime 和 --verify-tray 均返回 0。桌面任务先进入待人工确认，错误凭据被拒绝，正确凭据续跑同一编号并生成报告。命令行通过独立进程验证暂停退出码 4、查询待审节点和批准后提交。托盘自检验证关窗隐藏并恢复主窗口。工作流通过 Windows 恢复消息回归，实机休眠唤醒仍待验证。
+
+使用 scripts/package-windows.ps1 -LocalNative 生成完整 x64 Setup.exe 与 SHA-256。运行 scripts/test-windows-native-setup.ps1 -Setup 在未注册的测试目录验证首次安装、锁定工作进程文件后的回滚、解锁重试和卸载。用户文件夹中的测试资料在回滚和卸载后保留。交付包另在独立中文目录完成实际安装，已安装桌面 EXE 的 SHA-256 与本地通过验收的构建一致，随包 CLI 能启动并返回 2.2.1。旧的本地启动器和工作进程覆盖前已备份。
+
+旧版 --verify-pdf-soak 在 Qt 软件渲染下测得进程私有内存由 123.1 MiB 增至 300.6 MiB。此结果由自检回调延迟清理引起，后续复测见上文。
+
+本地 Pillow 运行时缺少 pillow-heif。创建新的 Windows AppContainer profile 两次返回 0x80070057，派生 SID 后启动受限进程的试验返回 0x57。交付包安装后，LibreOffice 的 Word 转 PDF 和 FFmpeg 的音频生成样本通过，whisper.cpp 可启动。内置 Tesseract 创建 AppContainer profile 再次返回 0x80070057，其他引擎的系统隔离与完整安装态仍待验收。
+
+## 2.2.0 · 本地文件自动化
+
+2026-12-01 使用 Windows x64、MSVC 19.44 和 Qt 6.8.3 构建。执行 CMake 构建和安装到 build/Omnora-local-pre3。Windows 界面环境中，用项目内临时目录运行候选应用的 --verify-install、--verify-queue 和 --verify-runtime，均返回 0。后者通过任务历史、工作流画布、监听与间隔触发、Windows 恢复消息、PDF 阅读器和任务子进程清理自检。
+
+真实学习资料样例输入扫描 PDF、破损 PDF、RTF 和 PNG。LibreOffice 产物保留原 RTF 正文，压缩结果可用 Pillow 解码，扫描 PDF 的 SQLite 索引能定位到第 1 页。破损文档留下失败记录，其他分支产物可用，四份原件与运行前一致。并行专项用两个独立节点的同步点验证重叠执行，同时检查检查点上的输入摘要、工具版本、产物编号。可编辑 Word 专项验证了三行两列原生 Word 表格。视频专项模拟硬件编码运行期出错，再用真实 FFmpeg 软件编码和解码验证产物。
+
+后端完整回归执行 python -B -m pytest -q -ra -p no:cacheprovider tests，共 121 项通过。原生 omnora-cli.exe 通过 --version、workflow-template、apply-workflow、status 和 cancel。另用 100 份实际文件验证 CLI 执行期间取消、退出码 2、状态查询，以及相同编号续跑。最终提交 100 份产物，复用取消前完成的 13 份产物。部署前备份了原有文件，复制更新后逐项核对 SHA-256。根目录启动器复测 --verify-install 返回 0，部署 CLI 返回 2.2.0。
+
+对 240 页合成扫描 PDF 执行了 25 轮阅读后端打开和渲染，每轮渲染首、中、末共三页并重新解码，未留下轮次暂存目录。进程关闭每轮文档后的私有内存从 40.6 MiB 到 41.4 MiB，末六轮保持 41.4 MiB。桌面长驻缓存需单独观察。
+
+完整包的安装暂存目录生成成功。直接启动其中的应用通过启动检查。内置 LibreOffice 通过 Word 转 PDF，内置 FFmpeg 通过音频生成，whisper.cpp 通过可执行程序诊断。内置 Tesseract 的 AppContainer 初始化返回 0x80070057，本地开发版的实际 OCR 样本通过。两份 makensis.exe 运行 /VERSION 均报系统 DLL 重定位错误。真实 Windows 休眠、干净机器安装和 HEIC 专项仍待验收。
+
+## 2.1.3 · 扫描 PDF 一键入库
+
+2026-11-30 使用 Windows x64、MSVC 19.44、Qt 6.8.3 和本地 Tesseract。专项回归覆盖同批文档独立处理、全批失败时保留重试记录、便携索引的路径约束、选择一个失败项后合并已有副本，以及中文扫描件保留空白页后的页码。
+
+运行 `.venv/Scripts/python.exe -B -X utf8 .dev/verify-213/batch-e2e.py`。两份中文位图 PDF 和一份故意破损的 PDF 首轮成功两份，分别命中第 2 页和第 1 页。修复破损样本后只重试该文件，新的索引包含三份文档，已有的两份副本字节与原先一致，原件摘要保持一致。使用任务结果中的搜索入口可直接跳到生成副本的对应页。
+
+诊断短行中文样本时，中英混合自动分区会将部分中文误读成英文。新入口以简体中文、连续正文为默认值，也支持英文和自动分区。文档版面和扫描质量会影响识别准确率。
+
+`scripts/build-windows.ps1 -TestOnly` **117 项通过**。用 `python -B -X utf8 tests/smoke_tools.py` 实跑 122 项工具，121 项通过，HEIC 缺少可选编码器。用 `cmake --build build/windows-2.1.3-release --parallel 3` 与 `cmake --install build/windows-2.1.3-release --config Release --prefix build/Omnora-2.1.3-dev` 构建并暂存。Windows 桌面自检执行了批次提交、打开任务结果搜索、定位第 2 页和修复后从结果弹窗重试。最终复测没有再出现异步预览占用临时文件导致的清理警告。
+
+覆盖前备份了变更文件。根目录启动器的 `--verify-install`、`--verify-queue`、`--verify-runtime` 均返回 0，部署文件摘要与暂存构建一致。根目录和 `dist` 的 EXE 文件属性、部署 worker 的版本都为 2.1.3。
+
+## 2.1.2 · 本地性能与稳定性
+
+2026-11-30 使用 Windows x64、MSVC 19.44、Windows SDK 10.0.26100.0、Qt 6.8.3 和 Python 3.11。使用 `cmake --build build/windows-2.1.2-release --parallel 3` 构建，使用 `cmake --install build/windows-2.1.2-release --config Release --prefix build/Omnora-2.1.2-dev` 部署到暂存目录。暂存版通过安装、队列和桌面自检。桌面自检验证拖入重复路径时保留首次出现的顺序，以及阅读器首批仅向工作进程请求当前页，之后可搜索、批注、导出和关闭。
+
+### 同机对照
+
+运行 `.venv/Scripts/python.exe -B -X utf8 .dev/verify-212/paired.py`，两版本交替各运行四次。使用同一份 240 页位图 PDF、引擎环境和 Qt 软件渲染设置。耗时包含工作进程启动及写入预览。桌面启动以 `--verify-install` 返回为终点。
+
+| 场景 | 2.1.1 中位数 | 2.1.2 中位数 |
+| --- | ---: | ---: |
+| 读取 240 页的尺寸和目录 | 1,222 毫秒 | 456 毫秒 |
+| 渲染一页并写入预览 | 1,130 毫秒 | 777 毫秒 |
+| 渲染四页并写入预览 | 1,643 毫秒 | 1,179 毫秒 |
+| 桌面启动到工具可用 | 3,047 毫秒 | 2,689 毫秒 |
+
+桌面启动的另一轮结果为 2,777 和 2,890 毫秒，尚无稳定的启动改善。对比五张预览的解码像素和源文件 SHA-256，一致。试验的快速 PNG 设置让此样本每页缓存从约 2.53 MB 增到 3.78 MB，最终沿用原压缩设置，缓存文件大小与基线一致。
+
+用 `.dev/verify-212/hash-only.py` 对 512 份文件的哈希任务分别运行四批，每批四个任务。2.1.2 单路为 4.54–5.18 秒，进程树峰值约 51 MiB。双路为 2.51–2.52 秒，峰值约 100–101 MiB。保留两路轻任务和一路重任务的调度。桌面每个工作进程以 50 毫秒间隔合并进度刷新，继续处理全部协议消息，取消和完成即刻更新。
+
+### 回归
+
+`scripts/build-windows.ps1 -TestOnly` 后端 **113 项通过**。实跑 **121 项工具，120 项通过、0 项失败**，HEIC 缺少可选编码器。用 `.dev/verify-212/media-benchmark.py` 运行实际 FFmpeg 转码，2.1.2 两次收到取消请求后约 41 和 126 毫秒退出，FFmpeg 子进程消失，输出目录为空，原视频哈希未变。三页扫描样本 OCR 生成了可搜索文字层，耗时与 2.1.1 接近。
+
+覆盖前备份了变更文件。根目录启动器的 `--verify-install`、`--verify-queue`、`--verify-runtime` 均返回 0，两个 EXE 的文件版本和部署 worker 的版本均为 2.1.2，部署文件的 SHA-256 与暂存构建一致。使用 `dist/worker` 重跑 `python -B -X utf8 -m pytest -q -ra tests`，113 项全部通过。
+
 ## 2.1.1 · 文件工作台扩展
 
 2026-11-30 使用 Windows x64、MSVC 19.44、Windows SDK 10.0.26100.0 和 Qt 6.8.3。运行 `cmake --build build/windows-2.1.1-check --parallel 3` 和 `cmake --install build/windows-2.1.1-check --config Release --prefix build/Omnora-2.1.1-dev`，均返回 0。暂存版六项的启动和专项检查均返回 0，覆盖安装、桌面运行、任务队列、转 WebP、选择预设和合并 PDF。快捷操作使用了带空格的中文路径。队列同时启动哈希和格式识别，验证第三个任务暂停后仍在等待、恢复后实际完成。

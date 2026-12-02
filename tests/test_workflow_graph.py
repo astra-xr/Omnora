@@ -32,7 +32,7 @@ def tool_node(name, tool, source, **parameters):
     return {'id': name, 'kind': 'tool', 'from': [source], 'tool': tool, 'params': parameters}
 
 
-def test_cancel_resume_with_pdf_and_image(tmp_path):
+def test_cancel_resume_with_pdf_and_image(tmp_path, monkeypatch):
     pdf = tmp_path / '扫描.pdf'
     image = tmp_path / '原图.png'
     writer = PdfWriter()
@@ -58,6 +58,7 @@ def test_cancel_resume_with_pdf_and_image(tmp_path):
         execute(request, interrupt)
     first = next((partial / 'pages' / '0001' / 'files').iterdir())
     timestamp = first.stat().st_mtime_ns
+    monkeypatch.setattr(workflow, '__version__', '2.2.99')
     cancel.unlink()
     result = execute(request, lambda *a, **kwargs: None)
     assert len(result['files']) == 2
@@ -184,7 +185,8 @@ def test_preview_routes_real_pdf_without_creating_outputs(tmp_path):
                             tool_node('mismatch', 'pdf.render', 'photo'))
     result = subprocess.run([sys.executable, '-B', '-m', 'formabox', 'preview-workflow'],
                             input=json.dumps(request).encode('utf-8'), capture_output=True, timeout=20,
-                            env={**os.environ, 'PYTHONPATH': str(Path(workflow.__file__).parent.parent)})
+                            env={**os.environ, 'PYTHONPATH': os.pathsep.join(filter(None, (
+                                str(Path(workflow.__file__).parent.parent), os.environ.get('PYTHONPATH'))))})
     assert result.returncode == 0, (result.stdout + result.stderr).decode('utf-8', errors='replace')
     preview = json.loads(result.stdout.decode('utf-8').splitlines()[-1])['result']
     nodes = {node['id']: node for node in preview['nodes']}
@@ -255,3 +257,201 @@ def test_cached_unit_keeps_input_identity_when_content_matches(tmp_path):
         assert not reused
         assert file.name in results[0].read_text(encoding='utf-8')
     assert len(list(root.glob('.invalid-0001-*'))) == 1
+
+
+def test_independent_nodes_overlap_and_record_lineage(tmp_path, monkeypatch):
+    from threading import Barrier
+
+    source = tmp_path / 'photo.png'
+    Image.new('RGB', (20, 20), 'blue').save(source)
+    barrier = Barrier(2, timeout=5)
+    original = workflow.invoke
+
+    def start_together(tool, inputs, params, context):
+        barrier.wait()
+        return original(tool, inputs, params, context)
+
+    monkeypatch.setattr(workflow, 'branch_capacity', lambda: 2)
+    monkeypatch.setattr(workflow, 'invoke', start_together)
+    request = graph_request([source], tmp_path / 'out',
+                            tool_node('photos', 'image.compress', 'input', format='webp'),
+                            tool_node('hashes', 'file.hash', 'input'))
+    result = execute(request, lambda *a, **fields: None)
+    report = json.loads(Path(result['report']).read_text(encoding='utf-8'))
+    assert {record['node'] for record in report['artifacts']} == {'photos', 'hashes'}
+    assert len({record['id'] for record in report['artifacts']}) == 2
+    checkpoint = Path(result['directory']) / 'photos' / '0001' / '.flow-unit.json'
+    unit = json.loads(checkpoint.read_text(encoding='utf-8'))
+    assert unit['tool'] == 'image.compress' and unit['tool_version'] == report['worker_version']
+    assert Path(unit['inputs'][0]['path']) == source and len(unit['inputs'][0]['sha256']) == 64
+    assert workflow.workflow_status(Path(request['output']), request['output_commit_id'])['state'] == 'done'
+
+
+def test_study_template_handles_invalid_scan_without_committing_it(tmp_path):
+    from formabox.textops import office_engine
+
+    if not find_executable('tesseract') or not office_engine():
+        pytest.skip('requires native Tesseract and LibreOffice')
+    source = tmp_path / '扫描.pdf'
+    photo = tmp_path / '照片.png'
+    office = tmp_path / '提纲.rtf'
+    broken = tmp_path / '破损.pdf'
+    with Image.new('RGB', (1100, 320), 'white') as sample:
+        ImageDraw.Draw(sample).text((45, 85), 'OMNORA STUDY GUIDE', fill='black',
+                                   font=ImageFont.load_default(68))
+        sample.save(source, 'PDF', resolution=150)
+        sample.save(photo)
+    office.write_text(r'{\rtf1 Local Office Study Guide}', encoding='ascii')
+    broken.write_bytes(b'%PDF-1.7 intentionally damaged')
+    template = json.loads(Path(workflow.__file__).with_name('flow_templates.json').read_text(encoding='utf-8'))['study']
+    assert len(template['nodes']) == 6
+    next(node for node in template['nodes'] if node['id'] == 'scans')['params']['language'] = 'eng'
+    request = graph_request([source, office, photo, broken], tmp_path / 'out')
+    request['workflow'] = template
+    original = {file: file.read_bytes() for file in (source, office, photo, broken)}
+    with pytest.raises(WorkflowFailed, match='scans'):
+        execute(request, lambda *a, **fields: None)
+    status = workflow.workflow_status(Path(request['output']), request['output_commit_id'])
+    assert status['state'] == 'failed'
+    assert {node['id']: node['state'] for node in status['nodes']} == {
+        'pdf': 'done', 'office-files': 'done', 'images': 'done',
+        'scans': 'failed', 'office-pdf': 'done', 'photos': 'done',
+    }
+    partial = Path(request['output']) / ('.omnora-flow-' + request['output_commit_id'])
+    assert not (partial / 'scans' / '0002').exists()
+    library = partial / 'scans' / '0001' / 'files'
+    scanned = next(library.glob('*.pdf'))
+    assert 'OMNORA' in PdfReader(scanned).pages[0].extract_text().upper()
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(next(library.glob('*.sqlite')))) as index:
+        assert index.execute("SELECT page FROM passages WHERE folded LIKE '%omnora%'").fetchone() == (1,)
+    converted = next((partial / 'office-pdf' / '0001' / 'files').glob('*.pdf'))
+    assert 'Local Office Study Guide' in PdfReader(converted).pages[0].extract_text()
+    compressed = next((partial / 'photos' / '0001' / 'files').glob('*.webp'))
+    with Image.open(compressed) as result:
+        assert result.format == 'WEBP' and result.size == (1100, 320)
+    assert all(file.read_bytes() == value for file, value in original.items())
+
+
+def test_pdf_word_generates_editable_table_when_enabled(tmp_path):
+    from zipfile import ZipFile
+    from xml.etree import ElementTree as XML
+
+    source = tmp_path / 'table.pdf'
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=500, height=400)
+    page[NameObject('/Resources')] = DictionaryObject({
+        NameObject('/Font'): DictionaryObject({
+            NameObject('/F1'): DictionaryObject({
+                NameObject('/Type'): NameObject('/Font'),
+                NameObject('/Subtype'): NameObject('/Type1'),
+                NameObject('/BaseFont'): NameObject('/Helvetica'),
+            }),
+        }),
+    })
+    stream = DecodedStreamObject()
+    stream.set_data(b'\n'.join(
+        f'BT /F1 12 Tf 1 0 0 1 {x} {y} Tm ({content}) Tj ET'.encode('ascii')
+        for y, row in [(340, ('Item', 'Score')), (320, ('Math', '95')), (300, ('Computer', '99'))]
+        for x, content in zip((40, 200), row)
+    ))
+    page.replace_contents(stream)
+    writer.write(source)
+    result = execute(dict(tool='pdf.docx', inputs=[str(source)], output=str(tmp_path / 'word'),
+                          params={'tables': True}), lambda *a, **fields: None)
+    with ZipFile(result['files'][0]) as package:
+        document = XML.fromstring(package.read('word/document.xml'))
+    tag = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+    rows = [[cell.find('.//' + tag + 't').text for cell in row] for row in document.findall('.//' + tag + 'tr')]
+    assert rows == [['Item', 'Score'], ['Math', '95'], ['Computer', '99']]
+
+
+def test_video_auto_falls_back_after_hardware_runtime_error(tmp_path, monkeypatch):
+    from formabox import studio_media
+    from formabox.core import EngineFailed
+
+    ffmpeg = find_executable('ffmpeg')
+    if not ffmpeg:
+        pytest.skip('requires FFmpeg')
+    clip = tmp_path / 'clip.mp4'
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=96x64:r=30',
+                    '-t', '0.6', '-c:v', 'libx264', str(clip)], check=True, timeout=30)
+    original = studio_media.encode_timeline
+    attempted = []
+
+    def fail_hardware(ctx, segments, filters, output, encoder):
+        attempted.append(encoder)
+        if encoder == 'h264_nvenc':
+            raise EngineFailed('test hardware runtime failure')
+        return original(ctx, segments, filters, output, encoder)
+
+    monkeypatch.setattr(studio_media, 'supported_encoders', lambda ctx: ['libx264', 'h264_nvenc'])
+    monkeypatch.setattr(studio_media, 'encode_timeline', fail_hardware)
+    result = execute(dict(tool='video.timeline', inputs=[str(clip)], output=str(tmp_path / 'out'),
+                          params={'encoder': 'auto', 'size': '640x360'}), lambda *a, **fields: None)
+    assert attempted == ['h264_nvenc', 'libx264']
+    assert result['details'] == [{'encoder': 'libx264'}]
+    subprocess.run([ffmpeg, '-v', 'error', '-i', result['files'][0], '-f', 'null', '-'], check=True, timeout=30)
+
+
+def test_review_pauses_and_reuses_real_redacted_docx(tmp_path):
+    from formabox.advanced_documents import body_paragraphs
+    from formabox.pdfconversion import write_word
+    from formabox.core import Context
+    from formabox.workflow import ApprovalRequired, workflow_status
+
+    path = tmp_path / 'review.docx'
+    write_word(Context(tmp_path), path, ['张三 13812345678\n公开说明'])
+    original = path.read_bytes()
+    request = graph_request([path], tmp_path / 'output')
+    request['workflow'] = json.loads(
+        Path(workflow.__file__).with_name('flow_templates.json').read_text(encoding='utf-8'))['redaction']
+    request['workflow']['nodes'][1]['params'] = {'terms': '张三'}
+    out, task = Path(request['output']), request['output_commit_id']
+    with pytest.raises(ApprovalRequired):
+        execute(request)
+    status = workflow_status(out, task)
+    assert status['state'] == 'approval_required' and not (out / f'Omnora-{task}').exists()
+    review = status['nodes'][-1]
+    staged = out / f'.omnora-flow-{task}' / review['files'][0]
+    assert body_paragraphs(staged) == ['████ ████', '公开说明']
+    with pytest.raises(ApprovalRequired):
+        execute(dict(request, workflow_approval={'node':'review','token':'0' * 32}))
+    assert workflow_status(out, task)['nodes'][-1]['review_token'] == review['review_token']
+    result = execute(dict(request, workflow_approval={'node':'review','token':review['review_token']}))
+    assert path.read_bytes() == original
+    assert body_paragraphs(Path(result['files'][0])) == ['████ ████', '公开说明']
+    report = json.loads(Path(result['report']).read_text(encoding='utf-8'))
+    assert report['nodes'][1]['reused'] == 1
+    assert report['nodes'][2]['approved_at_ms'] > 0
+    assert 'review_token' not in report['nodes'][2]
+
+
+def test_review_invalidates_stale_approval_after_artifact_changes(tmp_path, monkeypatch):
+    from formabox.workflow import ApprovalRequired, workflow_status
+
+    source = tmp_path / 'input.txt'
+    source.write_text('fixed source', encoding='utf-8')
+    approval = {'id': 'review', 'kind': 'approval', 'from': ['hash']}
+    request = graph_request([source], tmp_path / 'output', tool_node('hash', 'file.hash', 'input'), approval)
+    output, task = Path(request['output']), request['output_commit_id']
+    generate = 'first report'
+
+    def pretend_tool(tool, paths, params, ctx):
+        result = ctx.path('report.txt')
+        result.write_text(generate, encoding='utf-8')
+        return [result]
+
+    monkeypatch.setattr(workflow, 'invoke', pretend_tool)
+    with pytest.raises(ApprovalRequired):
+        execute(request)
+    node = workflow_status(output, task)['nodes'][-1]
+    draft = output / f'.omnora-flow-{task}' / node['files'][0]
+    draft.write_text('damaged checkpoint', encoding='utf-8')
+    generate = 'new report'
+    with pytest.raises(ApprovalRequired):
+        execute(dict(request, workflow_approval={'node':'review','token':node['review_token']}))
+    updated = workflow_status(output, task)['nodes'][-1]
+    assert updated['review_token'] != node['review_token']
+    assert draft.read_text(encoding='utf-8') == generate

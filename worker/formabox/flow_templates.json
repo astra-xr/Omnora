@@ -1,0 +1,35 @@
+{
+  "study": {
+    "version": 1,
+    "nodes": [
+      {"id":"pdf","kind":"filter","from":["input"],"extensions":["pdf"]},
+      {"id":"office-files","kind":"filter","from":["input"],"extensions":["doc","docx","xls","xlsx","ppt","pptx","odt","ods","odp","rtf"]},
+      {"id":"images","kind":"filter","from":["input"],"extensions":["jpg","jpeg","png","webp","bmp","tif","tiff"]},
+      {"id":"scans","kind":"tool","from":["pdf"],"tool":"pdf.scan_library","params":{"language":"chi_sim"}},
+      {"id":"office-pdf","kind":"tool","from":["office-files"],"tool":"doc.pdf"},
+      {"id":"photos","kind":"tool","from":["images"],"tool":"image.compress","params":{"format":"webp"}}
+    ]
+  },
+  "lecture": {
+    "version": 1,
+    "nodes": [
+      {"id":"recordings","kind":"filter","from":["input"],"extensions":["wav","mp3","m4a","flac","aac","ogg","opus","mp4","mkv","webm"]},
+      {"id":"transcription","kind":"tool","from":["recordings"],"tool":"audio.transcribe","params":{"language":"auto"}}
+    ]
+  },
+  "metadata": {
+    "version": 1,
+    "nodes": [
+      {"id":"documents","kind":"filter","from":["input"],"extensions":["pdf","docx","xlsx","pptx"]},
+      {"id":"clean","kind":"tool","from":["documents"],"tool":"privacy.doc_metadata"}
+    ]
+  },
+  "redaction": {
+    "version": 1,
+    "nodes": [
+      {"id":"documents","kind":"filter","from":["input"],"extensions":["docx"]},
+      {"id":"mask","kind":"tool","from":["documents"],"tool":"privacy.docx_text"},
+      {"id":"review","kind":"approval","from":["mask"],"prompt":"请逐份打开脱敏副本，检查指定字词及号码。确认后才提交副本。"}
+    ]
+  }
+}

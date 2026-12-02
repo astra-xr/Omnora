@@ -8,7 +8,7 @@ ColumnLayout {
     required property var studio
     readonly property bool video: studio.isTimeline
     readonly property bool audio: studio.isAudioTimeline
-    readonly property var clip: studio.rows[clipSelector.currentIndex] || null
+    readonly property var clip: video ? (studio.rows[clipSelector.currentIndex] || null) : null
     readonly property real duration: Number(studio.mediaDuration) || 1
     spacing: 6
 

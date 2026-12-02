@@ -4,13 +4,14 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
+#include <QApplication>
 #include <QIcon>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJSValue>
 #include <QMouseEvent>
+#include <QMenu>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QQmlApplicationEngine>
@@ -21,8 +22,10 @@
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QSystemTrayIcon>
 #include <QSqlQuery>
 #include <QTimer>
+#include <algorithm>
 #include <functional>
 #include <barrier>
 #include <thread>
@@ -34,6 +37,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <psapi.h>
 
 namespace {
 class PowerResumeFilter final : public QAbstractNativeEventFilter {
@@ -259,9 +263,11 @@ static bool verifyWorkbench(QQmlApplicationEngine &engine, QObject *root, Contro
         return false;
 
     auto window = engine.newQObject(root);
-    const auto urls = QVariantList{QUrl::fromLocalFile(pdfPath), QUrl::fromLocalFile(imagePath)};
+    const auto urls = QVariantList{QUrl::fromLocalFile(pdfPath), QUrl::fromLocalFile(imagePath),
+                                   QUrl::fromLocalFile(pdfPath)};
     window.setProperty("inputs", engine.toScriptValue(QVariantList{}));
     if (!invokeQml(window, "addUrls", {engine.toScriptValue(urls)}) ||
+        window.property("inputs").toVariant().toList() != QVariantList{pdfPath, imagePath} ||
         window.property("suggestions").property(0).property("id").toString() != "pdf.compose")
         return false;
 
@@ -649,10 +655,19 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         return false;
 
     window.setProperty("inputs", engine.toScriptValue(QVariantList{pdf}));
-    if (!invokeQml(window, "openPdfReader") || !waitUntil([&] {
+    QVariantList firstRendered;
+    const auto observeFirstPage = QObject::connect(&controller, &Controller::pdfReaderReady, &controller,
+        [&](const QString &action, const QVariantMap &result, const QString &reason) {
+            if (action == "pages" && reason.isEmpty() && firstRendered.isEmpty())
+                firstRendered = result.value("pages").toList();
+        });
+    const bool firstPageReady = invokeQml(window, "openPdfReader") && waitUntil([&] {
         const auto imageFile = reader.property("images").property(0).toVariant().toUrl().toLocalFile();
         return !controller.inspecting() && QFileInfo(imageFile).isFile();
-    }))
+    });
+    QObject::disconnect(observeFirstPage);
+    if (!firstPageReady || firstRendered.size() != 1 ||
+        firstRendered.constFirst().toMap().value("page").toInt() != 0)
         return false;
     QString error;
     const auto logFailure = QObject::connect(&controller, &Controller::pdfReaderReady, &controller,
@@ -1421,6 +1436,239 @@ static bool verifyQueue(Controller &controller)
     return state(2) == QStringLiteral("完成") && input.exists();
 }
 
+static bool verifyScanLibrary(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir files;
+    auto *taskResults = root->findChild<QObject *>("taskResults");
+    auto *studioPreview = root->findChild<QObject *>("studioPreview");
+    auto *pdfReader = root->findChild<QObject *>("pdfReader");
+    if (!files.isValid() || !taskResults || !studioPreview || !pdfReader)
+        return false;
+    const auto good = files.filePath(QStringLiteral("资料 甲.pdf"));
+    const auto bad = files.filePath(QStringLiteral("资料 乙.pdf"));
+    const auto output = files.filePath("library");
+    {
+        QPdfWriter writer(good);
+        QPainter painter(&writer);
+        if (!painter.isActive())
+            return false;
+        painter.drawText(800, 600, "First catalogue sheet");
+        if (!writer.newPage())
+            return false;
+        painter.drawText(800, 600, "Second searchable library sheet");
+    }
+    QFile broken(bad);
+    if (!broken.open(QIODevice::WriteOnly) || broken.write("%PDF-1.7\ninvalid") < 0)
+        return false;
+    broken.close();
+    root->findChild<QObject *>("outputDirectory")->setProperty("text", output);
+    if (!runTask(controller, [&] {
+        controller.submit("pdf.scan_library", {good, bad}, {}, output);
+        return true;
+    }))
+        return false;
+
+    const int job = controller.jobs().size() - 1;
+    const auto items = controller.resultItems(job);
+    if (items.size() != 3 || !items[0].toMap().value("scanIndex").toBool() ||
+        items[1].toMap().value("scanFailures").toList().size() != 1)
+        return false;
+    const auto showResults = [&] {
+        return invokeQml(engine.newQObject(taskResults), "showJob",
+            {QJSValue(job), QJSValue(controller.jobs()[job].toMap().value("directory").toString())});
+    };
+    auto results = engine.newQObject(taskResults);
+    auto studio = engine.newQObject(studioPreview);
+    auto reader = engine.newQObject(pdfReader);
+    const auto waitUntil = [](const std::function<bool()> &ready) {
+        if (ready())
+            return true;
+        QEventLoop loop;
+        QTimer timer;
+        QObject::connect(&timer, &QTimer::timeout, &loop, [&] { if (ready()) loop.quit(); });
+        timer.start(25);
+        QTimer::singleShot(8000, &loop, &QEventLoop::quit);
+        loop.exec();
+        return ready();
+    };
+    if (!showResults() || !invokeQml(results, "searchScan", {QJSValue(items[0].toMap().value("path").toString())}) ||
+        !invokeQml(studio, "setOption", {QJSValue("query"), QJSValue("searchable library")}) ||
+        !invokeQml(studio, "searchIndex") ||
+        !waitUntil([&] { return !controller.inspecting() && studio.property("ready").toBool(); }))
+        return false;
+    const auto match = studio.property("rows").property(0);
+    if (match.property("page").toInt() != 2 ||
+        !invokeQml(studio, "openIndexedPage", {match}) ||
+        !waitUntil([&] { return !controller.inspecting() && reader.property("currentPage").toInt() == 1 &&
+                              reader.property("sizes").property("length").toInt() == 2; }) ||
+        !invokeQml(reader, "leave") ||
+        !waitUntil([&] { return !controller.inspecting() && !pdfReader->property("visible").toBool(); }))
+        return false;
+
+    if (!QFile::remove(bad) || !QFile::copy(good, bad) || !showResults() ||
+        !invokeQml(results, "reviewRetry", {engine.toScriptValue(items[1])}) ||
+        !runTask(controller, [&] { return invokeQml(results, "submitRetry"); }))
+        return false;
+    const auto retried = controller.resultItems(controller.jobs().size() - 1);
+    return retried.size() == 4 && retried[0].toMap().value("scanIndex").toBool() &&
+        retried[1].toMap().value("scanSucceeded").toInt() == 2 &&
+        retried[1].toMap().value("scanFailures").toList().isEmpty();
+}
+
+static bool waitForVerification(const std::function<bool()> &condition, int timeout = 10000)
+{
+    if (condition()) return true;
+    QEventLoop loop;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] { if (condition()) loop.quit(); });
+    poll.start(25);
+    QTimer::singleShot(timeout, &loop, &QEventLoop::quit);
+    loop.exec();
+    return condition();
+}
+
+static bool verifyFlowApproval(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir fixture;
+    auto *editor = root->findChild<QObject *>("flowEditor");
+    if (!fixture.isValid() || !editor || !invokeQml(engine.newQObject(editor), "load",
+            {QJSValue(controller.flowTemplate("redaction"))})) return false;
+    QFile source(fixture.filePath("review.txt"));
+    if (!source.open(QIODevice::WriteOnly) || source.write("Omnora review") != 13) return false;
+    source.close();
+    const QVariantList steps{QVariantMap{{"id", "hash"}, {"kind", "tool"}, {"tool", "file.hash"},
+                                         {"from", QVariantList{"input"}}},
+                             QVariantMap{{"id", "review"}, {"kind", "approval"},
+                                         {"from", QVariantList{"hash"}}}};
+    const auto submitted = controller.submitGraph({{"version", 1}, {"nodes", steps}}, {source.fileName()}, fixture.filePath("out"));
+    if (!submitted.isEmpty() || !waitForVerification([&] { return !controller.busy(); })) {
+        qWarning() << "Approval fixture could not be submitted:" << submitted;
+        return false;
+    }
+    const auto task = controller.jobs().constLast().toMap();
+    if (task.value("state") != QStringLiteral("待人工确认") || task.value("canRetry").toBool() ||
+        !task.value("directory").toString().isEmpty()) {
+        qWarning() << "Approval fixture did not pause:" << task.value("state") << task.value("message");
+        return false;
+    }
+    const auto id = task.value("taskId").toString();
+    const auto nodes = controller.flowNodes(id);
+    if (nodes.size() != 2) {
+        qWarning() << "Expected two review fixture nodes, got" << nodes.size();
+        return false;
+    }
+    const auto review = nodes.constLast().toMap();
+    const auto token = review.value("review_token").toString();
+    const auto invalid = controller.approveFlow(id, "review", "bad-token");
+    const auto approved = controller.approveFlow(id, "review", token);
+    if (review.value("state") != "approval_required" || token.isEmpty() || invalid.isEmpty() ||
+        !approved.isEmpty() || !waitForVerification([&] { return !controller.busy(); })) {
+        qWarning() << "Approval fixture did not resume:" << review.value("state") << approved;
+        return false;
+    }
+    const auto after = controller.jobs().constLast().toMap();
+    if (after.value("taskId") != id || after.value("state") != QStringLiteral("完成") ||
+        !lastOutput(controller, "hash/0001/files/hashes.json").isFile() || !controller.hasFlowReport(id)) {
+        qWarning() << "Approval fixture did not produce its report:" << after.value("state") << after.value("message");
+        return false;
+    }
+    qInfo("Workflow approval checks passed: pending state, stale credential rejection, and same-task resume.");
+    return true;
+}
+
+#ifdef Q_OS_WIN
+static bool verifyPdfSoak(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir fixture;
+    auto *object = root->findChild<QObject *>("pdfReader");
+    auto *listObject = root->findChild<QObject *>("pdfPageList");
+    if (!fixture.isValid() || !object || !listObject) return false;
+    const auto path = fixture.filePath("soak.pdf");
+    {
+        QPdfWriter pdf(path);
+        QPainter painter(&pdf);
+        QImage scan(700, 900, QImage::Format_RGB32);
+        scan.fill(Qt::white);
+        if (!painter.isActive()) return false;
+        for (int page = 0; page < 240; ++page) {
+            if (page && !pdf.newPage()) return false;
+            painter.drawImage(0, 0, scan);
+            painter.drawText(500, 850, QStringLiteral("Omnora reading test – %1").arg(page + 1));
+        }
+    }
+    auto reader = engine.newQObject(object);
+    auto list = engine.newQObject(listObject);
+    const auto itemAt = list.property("itemAtIndex");
+    QList<qreal> privateMiB;
+
+    constexpr int rounds = 20;
+    const auto readMemory = [&] {
+        PROCESS_MEMORY_COUNTERS_EX counters{};
+        counters.cb = sizeof(counters);
+        if (!K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&counters),
+                                     sizeof(counters))) return false;
+        privateMiB.append(qreal(counters.PrivateUsage) / (1024 * 1024));
+        return true;
+    };
+    const auto readAndClose = [&](int round) {
+        const int targets[] = {0, 119, 239};
+        const int index = targets[round % 3];
+        QString preview;
+        if (!invokeQml(reader, "open") || !invokeQml(reader, "openDocumentAt", {QJSValue(path), QJSValue(index)}) ||
+            !waitForVerification([&] {
+                preview = reader.property("images").property(index).toVariant().toUrl().toLocalFile();
+                const auto image = itemAt.callWithInstance(list, {QJSValue(index)});
+                return reader.property("sizes").property("length").toInt() == 240 &&
+                       !controller.inspecting() && QFileInfo(preview).isFile() && image.property("imageReady").toBool();
+            })) {
+            qWarning() << "PDF soak preview not ready at round" << round << "page" << index
+                       << reader.property("message").toString();
+            return false;
+        }
+        if (!invokeQml(reader, "leave") || !waitForVerification([&] {
+                return !object->property("visible").toBool() && !controller.inspecting() && !QFileInfo::exists(preview);
+            })) {
+            qWarning() << "PDF soak document or preview did not close at round" << round;
+            return false;
+        }
+        return true;
+    };
+
+    QEventLoop loop;
+    QTimer cycle;
+    cycle.setSingleShot(true);
+    int completed = 0;
+    QObject::connect(&cycle, &QTimer::timeout, &loop, [&] {
+        if (completed && !readMemory()) {
+            loop.exit(1);
+            return;
+        }
+        if (completed == rounds) {
+            loop.quit();
+            return;
+        }
+        if (!readAndClose(completed)) {
+            loop.exit(1);
+            return;
+        }
+        ++completed;
+        // Let the event loop destroy closed QML delegates and their textures before sampling.
+        cycle.start(100);
+    });
+    cycle.start(0);
+    if (loop.exec() != 0 || privateMiB.size() != rounds) return false;
+    qInfo() << "PDF reader, 240 pages, 20 open/render/close cycles, desktop private MiB:" << privateMiB;
+    const auto warm = std::max_element(privateMiB.cbegin() + 4, privateMiB.cbegin() + 9);
+    const auto end = std::max_element(privateMiB.cend() - 5, privateMiB.cend());
+    constexpr qreal maxGrowthMiB = 64;
+    if (*end - *warm > maxGrowthMiB) {
+        qWarning() << "PDF reader private memory increased after warm-up by" << *end - *warm << "MiB";
+        return false;
+    }
+    return true;
+}
+#endif
+
 static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
     if (root->property("title").toString() != QStringLiteral("万象 · Omnora"))
@@ -1470,6 +1718,10 @@ static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controll
         qWarning("Image workbench or PDF reading, search and annotation export failed.");
         return false;
     }
+    if (!verifyScanLibrary(engine, root, controller)) {
+        qWarning("Scan library import, search page or isolated retry failed.");
+        return false;
+    }
     const auto call = [&](const char *method, const QJSValueList &arguments = {}) {
         return invokeQml(window, method, arguments);
     };
@@ -1501,13 +1753,17 @@ static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controll
         qWarning("Task history or file automation verification failed.");
         return false;
     }
+    if (!verifyFlowApproval(engine, root, controller)) {
+        qWarning("Desktop workflow approval verification failed.");
+        return false;
+    }
     qInfo("Desktop checks passed: task history, workflow editor, folder and interval triggers.");
     return true;
 }
 
 int main(int argc, char **argv)
 {
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     // Keep the existing QSettings location for preferences and history migration.
     app.setOrganizationName("FormaBox");
     app.setApplicationName("FormaBox");
@@ -1525,8 +1781,15 @@ int main(int argc, char **argv)
     const bool verifyInstall = options.contains("--verify-install");
     const bool verifyRuntime = options.contains("--verify-runtime");
     const bool verifyTaskQueue = options.contains("--verify-queue");
+    const bool verifyTray = options.contains("--verify-tray");
+#ifdef Q_OS_WIN
+    const bool verifyReadingSoak = options.contains("--verify-pdf-soak");
+#else
+    const bool verifyReadingSoak = false;
+#endif
     const bool showPresets = options.contains("--quick-presets");
-    const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime || verifyTaskQueue;
+    const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime ||
+                        verifyTaskQueue || verifyReadingSoak || verifyTray;
     const QString quickTool = options.contains("--quick-office") ? "doc.pdf" :
                               options.contains("--quick-photo") ? "image.compress" :
                               options.contains("--quick-pdf") ? "pdf.merge" :
@@ -1570,6 +1833,11 @@ int main(int argc, char **argv)
     PowerResumeFilter powerResume([&] { controller.resetFlowObservations(); });
 #endif
     QQmlApplicationEngine engine;
+    QMenu trayMenu;
+    QSystemTrayIcon tray(app.windowIcon());
+    tray.setToolTip(QStringLiteral("万象 · 自动触发规则正在后台运行"));
+    tray.setContextMenu(&trayMenu);
+    engine.rootContext()->setContextProperty("trayAvailable", (!verify || verifyTray) && QSystemTrayIcon::isSystemTrayAvailable());
     engine.rootContext()->setContextProperty("backend", &controller);
     engine.rootContext()->setContextProperty("launchFiles", launchedFiles);
 #ifdef Q_OS_WIN
@@ -1582,6 +1850,34 @@ int main(int argc, char **argv)
     engine.loadFromModule("Omnora", "Main");
     if (!engine.rootObjects().isEmpty()) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        const auto restoreWindow = [window, &tray] {
+            tray.hide();
+            if (window->windowState() == Qt::WindowMinimized) window->showNormal();
+            else window->show();
+            window->raise();
+            window->requestActivate();
+        };
+        trayMenu.addAction(QStringLiteral("打开万象"), window, restoreWindow);
+        trayMenu.addAction(QStringLiteral("退出万象"), window, [window, &tray, &controller, restoreWindow] {
+            if (controller.busy() || controller.inspecting()) {
+                restoreWindow();
+                window->setProperty("workflowNotice", QStringLiteral("请先取消或等待当前任务结束再退出"));
+                return;
+            }
+            window->setProperty("closingFromTray", true);
+            if (window->close()) QCoreApplication::quit();
+            else restoreWindow();
+            window->setProperty("closingFromTray", false);
+        });
+        QObject::connect(&tray, &QSystemTrayIcon::activated, window, [restoreWindow](QSystemTrayIcon::ActivationReason reason) {
+            if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) restoreWindow();
+        });
+        QObject::connect(window, &QWindow::visibleChanged, &tray, [window, &tray, &controller](bool visible) {
+            if (!visible && !window->property("closingFromTray").toBool() && controller.keepInTray() &&
+                controller.flowRule().value("writable").toBool() && QSystemTrayIcon::isSystemTrayAvailable())
+                tray.show();
+            else tray.hide();
+        });
 #ifdef Q_OS_WIN
         window->setProperty("immersiveFrame", installWindowFrame(*window));
 #endif
@@ -1649,6 +1945,28 @@ int main(int argc, char **argv)
                 return;
             }
             auto *root = engine.rootObjects().constFirst();
+            if (verifyTray) {
+                auto *window = qobject_cast<QQuickWindow *>(root);
+                if (!QSystemTrayIcon::isSystemTrayAvailable() || !window) {
+                    qWarning("No Windows notification area in the current session.");
+                    app.exit(10);
+                    return;
+                }
+                controller.setKeepInTray(true);
+                window->close();
+                const bool hidden = waitForVerification([&] { return !window->isVisible() && tray.isVisible(); });
+                trayMenu.actions().first()->trigger();
+                const bool restored = window->isVisible() && !tray.isVisible();
+                if (hidden && restored) qInfo("System tray checks passed: close to tray and restore main window.");
+                app.exit(hidden && restored ? 0 : 10);
+                return;
+            }
+#ifdef Q_OS_WIN
+            if (verifyReadingSoak) {
+                app.exit(verifyPdfSoak(engine, root, controller) ? 0 : 9);
+                return;
+            }
+#endif
             if (verifyTaskQueue) {
                 app.exit(verifyQueue(controller) ? 0 : 7);
                 return;

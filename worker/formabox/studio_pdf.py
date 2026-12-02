@@ -115,23 +115,23 @@ def scan_rotations(params):
     return values
 
 
-def scan_pages(paths, selected=None):
+def scan_pages(paths, selected=None, *, page_limit=100):
     import pypdfium2 as pdfium
 
     count = 0
     for path in paths:
         if source_type(path) == 'image':
             count += 1
-            if count > 100:
-                raise ValueError('每批最多 100 页')
+            if count > page_limit:
+                raise ValueError(f'每批最多 {page_limit} 页')
             if selected is None or count == selected:
                 yield rgb_image(path, (2800, 2800)), path.name
         else:
             source = open_pdf(extended_path(path))
             start = count
             count += len(source.pages)
-            if count > 100:
-                raise ValueError('每批最多 100 页')
+            if count > page_limit:
+                raise ValueError(f'每批最多 {page_limit} 页')
             if selected is not None and not start < selected <= count:
                 continue
             with closing(pdfium.PdfDocument(str(extended_path(path)))) as document:
@@ -148,12 +148,12 @@ def scan_pages(paths, selected=None):
        param('rotations', '各页旋转记录', '{}', 'internal'),
        param('remove', '排除页码', '', 'internal')], maximum=100, engines=['pypdfium2', 'tesseract'],
       description='纠偏、去暗边，预览空白页后选择保留范围，再合成 PDF。')
-def clean_scans(ctx, inputs, params):
+def clean_scans(ctx, inputs, params, *, page_limit=100, ocr_layout=None):
     removed = set(pages(params['remove'], 100)) if str(params['remove']).strip() else set()
     rotations = scan_rotations(params)
     quality = integer(params, 'quality', 45, 95)
     writer = PdfWriter()
-    for index, (image, label) in enumerate(scan_pages(inputs)):
+    for index, (image, label) in enumerate(scan_pages(inputs, page_limit=page_limit)):
         ctx.tick(index, 0, label)
         with image:
             if index not in removed:
@@ -166,7 +166,7 @@ def clean_scans(ctx, inputs, params):
         return [save(writer, ctx, '整理扫描件.pdf')]
     source = save(writer, ctx, '待识别.pdf')
     try:
-        result = add_ocr(ctx, source, str(params['language']), '整理扫描件.pdf')
+        result = add_ocr(ctx, source, str(params['language']), '整理扫描件.pdf', layout=ocr_layout)
     finally:
         source.unlink()
     return [result]

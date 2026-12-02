@@ -283,15 +283,11 @@ private:
 };
 }
 
-int wmain(int argc, wchar_t **argv)
+int runInstallTransaction(const std::wstring &action, const fs::path &path, const std::wstring &version)
 {
     try {
-        if (argc != 4)
-            return 2;
-        Transaction transaction(fs::path(argv[2]).lexically_normal());
-        const std::wstring action(argv[1]);
+        Transaction transaction(path.lexically_normal());
         if (action == L"prepare") {
-            const std::wstring version(argv[3]);
             if (version.find_first_not_of(L"0123456789.") != std::wstring::npos)
                 return 2;
             std::string previousVersion;
@@ -315,3 +311,10 @@ int wmain(int argc, wchar_t **argv)
         return 1;
     }
 }
+
+#ifndef OMNORA_NATIVE_SETUP
+int wmain(int argc, wchar_t **argv)
+{
+    return argc == 4 ? runInstallTransaction(argv[1], fs::path(argv[2]), argv[3]) : 2;
+}
+#endif

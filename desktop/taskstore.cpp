@@ -226,7 +226,8 @@ bool TaskStore::write(const Record &record, bool inFlight, bool imported)
     auto request = record.request;
     request.remove("cancel");
     const bool retainRequest = !protectedRequest && !request.isEmpty() &&
-                               (inFlight || record.view.value("canRetry").toBool());
+                               (inFlight || record.view.value("canRetry").toBool() ||
+                                record.view.value("state") == QStringLiteral("待人工确认"));
     const auto view = snapshot(record.view, secrets);
     QSqlQuery query(m_database);
     query.prepare("INSERT INTO tasks(id, owner, snapshot, request) VALUES(?, ?, ?, ?) "
@@ -389,7 +390,9 @@ bool TaskStore::prune()
 {
     QSqlQuery query(m_database);
     return query.exec("DELETE FROM tasks WHERE owner IS NULL AND sequence NOT IN "
-                      "(SELECT sequence FROM tasks WHERE owner IS NULL ORDER BY sequence DESC LIMIT 100)") ||
+                      "(SELECT sequence FROM tasks WHERE owner IS NULL ORDER BY sequence DESC LIMIT 100) "
+                      "AND NOT EXISTS (SELECT 1 FROM task_events e WHERE e.sequence=(SELECT MAX(sequence) FROM task_events "
+                      "WHERE task_id=tasks.id) AND e.state='待人工确认')") ||
            fail(query.lastError().text());
 }
 

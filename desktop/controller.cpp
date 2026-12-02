@@ -103,6 +103,7 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
 Controller::~Controller(){
  for (auto &slot : workers) {
   slot.cancelDeadline.stop();
+  slot.progressTimer.stop();
   slot.worker.disconnect(this);
   slot.worker.stop();
  }
@@ -120,6 +121,13 @@ void Controller::attachWorker(WorkerSlot &slot)
  connect(&slot.worker, &QProcess::readyReadStandardError, this, [&slot] { slot.worker.readAllStandardError(); });
  connect(&slot.worker, &QProcess::finished, this,
          [this, &slot](int code, QProcess::ExitStatus status) { finalize(slot, code, status); });
+ slot.progressTimer.setSingleShot(true);
+ slot.progressTimer.setInterval(50);
+ connect(&slot.progressTimer, &QTimer::timeout, this, [this, &slot] {
+  const auto progress = std::exchange(slot.pendingProgress, {});
+  if (slot.index >= 0 && !progress.isEmpty())
+   update(slot.index, progress);
+ });
  slot.cancelDeadline.setSingleShot(true);
  connect(&slot.cancelDeadline, &QTimer::timeout, this, [&slot] {
   slot.cancelTimedOut = true;
@@ -150,24 +158,9 @@ void Controller::toggleWindowMaximized(QWindow *window)
 #endif
 }
 void Controller::setStatus(QString s){m_status=std::move(s);emit statusChanged();}
-void Controller::configure(QProcess &p, const QVariantMap *overrides){
- QString python=qEnvironmentVariable("FORMABOX_PYTHON"); if(python.isEmpty()){
-  const QString bundled=QDir(QCoreApplication::applicationDirPath()).filePath("python/python.exe");
-  const QString development=QDir(QCoreApplication::applicationDirPath()).filePath("../.venv/Scripts/python.exe");
-  if(QFileInfo::exists(bundled))python=bundled;
-  else if(QFileInfo::exists(development))python=QFileInfo(development).absoluteFilePath();
-  else {
-#ifdef Q_OS_WIN
-  python=QStandardPaths::findExecutable("python.exe");
-#else
-  python=QStandardPaths::findExecutable("python3");
-#endif
-  }}
- auto env=QProcessEnvironment::systemEnvironment();env.insert("PYTHONUTF8","1");env.insert("PYTHONSAFEPATH","1");
- QString root=qEnvironmentVariable("FORMABOX_WORKER_DIR");if(root.isEmpty())root=QDir(QCoreApplication::applicationDirPath()).filePath("worker");
- if(QFileInfo::exists(QDir(root).filePath("formabox"))){QString old=env.value("PYTHONPATH");env.insert("PYTHONPATH",root+(old.isEmpty()?QString():QString(QDir::listSeparator())+old));}
- engineRegistry.configure(env, overrides);
- p.setProcessEnvironment(env);p.setProgram(python);
+void Controller::configure(QProcess &process, const QVariantMap *overrides)
+{
+ configureWorkerProcess(process, engineRegistry, overrides);
 }
 void Controller::reload(){toolRegistry.reload();}
 QString Controller::localPath(const QUrl &url)const{return url.isLocalFile()?url.toLocalFile():QString();}
@@ -383,6 +376,7 @@ void Controller::clearWorkbench(const QString &kind) {
  previews.clearWorkbench(kind);
 }
 
+
 QString Controller::saveWorkbench(const QString &kind, const QString &output, int revision) {
  return recordPreviewExport(previews.saveWorkbench(kind, output, revision),
                             kind == "image" ? QStringLiteral("图片工作台") : QStringLiteral("PDF 阅读与批注"));
@@ -505,6 +499,26 @@ void Controller::previewGraph(const QVariantMap &workflow, const QVariantList &i
  inspection.start("preview-workflow", 45'000, request);
 }
 
+QString Controller::flowTemplate(const QString &name) const
+{
+ QFile source(QStringLiteral(":/flow_templates.json"));
+ if (!source.open(QIODevice::ReadOnly)) return {};
+ const auto data = QJsonDocument::fromJson(source.readAll()).object().value(name);
+ return data.isObject() ? QString::fromUtf8(QJsonDocument(data.toObject()).toJson(QJsonDocument::Compact)) : QString{};
+}
+
+bool Controller::keepInTray() const
+{
+ return QSettings().value(QStringLiteral("automation/keepInTray"), false).toBool();
+}
+
+void Controller::setKeepInTray(bool enabled)
+{
+ if (keepInTray() == enabled || !flowSchedule.settings().value("writable").toBool()) return;
+ QSettings().setValue(QStringLiteral("automation/keepInTray"), enabled);
+ emit keepInTrayChanged();
+}
+
 QString Controller::flowOutputRoot(const QString &taskId, QString *state) const
 {
  static const QRegularExpression idPattern("^[a-f0-9]{32}$");
@@ -561,6 +575,41 @@ bool Controller::revealFlowOutput(const QString &taskId, const QString &relative
  const QFileInfo item(QDir(directory).filePath(relative));
  return isTaskOutput(QFileInfo(directory), item) &&
         QDesktopServices::openUrl(QUrl::fromLocalFile(item.isDir() ? item.absoluteFilePath() : item.absolutePath()));
+}
+
+QString Controller::approveFlow(const QString &taskId, const QString &nodeId, const QString &token)
+{
+ const auto nodes = flowNodes(taskId);
+ for (int index = 0; index < m_jobs.size(); ++index) {
+  const auto job = m_jobs.at(index).toMap();
+  if (job.value("taskId") != taskId || job.value("state") != QStringLiteral("待人工确认") ||
+      !retryRequests.contains(index)) continue;
+  for (const auto &value : nodes) {
+   const auto node = value.toMap();
+   if (node.value("id") != nodeId || node.value("state") != "approval_required" || token.isEmpty() ||
+       node.value("review_token") != token) continue;
+   auto request = retryRequests.value(index);
+   request.insert("workflow_approval", QJsonObject{{"node", nodeId}, {"token", token}});
+   enqueue(request, job.value("title").toString(), index);
+   return m_jobs.at(index).toMap().value("state") != QStringLiteral("待人工确认") ? QString{}
+         : QStringLiteral("任务记录无法写入，批准尚未提交");
+  }
+ }
+ return QStringLiteral("确认状态已变化，请重新打开执行记录");
+}
+
+bool Controller::hasFlowReport(const QString &taskId) const
+{
+ const auto directory = flowOutputRoot(taskId);
+ if (directory.isEmpty() || QFileInfo(directory).fileName() != QStringLiteral("Omnora-") + taskId) return false;
+ const QFileInfo report(QDir(directory).filePath(QStringLiteral("工作流报告.json")));
+ return report.isFile() && isTaskOutput(QFileInfo(directory), report);
+}
+
+bool Controller::openFlowReport(const QString &taskId)
+{
+ return hasFlowReport(taskId) &&
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(flowOutputRoot(taskId)).filePath(QStringLiteral("工作流报告.json"))));
 }
 
 QString Controller::submitGraphJob(const QVariantMap &workflow, const QVariantList &inputs, const QString &output,
@@ -734,10 +783,14 @@ void Controller::processLine(WorkerSlot &slot, QByteArray line){
  }
  const auto event=object.value("event").toString();
  if(event=="progress"){
+  if (slot.cancelDeadline.isActive())
+   return;
   const auto total=object.value("total").toDouble();
   const auto progress=total>0?std::clamp(object.value("current").toDouble()/total,0.0,0.99):-1.0;
-  update(slot.index,{{"progress",progress},{"message",object.value("message").toString()}});
- }else if(event=="result"||((event=="error"||event=="cancelled")&&
+  slot.pendingProgress = {{"progress", progress}, {"message", object.value("message").toString()}};
+  if (!slot.progressTimer.isActive())
+   slot.progressTimer.start();
+ }else if(event=="result"||(event=="approval_required"&&slot.request.contains("workflow"))||((event=="error"||event=="cancelled")&&
           (!object.contains(WorkerProtocol::versionField)||!object.value("error_code").toString().isEmpty()))){
   slot.outcome=object;
  }else{
@@ -786,11 +839,25 @@ void Controller::finalize(WorkerSlot &slot, int code,QProcess::ExitStatus exitSt
      outputs.append(taskOutputRow(file, index < details.size() ? details.at(index).toObject().toVariantMap() : QVariantMap{}));
    }
    if(valid){
+    auto message = QStringLiteral("输出 %1 项").arg(files.size());
+    for (const auto &output : outputs) {
+     const auto item = output.toMap();
+     if (item.contains("scanSucceeded")) {
+      message = QStringLiteral("已入库 %1 份 · %2 份待重试")
+          .arg(item.value("scanSucceeded").toInt()).arg(item.value("scanFailures").toList().size());
+      break;
+     }
+    }
     finishJob(slot, {{"state","完成"},{"progress",1.0},{"directory",directory.absoluteFilePath()},
-               {"message",QStringLiteral("输出 %1 项").arg(files.size())},{"outputs",outputs}});
+               {"message",message},{"outputs",outputs}});
     return;
    }
    finishJob(slot, {{"state","失败"},{"message","工作进程返回的结果文件无效"},{"errorCode","invalid_output"}});
+   return;
+  }
+  if(event=="approval_required"&&code==4){
+   finishJob(slot, {{"state",QStringLiteral("待人工确认")},{"message",slot.outcome.value("message").toString()},
+              {"errorCode","approval_required"}});
    return;
   }
   if((event=="error"&&code==1)||(event=="cancelled"&&code==2)){
@@ -803,11 +870,16 @@ void Controller::finalize(WorkerSlot &slot, int code,QProcess::ExitStatus exitSt
 }
 void Controller::finishJob(WorkerSlot &slot, QVariantMap values){
  slot.cancelDeadline.stop();
+ slot.progressTimer.stop();
+ slot.pendingProgress.clear();
  auto request = std::exchange(slot.request, {});
  request.remove("cancel");
+ request.remove("workflow_approval");
  const bool canResume = resumable(request);
  const auto state = values.value("state").toString();
- if (!TaskStore::hasPassword(request) && (state == "失败" || (canResume && state == "已取消"))) {
+ if (state == QStringLiteral("待人工确认")) {
+  retryRequests.insert(slot.index, request);
+ } else if (!TaskStore::hasPassword(request) && (state == "失败" || (canResume && state == "已取消"))) {
   retryRequests.insert(slot.index, request);
   values.insert("canRetry",true);
   values.insert("canResume", canResume);
@@ -826,8 +898,10 @@ void Controller::cancel(int index) {
   QFile flag(slot.temp->filePath("cancel"));
   if (flag.open(QIODevice::WriteOnly)) {
    flag.close();
-   update(index, {{"message", "已请求取消，等待安全退出"}});
+   slot.progressTimer.stop();
+   slot.pendingProgress.clear();
    slot.cancelDeadline.start(5000);
+   update(index, {{"message", "已请求取消，等待安全退出"}});
   } else {
    setStatus(QStringLiteral("无法请求取消：") + flag.errorString());
   }
@@ -901,7 +975,7 @@ void Controller::loadHistory() {
   if (record.request.contains("workflow")) row.insert("graph", true);
   addTaskDisplayDetails(row, record.request);
   const bool retryable = !record.request.isEmpty() && !TaskStore::hasPassword(record.request);
-  row.insert("canRetry", retryable);
+  row.insert("canRetry", retryable && row.value("state") != QStringLiteral("待人工确认"));
   row.insert("canResume", retryable && resumable(record.request));
   if (retryable)
    retryRequests.insert(m_jobs.size(), record.request);

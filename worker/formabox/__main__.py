@@ -3,23 +3,21 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
-from .core import TOOLS, execute, Cancelled, find_executable
+from . import __version__
+from .core import TOOLS, execute, Cancelled, checked_path, find_executable, register_tools
 from .protocol import PROTOCOL_VERSION, InvalidRequest, diagnostic_type, emit, error_code, read_request, validate_request
-from . import imageops,pdfops,mediaops,fileops,textops,privacyops
-from . import studio_files, studio_images, studio_media, studio_pdf, studio_speech
-from . import pdfconversion, mediaworkbench, docworkbench
-from . import datatools, fileworkbench, privacystudio
-from . import advanced_documents, advanced_images, advanced_media, local_index
-from . import file_compare, image_models, organize, visual_documents
+from .workflow import ApprovalRequired
 
 def engine_availability():
+    from .textops import office_engine
+
     return {
         'Pillow': True,
         'pypdf': True,
         'pypdfium2': importlib.util.find_spec('pypdfium2') is not None,
         'ffmpeg': find_executable('ffmpeg') is not None,
         'tesseract': find_executable('tesseract') is not None,
-        'LibreOffice': textops.office_engine() is not None,
+        'LibreOffice': office_engine() is not None,
         'whisper-cli': find_executable('whisper-cli') is not None,
         'openpyxl': importlib.util.find_spec('openpyxl') is not None,
         'py7zr': importlib.util.find_spec('py7zr') is not None,
@@ -57,8 +55,16 @@ def command_request(args):
     if args.command == 'apply-workflow':
         with Path(args.file).open('rb') as source:
             request['workflow'] = read_request(source)
+        if args.task_id:
+            request['output_commit_id'] = args.task_id
+        if args.approve:
+            node, separator, token = args.approve.partition('=')
+            if not separator:
+                raise InvalidRequest('请用 节点编号=确认凭据 指定批准的节点')
+            request['workflow_approval'] = dict(node=node, token=token)
         return request
 
+    register_tools()
     if args.tool not in TOOLS:
         raise InvalidRequest('未知工具编号，可使用 list 查询')
     fields = {field['key']: field for field in TOOLS[args.tool][0]['params']}
@@ -78,6 +84,7 @@ def command_request(args):
 def main():
     sys.stdout.reconfigure(encoding='utf-8',errors='replace')
     parser=argparse.ArgumentParser()
+    parser.add_argument('--version', action='version', version=__version__)
     sub=parser.add_subparsers(dest='command',required=True)
     catalogue=sub.add_parser('list',help='列出可配置的工具')
     catalogue.add_argument('--check-engines',action='store_true',help='附上当前环境缺少的引擎')
@@ -93,18 +100,31 @@ def main():
     run=sub.add_parser('run',help='执行单个工具或工作流')
     run.add_argument('--request',required=True,help='JSON 请求路径，或 - 从 stdin 读取')
     describe = sub.add_parser('describe', help='查看一个工具的参数与输入要求')
-    describe.add_argument('tool', choices=sorted(TOOLS))
+    describe.add_argument('tool', metavar='TOOL')
     apply = sub.add_parser('apply', help='直接指定工具、输入和参数')
     apply.add_argument('tool')
     apply.add_argument('--param', action='append', default=[], metavar='KEY=VALUE')
     apply.add_argument('--params-stdin', action='store_true', help='从标准输入读取 JSON 参数对象')
     workflow = sub.add_parser('apply-workflow', help='用保存的图工作流处理文件')
     workflow.add_argument('file')
+    workflow.add_argument('--task-id', help='指定 32 位小写十六进制编号，可用相同编号续跑')
+    workflow.add_argument('--approve', metavar='NODE=TOKEN', help='批准已生成的指定节点产物')
+    status = sub.add_parser('status', help='查询输出目录里的工作流状态')
+    status.add_argument('-o', '--output', required=True)
+    status.add_argument('--task-id', required=True)
+    cancel = sub.add_parser('cancel', help='向使用 --cancel 启动的任务发送取消请求')
+    cancel.add_argument('marker', help='该任务的 --cancel 标记路径')
+    template = sub.add_parser('workflow-template', help='输出内置模板的 JSON')
+    template.add_argument('name', choices=('study', 'lecture', 'metadata', 'redaction'))
     for command in (apply, workflow):
         command.add_argument('-i', '--input', action='append', default=[], help='输入路径，可重复指定')
         command.add_argument('-o', '--output', required=True, help='输出目录')
         command.add_argument('--cancel', help='创建此标记文件可请求取消')
     args=parser.parse_args()
+    if args.command == 'workflow-template':
+        templates = json.loads(Path(__file__).with_name('flow_templates.json').read_text(encoding='utf-8'))
+        print(json.dumps(templates[args.name], ensure_ascii=False, indent=2))
+        return 0
     if args.command=='doctor':
         print(json.dumps(engine_availability(),ensure_ascii=False))
         return 0
@@ -122,7 +142,8 @@ def main():
                 from .pdfworkbench import preview_compression
                 result = preview_compression(request)
             elif args.command == 'preview-rename':
-                result = fileops.preview_rename(request)
+                from .fileops import preview_rename
+                result = preview_rename(request)
             elif args.command == 'preview-tool':
                 from .studio_preview import preview_tool
                 result = preview_tool(request)
@@ -134,6 +155,7 @@ def main():
                 result = read_pdf(request)
             elif args.command == 'preview-workflow':
                 from .flow_preview import preview_workflow
+                register_tools()
                 result = preview_workflow(request, engine_availability())
             else:
                 from .engines import check_engines
@@ -145,6 +167,7 @@ def main():
                               'error_code': error_code(error)}, ensure_ascii=False))
             return 1
     if args.command=='list':
+        register_tools()
         specs=[spec for spec,_ in TOOLS.values()]
         if args.check_engines:
             from .flow_preview import accepted_formats, output_format
@@ -155,10 +178,27 @@ def main():
         print(json.dumps(specs,ensure_ascii=False))
         return 0
     if args.command == 'describe':
+        register_tools()
+        if args.tool not in TOOLS:
+            describe.error(f'未知工具编号 {args.tool!r}，可使用 list 查询')
         print(json.dumps(TOOLS[args.tool][0], ensure_ascii=False, indent=2))
         return 0
     req=None
     try:
+        if args.command == 'status':
+            from .workflow import workflow_status
+            fields = workflow_status(checked_path(args.output, allow_missing=True), args.task_id)
+            emit('result', **fields)
+            return 3 if fields['state'] == 'unknown' else 0
+        if args.command == 'cancel':
+            marker = checked_path(args.marker, allow_missing=True)
+            if marker.exists() and (not marker.is_file() or marker.stat().st_size != 0):
+                raise InvalidRequest('取消标记位置已有其他文件')
+            if not marker.exists():
+                with marker.open('xb'):
+                    pass
+            emit('result', state='cancel_requested', marker=str(marker))
+            return 0
         if args.command != 'run':
             req = command_request(args)
         elif args.request == '-':
@@ -168,6 +208,9 @@ def main():
                 req = read_request(source)
         emit('result',**execute(req))
         return 0
+    except ApprovalRequired as error:
+        emit('approval_required', message=str(error))
+        return 4
     except Cancelled as error:
         emit('cancelled',message=str(error),error_code='cancelled')
         return 2

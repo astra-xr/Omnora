@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from .core import param, tool, truth
 from .docworkbench import epub_read
-from .pdfconversion import WORD, word_paragraph, write_word, write_word_package
+from .pdfconversion import WORD, word_paragraph, word_table, write_word, write_word_package
 from .privacystudio import SENSITIVE_NUMBERS
 from .textops import office_export
 
@@ -79,21 +79,7 @@ def sheet_to_word(ctx, inputs, params):
                 rows.append(text)
             if rows:
                 word_paragraph(body, sheet.title)
-                table = XML.SubElement(body, tag + 'tbl')
-                properties = XML.SubElement(table, tag + 'tblPr')
-                XML.SubElement(properties, tag + 'tblW', {tag + 'w': '0', tag + 'type': 'auto'})
-                borders = XML.SubElement(properties, tag + 'tblBorders')
-                for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
-                    XML.SubElement(borders, tag + edge, {tag + 'val': 'single', tag + 'sz': '4'})
-                grid = XML.SubElement(table, tag + 'tblGrid')
-                columns = max(map(len, rows))
-                for _ in range(columns):
-                    XML.SubElement(grid, tag + 'gridCol', {tag + 'w': str(9200 // columns)})
-                for values in rows:
-                    ctx.check()
-                    row = XML.SubElement(table, tag + 'tr')
-                    for value in values:
-                        word_paragraph(XML.SubElement(row, tag + 'tc'), value)
+                word_table(ctx, body, rows)
         if not cells:
             raise ValueError('工作簿没有可导出的单元格')
     finally:

@@ -266,14 +266,18 @@ def invoke(id,inputs,params,ctx):
                 raise RuntimeError('无效输出')
     return results
 
-def execute(req,progress=emit):
-    from . import imageops,pdfops,mediaops,fileops,textops,privacyops # register
-    from . import advanced_documents, advanced_images, advanced_media, local_index
-    from . import file_compare, image_models, organize, visual_documents
+def register_tools():
+    from . import imageops, pdfops, mediaops, fileops, textops, privacyops
     from . import studio_files, studio_images, studio_media, studio_pdf, studio_speech
     from . import pdfconversion, mediaworkbench, docworkbench
     from . import datatools, fileworkbench, privacystudio
+    from . import advanced_documents, advanced_images, advanced_media, local_index
+    from . import file_compare, image_models, organize, visual_documents
+    from . import scan_library
+
+def execute(req,progress=emit):
     validate_request(req)
+    register_tools()
     requested_tool = req.get('tool')
     spec = TOOLS.get(requested_tool) if isinstance(requested_tool, str) else None
     if not isinstance(req.get('inputs'), list) or (
@@ -297,17 +301,20 @@ def execute(req,progress=emit):
                          for item in (steps if steps is not None else [req])):
         raise InvalidRequest('含密码的任务不能写入提交回执')
     if 'workflow' in req:
-        from .workflow import normalize_workflow, run_workflow
+        from .workflow import normalize_approval, normalize_workflow, run_workflow
         graph = normalize_workflow(req['workflow'])
+        approval = normalize_approval(req.get('workflow_approval'), graph, commit_id)
     inputs=[checked_path(x) for x in req['inputs']]
     output=extended_path(checked_path(req.get('output'),allow_missing=True))
     job=commit_id or uuid.uuid4().hex[:12]; final=output/f'Omnora-{job}'
     if any(p.is_dir() and display_path(output).is_relative_to(display_path(p)) for p in inputs): raise ValueError('输出目录不能位于输入文件夹内部')
     output.mkdir(parents=True,exist_ok=True)
     if 'workflow' in req:
-        return run_workflow(graph, inputs, output, cancel, progress, commit_id or uuid.uuid4().hex)
+        return run_workflow(graph, inputs, output, cancel, progress, commit_id or uuid.uuid4().hex, approval)
     if req.get('tool') == 'folder.batch':
-        return studio_files.run_folder_batch(Context(output, cancel, progress), inputs, req.get('params', {}))
+        from .studio_files import run_folder_batch
+
+        return run_folder_batch(Context(output, cancel, progress), inputs, req.get('params', {}))
     if final.exists():
         raise FileExistsError(str(final))
     staging=Path(tempfile.mkdtemp(prefix='.formabox-',dir=output))

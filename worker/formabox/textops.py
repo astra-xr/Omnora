@@ -163,9 +163,24 @@ def office_export(ctx, inputs, target_format, timeout=300):
     for i,f in enumerate(inputs):
         ctx.tick(i,len(inputs),f.name)
         with office_workspace() as root:
-            profile=(root/'profile').as_uri(); target=root/'out'; target.mkdir()
-            ctx.run([engine,'-env:UserInstallation='+profile,'--headless','--convert-to',target_format,'--outdir',str(target),str(f)],timeout=timeout)
-            result=target/(f.stem+'.'+target_format)
+            profile = root / 'profile'
+            user = profile / 'user'
+            user.mkdir(parents=True)
+            (user / 'registrymodifications.xcu').write_text('''<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry">
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting">
+  <prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>
+  <prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>
+  <prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop>
+ </item>
+</oor:items>''', encoding='utf-8')
+            source = root / ('document' + f.suffix.lower())
+            copy_file(ctx, f, source)
+            target = root / 'out'
+            target.mkdir()
+            ctx.run([engine, '-env:UserInstallation=' + profile.as_uri(), '--headless', '--norestore',
+                     '--convert-to', target_format, '--outdir', target, source], timeout=timeout)
+            result = target / (source.stem + '.' + target_format)
             if not result.exists() or not result.stat().st_size:
                 raise EngineFailed(f'LibreOffice 未生成 {target_format.upper()}')
             dest=ctx.path(f'{i+1:04d}-{f.stem}.{target_format}'); copy_file(ctx,result,dest); out.append(dest)

@@ -34,6 +34,7 @@ class Controller final : public QObject {
  Q_PROPERTY(QVariantList engineOptions READ engineOptions CONSTANT)
  Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
  Q_PROPERTY(QString activeProject READ activeProject NOTIFY projectsChanged)
+ Q_PROPERTY(bool keepInTray READ keepInTray WRITE setKeepInTray NOTIFY keepInTrayChanged)
 public:
  explicit Controller(const QString &taskDirectory, QObject *parent=nullptr);
  ~Controller() override;
@@ -92,9 +93,15 @@ public:
  Q_INVOKABLE QVariantMap flowRule() const { return flowSchedule.settings(); }
  Q_INVOKABLE QString configureFlow(const QVariantMap &configuration);
  Q_INVOKABLE QString flowRuleAction(const QString &id, const QString &operation);
+ Q_INVOKABLE QString flowTemplate(const QString &name) const;
+ bool keepInTray() const;
+ void setKeepInTray(bool enabled);
  Q_INVOKABLE void previewGraph(const QVariantMap &workflow, const QVariantList &inputs);
  Q_INVOKABLE QVariantList flowNodes(const QString &taskId) const;
+ Q_INVOKABLE QString approveFlow(const QString &taskId, const QString &nodeId, const QString &token);
  Q_INVOKABLE bool revealFlowOutput(const QString &taskId, const QString &relative);
+ Q_INVOKABLE bool hasFlowReport(const QString &taskId) const;
+ Q_INVOKABLE bool openFlowReport(const QString &taskId);
  Q_INVOKABLE void cancel(int index);
  Q_INVOKABLE void pauseQueued(int index, bool paused);
  Q_INVOKABLE void retry(int index);
@@ -110,6 +117,7 @@ signals:
  void presetsChanged();
  void favoritesChanged();
  void projectsChanged();
+ void keepInTrayChanged();
  void studioPreviewReady(QVariantMap preview, QString error);
  void flowPreviewReady(QVariantMap result, QString error);
  void imageWorkbenchReady(int revision, QVariantMap preview, QString error);
@@ -123,7 +131,9 @@ private:
  struct WorkerSlot {
   WorkerProcess worker;
   QTimer cancelDeadline;
+  QTimer progressTimer;
   QJsonObject request, outcome;
+  QVariantMap pendingProgress;
   QByteArray buffer;
   QString protocolError;
   std::unique_ptr<QTemporaryDir> temp;

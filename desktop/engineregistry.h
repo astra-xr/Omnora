@@ -19,3 +19,6 @@ private:
     QVariantMap m_bundledPaths;
     bool m_hasBundledEngines = true;
 };
+
+class QProcess;
+void configureWorkerProcess(QProcess &process, const EngineRegistry &registry, const QVariantMap *overrides = nullptr);

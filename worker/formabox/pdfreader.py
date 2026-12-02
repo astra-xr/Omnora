@@ -7,9 +7,6 @@ import math
 
 import pypdfium2 as pdfium
 from pypdfium2 import raw
-from pypdf import PdfReader, PdfWriter
-from pypdf.annotations import Highlight, Rectangle, Text
-from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, TextStringObject
 
 from .core import checked_path, extended_path
 
@@ -144,6 +141,9 @@ def selection(document, request):
 
 
 def native_annotation(page, item):
+    from pypdf.annotations import Highlight, Rectangle, Text
+    from pypdf.generic import ArrayObject, FloatObject, NameObject
+
     if not isinstance(item, dict):
         raise ValueError('批注格式无效')
     kind, rect, comment = item.get('kind'), item.get('rect'), item.get('text', '')
@@ -174,6 +174,8 @@ def native_annotation(page, item):
 
 
 def edit_existing_annotations(writer, edits):
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
+
     removed = {}
     visited = set()
     for change in edits:
@@ -212,6 +214,8 @@ def edit_existing_annotations(writer, edits):
 
 
 def annotated_copy(document, source, request, output):
+    from pypdf import PdfReader, PdfWriter
+
     additions, bookmarks = request.get('annotations'), request.get('bookmarks')
     existing = request.get('existing_edits', [])
     if not isinstance(additions, list) or len(additions) > 400:

@@ -4,11 +4,11 @@ import csv
 from contextlib import closing
 from pathlib import Path
 import re
+from statistics import median
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as XML
 from zipfile import ZipFile, ZIP_DEFLATED
 
-import pypdfium2 as pdfium
 from PIL import ImageOps
 
 from .core import choice, extended_path, integer, param, report, tool
@@ -61,6 +61,8 @@ OCR_OPTIONS = [param('pages', '页码范围（空为全部）', ''), param('lang
 @tool('pdf.ocr_layout', 'PDF', '扫描 PDF 版面 OCR', OCR_OPTIONS, maximum=1, engines=['pypdfium2', 'tesseract'],
       description='导出逐词文本、位置、行号及置信度。布局 3 自动，4 单列，6 单块，11 稀疏文字。')
 def ocr_layout(ctx, inputs, params):
+    import pypdfium2 as pdfium
+
     from .core import truth
 
     source = extended_path(inputs[0])
@@ -105,9 +107,87 @@ def write_word(ctx, path, groups):
         ctx.check()
         if index:
             word_paragraph(body, page_break=True)
-        for line in text.splitlines() or ['']:
-            word_paragraph(body, line)
+        if isinstance(text, str):
+            for line in text.splitlines() or ['']:
+                word_paragraph(body, line)
+        else:
+            for block in text:
+                if isinstance(block, str):
+                    word_paragraph(body, block)
+                else:
+                    word_table(ctx, body, block)
     write_word_package(path, root)
+
+
+def word_table(ctx, body, rows):
+    tag = f'{{{WORD}}}'
+    table = XML.SubElement(body, tag + 'tbl')
+    properties = XML.SubElement(table, tag + 'tblPr')
+    XML.SubElement(properties, tag + 'tblW', {tag + 'w': '0', tag + 'type': 'auto'})
+    borders = XML.SubElement(properties, tag + 'tblBorders')
+    for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+        XML.SubElement(borders, tag + edge, {tag + 'val': 'single', tag + 'sz': '4'})
+    grid = XML.SubElement(table, tag + 'tblGrid')
+    columns = max(map(len, rows))
+    for _ in range(columns):
+        XML.SubElement(grid, tag + 'gridCol', {tag + 'w': str(9200 // columns)})
+    for values in rows:
+        ctx.check()
+        row = XML.SubElement(table, tag + 'tr')
+        for value in values:
+            word_paragraph(XML.SubElement(row, tag + 'tc'), value)
+
+
+def table_layout(ctx, layer):
+    count = layer.count_chars()
+    if not 0 < count <= 10_000:
+        return None
+    glyphs = []
+    for index in range(count):
+        if index % 128 == 0:
+            ctx.check()
+        char = layer.get_text_range(index, 1)
+        if not char or char.isspace():
+            continue
+        left, bottom, right, top = layer.get_charbox(index)
+        if right > left and top > bottom:
+            glyphs.append((left, (top + bottom) / 2, right, char, top - bottom))
+    if not glyphs:
+        return None
+    size = median(glyph[4] for glyph in glyphs)
+    lines = []
+    for glyph in sorted(glyphs, key=lambda item: -item[1]):
+        if not lines or lines[-1][0][1] - glyph[1] > max(2, size * .55):
+            lines.append([])
+        lines[-1].append(glyph)
+    rows = []
+    for line in lines:
+        cells = []
+        right = 0
+        for x, _, end, char, _ in sorted(line, key=lambda item: item[0]):
+            gap = x - right
+            if not cells or gap > max(18, size * 2.4):
+                cells.append([x, char])
+            else:
+                cells[-1][1] += (' ' if gap > max(1.5, size * .28) else '') + char
+            right = end
+        rows.append(cells)
+    blocks = []
+    index = 0
+    while index < len(rows):
+        first = rows[index]
+        stop = index + 1
+        if 2 <= len(first) <= 12:
+            while stop < len(rows) and len(rows[stop]) == len(first) and all(
+                    abs(a[0] - b[0]) <= max(5, size * .6) for a, b in zip(first, rows[stop])):
+                stop += 1
+        if stop - index >= 3:
+            blocks.append([[cell[1] for cell in line] for line in rows[index:stop]])
+            index = stop
+        else:
+            blocks.append('    '.join(cell[1] for cell in first))
+            index += 1
+    return blocks if any(isinstance(block, list) for block in blocks) else None
 
 
 def write_word_package(path, root, *, jpeg=False):
@@ -128,14 +208,19 @@ def write_word_package(path, root, *, jpeg=False):
 
 @tool('pdf.docx', 'PDF', 'PDF 转可编辑 Word',
       [param('pages', '页码范围（空为全部）', ''), param('ocr', '识别无文字层页面', 'false', 'bool'),
+       param('tables', '尝试重建对齐文字表格', 'false', 'bool'),
        param('language', 'OCR 语言', 'chi_sim+eng')], maximum=8, engines=['pypdfium2'],
-      description='提取文字并按源页分页生成 DOCX，可启用扫描 OCR。复杂版式、图片和表格需另行排版。')
+      description='提取正文、按源页分页，可选扫描 OCR 或尝试重建原生文字表格。复杂公式、多栏、图片和扫描表格需另行排版。')
 def pdf_word(ctx, inputs, params):
     from itertools import groupby
+
+    import pypdfium2 as pdfium
+
     from .core import truth
 
     outputs = []
     use_ocr = truth(params['ocr'])
+    use_tables = truth(params['tables'])
     language = str(params['language'])
     engine = None
     for index, raw in enumerate(inputs, 1):
@@ -150,6 +235,7 @@ def pdf_word(ctx, inputs, params):
                 ctx.tick(index-1 + step / len(selected), len(inputs), f'{path.name} · 第 {page_number+1} 页')
                 with closing(document[page_number]) as page, closing(page.get_textpage()) as textpage:
                     text = textpage.get_text_bounded().strip()
+                    layout = table_layout(ctx, textpage) if text and use_tables else None
                     if not text and use_ocr:
                         if engine is None:
                             engine = ocr_engine(ctx, language)
@@ -159,7 +245,7 @@ def pdf_word(ctx, inputs, params):
                 length += len(text)
                 if length > 1_000_000:
                     raise ValueError('提取结果过长，请缩小页码范围')
-                groups.append(text)
+                groups.append(layout or text)
         if not length:
             raise ValueError(f'{path.name}: 没有可转换的文字，请启用扫描 OCR')
         output = ctx.path(f'{index:04d}-{path.stem}.docx')
@@ -169,6 +255,8 @@ def pdf_word(ctx, inputs, params):
 
 
 def labeled_pdf_lines(ctx, path):
+    import pypdfium2 as pdfium
+
     open_pdf(path)
     count = 0
     with closing(pdfium.PdfDocument(str(path))) as document:

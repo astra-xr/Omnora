@@ -178,7 +178,10 @@ def preview_workflow(request, available):
         if len(incoming) > 4096:
             raise InvalidRequest('预演节点的输入组合超过 4096 项')
         messages, next_items, predicted = [], [], []
-        if node['kind'] == 'filter':
+        if node['kind'] == 'approval':
+            next_items = [PreviewItem(item.source, item.suffix, item.stage, True) for item in incoming]
+            messages.append('实际产物需要批准后才能继续')
+        elif node['kind'] == 'filter':
             for item in incoming:
                 keep = matches(node, item.suffix, item.source if item.stage == 'input' else None, cache)
                 if keep is not False:

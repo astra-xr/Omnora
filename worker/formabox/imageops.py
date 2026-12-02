@@ -183,8 +183,10 @@ def run_tesseract(ctx, engine, *args, **options):
     return ctx.run([engine, *args], **options)
 
 
-def recognize_png(ctx, engine, image, result, lang, *, pdf=False):
+def recognize_png(ctx, engine, image, result, lang, *, pdf=False, layout=None):
     args = ['stdin', 'stdout', '-l', lang]
+    if layout is not None:
+        args += ['--psm', str(layout)]
     if pdf:
         args += ['--dpi', '240', '-c', 'textonly_pdf=1', '-c', 'tessedit_create_pdf=1',
                  '-c', 'tessedit_create_txt=0']

@@ -3,7 +3,7 @@ from contextlib import closing
 from hashlib import sha256
 import json
 
-from .core import Context, TOOLS, checked_path, extended_path, integer, invoke, number
+from .core import Context, TOOLS, checked_path, extended_path, integer, invoke, number, register_tools
 from .imageops import load, save_png
 from .studio_files import archive_revision, archive_rows, batch_plan
 from .studio_media import detect_silence, probe, supported_encoders, video_still
@@ -30,6 +30,7 @@ def preview_tool(request):
                'file.index_search', 'file.organize', 'file.compare_versions'}
     if not isinstance(tool, str) or tool not in allowed:
         raise ValueError('此工具没有交互预览')
+    register_tools()
     values = request.get('inputs')
     spec = TOOLS[tool][0]
     if (not isinstance(values, list) or len(values) < spec['minimum'] or

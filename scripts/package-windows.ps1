@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$Python,
     [Parameter(Mandatory, ParameterSetName = 'Compile')][string]$MakeNsis,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][switch]$PrepareOnly,
+    [Parameter(Mandatory, ParameterSetName = 'Native')][switch]$LocalNative,
     [Parameter(Mandatory)][string]$QtPrefix,
     [string]$OutputDirectory = 'build/installers',
     [string]$CompilerRuntime,
@@ -120,9 +121,14 @@ try {
         Write-Host "Prepared $script"
         return
     }
-    & $MakeNsis /INPUTCHARSET UTF8 /WX "/DSETUP_EXE=$setup" "/DFORMABOX_VERSION=$version" "/DPAYLOAD=$payload" "/DUNINSTALL_LIST=$uninstallList" "/DFORMABOX_ICON=$icon" "/DTRANSACTION_EXE=$transaction" $installerScript
+    if ($LocalNative) {
+        $stub = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'installer/Release/OmnoraNativeSetup.exe')).Path
+        & $Python (Join-Path $recipe 'wrap-setup.py') $stub $payload $setup
+    } else {
+        & $MakeNsis /INPUTCHARSET UTF8 /WX "/DSETUP_EXE=$setup" "/DFORMABOX_VERSION=$version" "/DPAYLOAD=$payload" "/DUNINSTALL_LIST=$uninstallList" "/DFORMABOX_ICON=$icon" "/DTRANSACTION_EXE=$transaction" $installerScript
+    }
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $setup -PathType Leaf)) {
-        throw 'NSIS installer compilation failed'
+        throw 'Installer creation failed'
     }
     $digest = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     "$digest  $([IO.Path]::GetFileName($setup))" | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii

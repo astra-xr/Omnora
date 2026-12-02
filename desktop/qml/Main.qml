@@ -69,7 +69,7 @@ ApplicationWindow {
                                         "file.dedupe_collection", "file.inspect_asset", "privacy.assist",
                                         "file.index_search", "file.organize", "file.compare_versions"]
     readonly property var workspaces: ({
-        pdf: {name: "PDF 转换与 OCR", tools: ["pdf.docx", "pdf.table_xlsx", "pdf.ocr", "pdf.ocr_layout", "pdf.clean_scan",
+        pdf: {name: "PDF 转换与 OCR", tools: ["pdf.docx", "pdf.scan_library", "pdf.table_xlsx", "pdf.ocr", "pdf.ocr_layout", "pdf.clean_scan",
             "pdf.visual_docx", "pdf.text_compare", "pdf.compare", "pdf.render", "pdf.text", "pdf.from_images"]},
         video: {name: "视频工作台", tools: ["video.timeline", "video.convert", "video.target_size", "video.trim",
             "video.frames", "video.contact_sheet", "video.gif", "video.remux", "subtitle.extract", "subtitle.embed",
@@ -255,14 +255,17 @@ ApplicationWindow {
 
     function addUrls(urls) {
         const paths = inputs.slice()
+        const known = new Set(paths)
         let accepted = false
         for (let url of urls) {
             const path = backend.localPath(url)
             if (!path)
                 continue
             accepted = true
-            if (!paths.includes(path))
+            if (!known.has(path)) {
+                known.add(path)
                 paths.push(path)
+            }
         }
         if (paths.length !== inputs.length)
             inputs = paths
@@ -311,7 +314,7 @@ ApplicationWindow {
         else if (suffixes.every(suffix => workbenchImages.includes(suffix)))
             ids = ["image.compress", "pdf.from_images", "image.ocr", "image.id_photo", "image.region_ocr", "image.denoise", "image.tiff_pages"]
         else if (suffixes.every(suffix => suffix === "pdf"))
-            ids = ["pdf.compose", "pdf.compress_target", "pdf.text", "pdf.number", "pdf.watermark", "pdf.crop", "pdf.clean_scan", "pdf.compare",
+            ids = ["pdf.scan_library", "pdf.compose", "pdf.compress_target", "pdf.text", "pdf.number", "pdf.watermark", "pdf.crop", "pdf.clean_scan", "pdf.compare",
                    "pdf.docx", "pdf.ocr_layout", "pdf.text_compare"]
         else if (suffixes.every(suffix => suffix === "pdf" || workbenchImages.includes(suffix)))
             ids = ["pdf.compose"]
@@ -604,6 +607,10 @@ ApplicationWindow {
         objectName: "taskResults"
         controller: backend
         onResultFilesChosen: function(paths) { root.inputs = paths }
+        onScanSearchRequested: path => studioPreview.show({id: "file.index_search", label: "搜索扫描资料"},
+            [path], {query: "", scope: "content", suffix: "pdf", limit: 100}, output.text)
+        onScanRetryRequested: (report, paths) => backend.submit("pdf.scan_library", [report],
+            {retry_paths: JSON.stringify(paths)}, output.text)
     }
     TaskHistory { id: taskHistory; objectName: "taskHistory"; controller: backend }
     SurfaceDialog {
@@ -723,10 +730,14 @@ ApplicationWindow {
         }
     }
 
+    property bool closingFromTray: false
     onClosing: function(close) {
         if (pdfReader.visible && pdfReader.dirty) {
             close.accepted = false
             pdfReader.leave()
+        } else if (trayAvailable && backend.keepInTray && !closingFromTray && backend.flowRule().writable) {
+            close.accepted = false
+            root.hide()
         } else if (backend.busy || backend.inspecting) {
             close.accepted = false
             root.workflowNotice = "请先取消或等待当前任务结束再关闭"

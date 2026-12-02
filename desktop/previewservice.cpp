@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QSaveFile>
+#include <QTimer>
 #include <utility>
 
 namespace {
@@ -183,13 +184,19 @@ void PreviewService::previewReader(const QVariantMap &request)
 
 void PreviewService::clearWorkbench(const QString &kind)
 {
+    const auto retire = [this](std::unique_ptr<QTemporaryDir> cache) {
+        // An asynchronous QML image decode may still hold a preview file open.
+        if (cache)
+            QTimer::singleShot(250, this,
+                [cache = std::shared_ptr<QTemporaryDir>(std::move(cache))]() mutable { cache.reset(); });
+    };
     if (kind == "image") {
         if (m_inspection.command() == "preview-image-workbench") {
             m_discardPending = true;
             m_inspection.cancel();
             return;
         }
-        m_image.reset();
+        retire(std::move(m_image));
         m_imageResult.clear();
         m_imageRevision = -1;
     } else if (kind == "reader") {
@@ -198,7 +205,7 @@ void PreviewService::clearWorkbench(const QString &kind)
             m_inspection.cancel();
             return;
         }
-        m_reader.reset();
+        retire(std::move(m_reader));
         m_readerCache.clear();
         m_readerSize = 0;
     }
