@@ -4,6 +4,8 @@ Windows 桌面通过 `WorkerProcess` 启动任务、工具清单和检查进程�
 
 Windows 安装器把新文件暂存到同卷目录，写入安装事务记录后逐项备份并切换受管理文件，通过启动探测才提交安装。失败时读取记录恢复，意外中断后再次运行安装向导可以处理未提交事务。应用设置与任务库继续使用原有位置。
 
+公开 Windows 安装包使用 NSIS。可选的本地原生安装器复用安装事务，并通过 Windows Shell 在当前用户的开始菜单、桌面与「发送到」创建快捷方式。升级时使用指向同一应用且参数匹配的现有快捷方式，检测到同名冲突时回滚文件。卸载按清单删除受管理文件，并清理指向本次安装的快捷方式。
+
 Desktop (Qt/C++20 + QML) → Qt QProcess → worker (Python) → mature libraries / external engines.
 
 Qt 通过 `python -m formabox list` 获得 JSON 数组工具规格，规格含 id、分类、标题、参数列表、输入数量上下限、说明及依赖。0 代表输入数量不限。规格参数默认值主要为字符串；worker 独立验证、拒绝未知参数。
@@ -22,7 +24,9 @@ Qt 通过 `python -m formabox list` 获得 JSON 数组工具规格，规格含 i
 
 2.1.0 可用 `python -m formabox describe image.animation` 查询单项参数，使用 `python -m formabox apply image.animation -i input.gif -o output --param format=webp` 直接执行工具。`apply-workflow graph.json -i input.gif -o output` 运行保存的图工作流。输入选项可重复指定。敏感参数通过 `--params-stdin` 接收 UTF-8 JSON 对象。执行仍使用同一事务和 JSONL 事件格式。
 
-`run` 的 stdout 是 UTF-8 JSONL，每条消息含 `event` 和 `protocol_version`。可先发送 `progress`（`current`、`total`、`message`），最后发送且只发送一条 `result`、`error` 或 `cancelled`。成功消息包含 `directory` 和 `files`，进程退出码为 0。失败消息保留 `message` 和诊断字段 `type`，退出码为 1。取消消息保留 `message`，退出码为 2。失败和取消消息另有稳定的 `error_code`。进度目前通常按文件计数，单个长任务可能长时间不变化。预览与引擎诊断返回单个 JSON 对象，保留 `result` 或 `error`，增加 `protocol_version`，整体失败时增加 `error_code`。引擎诊断中的各引擎继续用对应项的 `ok` 表示状态。
+`run` 的 stdout 是 UTF-8 JSONL，每条消息含 `event` 和 `protocol_version`。可先发送 `progress`（`current`、`total`、`message`）。每次执行只能发送一条终止事件，普通任务为 `result`、`error` 或 `cancelled`。成功消息包含 `directory` 和 `files`，进程退出码为 0。失败消息保留 `message` 和诊断字段 `type`，退出码为 1。取消消息保留 `message`，退出码为 2。失败和取消消息另有稳定的 `error_code`。进度目前通常按文件计数，单个长任务可能长时间不变化。预览与引擎诊断返回单个 JSON 对象，保留 `result` 或 `error`，增加 `protocol_version`，整体失败时增加 `error_code`。引擎诊断中的各引擎继续用对应项的 `ok` 表示状态。
+
+工作流到达人工审阅节点时，终止事件为 `approval_required`，进程以 4 退出。桌面保留续跑请求与原任务编号，批准绑定到节点和当前产物摘要。产物变化时需重新审阅。具体操作见[工作流使用说明](WORKFLOWS.md#人工确认与脱敏审阅)。
 
 自动调用应读取 `error_code`。`invalid_request` 表示无法解析请求或缺少请求结构，`unsupported_protocol` 表示协议版本错误，`invalid_argument` 表示工具或参数无效。`file_not_found`、`permission_denied`、`file_conflict` 和 `io_error` 区分文件系统问题。`missing_dependency`、`engine_failed` 和 `timeout` 区分依赖缺失、外部程序失败和超时。`cancelled` 表示取消，`task_failed` 用作其他失败。桌面将错误码保存到对应任务，并会单独报告无效消息、进程启动或输出验证错误。
 
@@ -33,6 +37,8 @@ Qt 通过 `python -m formabox list` 获得 JSON 数组工具规格，规格含 i
 2.0.0 的图工作流在协议版本 1 中新增独立的 `workflow` 请求字段。节点可从输入文件或多个上游接收产物，支持按后缀包含或排除。图在创建输出目录前做结构和无环验证。运行时以任务 ID 锁定同一输出目录，将每个成功处理单元连同校验记录原子提交到恢复目录。重试校验源文件、图定义和已保存产物。末端产物验证后整目录改名，供原有保存回执和历史恢复流程读取。细节见[工作流使用说明](WORKFLOWS.md)。
 
 桌面触发器使用独立的规则文件和跨窗口锁。触发时先保存输入列表和预分配的任务 ID，再写入任务队列。若在这两次写入间重启，会以原 ID 查找已有任务，避免重复提交。执行仍由现有队列调度。
+
+收到 Windows `PBT_APMRESUMEAUTOMATIC` 通知时，桌面重置监听文件的稳定期，并按原任务 ID 复检尚未入队的挂起批次。实机休眠期间的转换进程和队列状态单独验收。[实机验收步骤](maintenance/NEXT.md#实机休眠唤醒验收)
 
 普通桌面 worker 任务在使用绝对输出路径且不含密码时，以任务 ID 作为输出编号。worker 在暂存目录写入仅含相对产物路径和元数据的提交回执，随整个目录改名。若进程在提交后、SQLite 记账前退出，恢复时校验任务 ID、路径、文件类型和大小，写回完成事件和产物记录，再清理内部回执。仅停留在暂存目录的结果不视为已提交。同一任务使用相同的输出编号，重试遇到已存在的目标时不覆盖。文件夹批处理沿用逐文件续跑，PDF 工作台直接保存沿用原有原子写入。
 
@@ -50,4 +56,4 @@ PDF 页码、水印与裁边沿用独立任务和工作流协议。每批最多 
 
 桌面端收到 `result` 后等待进程以状态码 0 退出，再检查实际产物。成功状态、完成事件和有序产物记录在同一个 SQLite 事务中提交。产物关联到该次执行的完成事件，与初次尝试或重试的编号一致，并保留文件路径、类型、完成时大小和压缩目标。数据库升级时从旧任务快照迁移结果。重启后结果页从产物记录恢复列表，打开或复用前检查路径，文件大小变化时会提示。清除历史只清除记录。失败的非密码任务可在重启后手动重试。工作流文件使用原子写入。
 
-Python worker 集成文件处理库和外部引擎。Qt/C++ 桌面端已在 Windows 上构建并验证，可通过安装包运行。后续可逐步用 libvips/qpdf/C++ worker 替换热点，保持工具接口与协议，不能从零重写编解码器。孤立暂存文件治理、进程树管理、原生硬件加速和插件信任边界均在后续。
+Python worker 集成文件处理库和外部引擎。Qt/C++ 桌面端已在 Windows 上构建并验证，可通过安装包运行。后续可逐步用 libvips/qpdf/C++ worker 替换热点，保持工具接口与协议。遗留暂存文件清理、运行中任务恢复和插件信任边界仍需完善。

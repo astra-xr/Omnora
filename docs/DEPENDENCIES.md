@@ -22,6 +22,8 @@ Windows 发布流程为完整安装包准备 FFmpeg、Tesseract 及中英语言�
 
 可用 `-PrepareOnly` 代替 `-MakeNsis` 来保留待打包目录、卸载清单和对应的 `-Full-Setup.nsi`，再用 NSIS 编译该脚本。
 
+GitHub Actions 发布构建使用 Python 3.13 和 `runtime-requirements.txt` 的固定版本。本地可用 `-LocalNative` 生成原生安装器，随包运行时取自指定的 Python 环境。准备本地构建时应记录实际随包版本。[本地安装器构建与测试](maintenance/HANDOFF.md#本机-x64-安装器)
+
 `scripts/stage-windows-engines.ps1` 固定构建输入、核对下载校验值和许可证。FFmpeg 使用经 SHA-256 验证的 BtbN 8.1.2 Windows 构建，其对应的两个源码包随 Release 提供。Tesseract 通过固定 vcpkg 提交静态构建，Release 同时提供源码和构建步骤。LibreOffice 使用官方 26.8.3.1 Windows MSI 解出的原版运行时，保留许可资料。[LibreOffice 对应源码](https://mirrors.ibiblio.org/libreoffice/src/26.8.3/)
 
 PyMuPDF 尚未引入。PDF 高级编辑可评估 qpdf、PDFium 等方案。

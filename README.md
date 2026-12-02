@@ -4,7 +4,7 @@
 
 **万象 2.2.2 · Windows x64**。支持 64 位 Windows 10（1809 及以上）和 Windows 11。
 
-[最新公开版](https://github.com/astra-xr/Omnora/releases/latest) · [2.2.2 验收记录](docs/TESTING.md)
+[v2.2.2 Release](https://github.com/astra-xr/Omnora/releases/tag/v2.2.2) · [2.2.2 验收记录](docs/TESTING.md)
 
 ## 2.2.2 更新内容
 
@@ -40,7 +40,7 @@
 | 任务队列 | 哈希、格式识别及轻量文本任务最多同时运行两个，其余任务独占执行。等待中的任务可暂停排队和继续。 |
 | 本地图片处理 | 提供矩形引导抠图、FSRCNN 两倍超分，以及将按毫秒命名的字幕图片转为 SRT。超分的公开模型可勾选下载，校验后离线运行。 |
 
-本地构建共 **122 项工具**。功能边界和验收记录见[路线图](ROADMAP.md)及[版本状态](docs/maintenance/STATUS.md)。
+2.2.2 共 **122 项工具**。功能边界和验收记录见[路线图](ROADMAP.md)及[版本状态](docs/maintenance/STATUS.md)。
 
 ## 主要功能
 
@@ -55,7 +55,7 @@
 
 ## 下载安装
 
-1. 前往 [GitHub 最新 Release](https://github.com/astra-xr/Omnora/releases/latest)，下载文件名以 `-Windows-x64-Full-Setup.exe` 结尾的安装包和对应的 `.sha256` 文件。
+1. 下载 [v2.2.2 Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v2.2.2/Omnora-2.2.2-Windows-x64-Full-Setup.exe) 和对应的 [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v2.2.2/Omnora-2.2.2-Windows-x64-Full-Setup.exe.sha256)。
 2. 关闭正在运行的万象，再运行中文安装向导。升级时沿用当前安装目录，设置、预设和任务历史继续保存在原位置。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。
 3. 安装完成后，从桌面或开始菜单打开「万象」。卸载入口在 Windows「设置 → 应用」。
 

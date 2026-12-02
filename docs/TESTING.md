@@ -33,7 +33,13 @@ $previous = 'build/installers-2.2.1/Omnora-2.2.1-Windows-x64-Full-Setup.exe'
 
 `--verify-runtime` 中 Windows 恢复消息回归通过。`powercfg /a` 显示本机支持 S0 低功耗待机和休眠，`powercfg /waketimers` 要求提升权限。当前远程会话无可靠的唤醒及重连验证条件，真实休眠未执行。OCR 隔离专项的宿主回环连接在建立对照组时被环境拒绝，AppContainer 专项未跑完。实机步骤见[下一步](maintenance/NEXT.md)。
 
-GitHub 发布准备时，解析 Windows 发布工作流 YAML 与升级脚本 PowerShell 语法，核对发布任务依赖构建和升级两个验收任务。升级矩阵增加上一公开版本 2.1.1，输入安装包的 SHA-256 已与 GitHub Release 附件摘要核对。工具清单为 122 项，项目许可证及随包第三方声明均在。
+GitHub 发布准备时，解析 Windows 发布工作流 YAML 与升级脚本 PowerShell 语法，核对发布任务依赖构建和升级两个验收任务。升级矩阵增加上一公开版本 2.1.1，输入安装包的 SHA-256 已与 GitHub Release 附件摘要核对。工具清单为 122 项，并核对了项目许可证及随包第三方声明。
+
+GitHub Actions 在 Windows Server 2022 构建 NSIS 完整安装包。后端回归 123 项通过，安装态实跑 121 项通过、0 项失败，HEIC 因缺少可选组件跳过。验证了应用注册、已安装程序启动、「发送到」快捷方式和快捷操作、随包引擎、OCR AppContainer 隔离及卸载。实机验收按对应环境单独记录。[Windows 安装包验证](https://github.com/astra-xr/Omnora/actions/runs/46808669474/job/143213030093) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/46808669544)
+
+从 0.9.0、0.9.3、0.9.4、1.0.0、1.1.0 和 2.1.1 升级到 2.2.2 的六组 CI 测试均通过，验证了锁定文件回滚、旧版恢复启动、解锁重试、保留历史库和设置夹具，以及卸载保留用户文件。[发布流水线](https://github.com/astra-xr/Omnora/actions/runs/46808669474) · [2.1.1 升级日志](https://github.com/astra-xr/Omnora/actions/runs/46808669474/job/143227203110)
+
+发布任务校验安装包 SHA-256 后完成上传。GitHub 确认 `v2.2.2` 为最新公开正式版，标签对应提交 `45a1e59`。正式安装包附件摘要为 `4d479fe713fef2401283ee8804a3facc5fd21d771189e0f460169dc2f9dd6836`。[v2.2.2 Release](https://github.com/astra-xr/Omnora/releases/tag/v2.2.2)
 
 ## 2.2.1 · PDF 阅读器内存复核
 
