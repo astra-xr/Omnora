@@ -24,7 +24,7 @@
 
 ## GitHub 发布记录
 
-**3.0.0 Windows x64** 汇总本地资料库、FTS5、OCR 与原音定位及声明式插件 API 1。版本附件由 Windows 发布工作流按验收结果生成。三项实机与完整工作流验收留待考试结束后进行。[v3.0.0 Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.0) · [Windows 发布工作流](https://github.com/astra-xr/Omnora/actions/workflows/release-windows.yml)
+**2026-12-03 · 3.0.0 Windows x64 已发布。** 标签对应 `cd57052`，附完整安装包、SHA-256、引擎对应源码和 Whisper 模型。发布工作流通过 137 项后端回归、安装和卸载、内置引擎与隔离检查，以及包括 2.2.2 在内的七组升级回滚。常规 CI 通过。干净 Windows 普通用户安装升级、实机休眠唤醒和完整「学习资料归档」留待考试结束后验收。[v3.0.0 Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.0) · [发布验收](https://github.com/astra-xr/Omnora/actions/runs/47113617820) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/47113618147)
 
 **2026-12-02 · 2.2.2 Windows x64 已发布。** 发布标签指向 `45a1e59`，包含完整安装包、SHA-256、FFmpeg 和 Tesseract 对应源码及 Whisper 模型。Windows 发布流程完成安装态验证，121 项工具通过，HEIC 缺可选组件。六组旧版升级回滚及常规 CI 均通过。干净 Windows 的普通用户实操和真实休眠唤醒仍待实机验收。[v2.2.2 Release](https://github.com/astra-xr/Omnora/releases/tag/v2.2.2) · [发布验收](https://github.com/astra-xr/Omnora/actions/runs/46808669474) · [下一步](NEXT.md)
 

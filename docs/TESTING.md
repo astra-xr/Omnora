@@ -1,5 +1,9 @@
 # 实际测试记录
 
+## 3.0.0 · GitHub Windows 发布验收
+
+2026-12-03 从 `cd57052` 发布 Windows x64 完整安装包。发布工作流的 Python 3.13 后端回归通过 137 项，验证了安装注册、快捷方式、随包引擎、OCR AppContainer、插件 LPAC 探针和卸载。安装态工具实跑 121 项通过、0 项失败。HEIC 缺可选组件，跳过 1 项。七组既有版本升级回滚全部通过，包含从 2.2.2 升级。常规 CI 的 Windows、Ubuntu worker、桌面和 OCR 隔离任务通过。安装包 SHA-256 与发布校验文件相符后公开。此前三项现场及完整工作流验收仍按原安排暂缓。[发布工作流](https://github.com/astra-xr/Omnora/actions/runs/47113617820) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/47113618147) · [安装包及校验文件](https://github.com/astra-xr/Omnora/releases/tag/v3.0.0)
+
 ## 3.0.0 · 资料库定位 OCR 与转写原件
 
 2026-12-03 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。离线执行 `scripts/build-windows.ps1 -TestOnly`。沙箱基线 134 项通过、1 项因 NTFS 硬链接权限跳过。本机复跑新增用例后的测试，得到 `137 passed in 81.43s`，0 失败、0 跳过。新增用例覆盖复用原有 FTS 缓存后返回多段字幕起止时间、中文短词、隔离搜索范围、失效原件和无效字幕的普通文本回退。
