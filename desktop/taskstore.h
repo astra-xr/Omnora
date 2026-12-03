@@ -20,6 +20,7 @@ public:
 
     static QString newId();
     static bool hasPassword(const QJsonObject &request);
+    static QVariantMap redactedView(const QVariantMap &view, const QJsonObject &request);
 
     bool available() const { return m_ready; }
     QString error() const { return m_error; }

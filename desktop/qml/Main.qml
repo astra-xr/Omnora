@@ -59,6 +59,7 @@ ApplicationWindow {
         {id: "tasks", label: "任务中心", category: "操作", glyph: "tasks", kind: "navigation"},
         {id: "flow", label: "文件自动化工作流", category: "操作", glyph: "grid", kind: "navigation"},
         {id: "presets", label: "常用预设", category: "操作", glyph: "star", kind: "navigation"},
+        {id: "extensions", label: "本地插件", category: "操作", glyph: "grid", kind: "navigation"},
         {id: "settings", label: "设置", category: "操作", glyph: "settings", kind: "navigation"}
     ], backend.tools.map(tool => ({
         id: tool.id, label: tool.label, category: tool.category, glyph: iconFor(tool.id), kind: "tool", tool
@@ -219,6 +220,7 @@ ApplicationWindow {
         } else if (entry.id === "tasks") showTasks()
         else if (entry.id === "flow") flowEditor.show(inputs, output.text)
         else if (entry.id === "presets") presetManager.open()
+        else if (entry.id === "extensions") extensionManager.show(inputs, output.text)
         else showSettings("appearance")
     }
 
@@ -596,6 +598,14 @@ ApplicationWindow {
         objectName: "projectWorkbench"
         controller: backend
         onInputsActivated: paths => root.inputs = paths
+        onPdfPageRequested: (path, page) => {
+            pdfReader.open()
+            pdfReader.openDocumentAt(path, page)
+        }
+        onAudioRangeRequested: (path, start, end, track) => {
+            studioPreview.show({id: "audio.timeline", label: "转写命中原音"}, [path],
+                               {start: start, end: end, track: track}, output.text, true)
+        }
         onPreviewRequested: path => {
             projectWorkbench.close()
             studioPreview.show({id: "file.inspect_asset", label: "项目文件预览"}, [path], {}, output.text)
@@ -693,6 +703,12 @@ ApplicationWindow {
     }
 
     FlowEditor { id: flowEditor; controller: backend }
+    ExtensionManager {
+        id: extensionManager
+        objectName: "extensionManager"
+        controller: backend
+        onSubmitted: root.showTasks()
+    }
     AppearanceSettings {
         id: appearanceSettings
         objectName: "appearanceSettings"
@@ -776,6 +792,7 @@ ApplicationWindow {
                          !pdfReader.visible && !pdfWorkbench.visible && !presetManager.visible && !renamePreview.visible &&
                          !studioPreview.visible && !favorites.visible && !taskResults.visible && !taskHistory.visible &&
                          !commandPalette.visible && !appearanceSettings.visible && !clearHistoryPrompt.visible && !flowEditor.visible &&
+                         !extensionManager.visible &&
                          !(engineSettings.item && engineSettings.item.visible)
                 RowLayout {
                     id: brand
@@ -978,6 +995,7 @@ ApplicationWindow {
                         visible: !backend.hasBundledEngines
                         onClicked: root.showMissingEngines()
                     }
+                    Navigator { glyph: "grid"; label: "本地插件"; onClicked: extensionManager.show(root.inputs, output.text) }
                     Navigator { glyph: "settings"; label: "设置"; onClicked: root.showSettings("appearance") }
                 }
             }

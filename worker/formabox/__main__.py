@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from . import __version__
@@ -97,6 +98,8 @@ def main():
     sub.add_parser('preview-image-workbench', help='编辑图片并生成可直接导出的预览')
     sub.add_parser('preview-pdf-reader', help='读取 PDF、搜索或生成带批注的副本')
     sub.add_parser('preview-workflow', help='检查文件和工作流连线，不生成产物')
+    sub.add_parser('search-project', help='搜索项目文件正文，从 stdin 读取请求')
+    sub.add_parser('search-library-files', help='按文件名、路径和扩展名检索资料库文件，从 stdin 读取请求')
     run=sub.add_parser('run',help='执行单个工具或工作流')
     run.add_argument('--request',required=True,help='JSON 请求路径，或 - 从 stdin 读取')
     describe = sub.add_parser('describe', help='查看一个工具的参数与输入要求')
@@ -129,7 +132,7 @@ def main():
         print(json.dumps(engine_availability(),ensure_ascii=False))
         return 0
     if args.command in ('check-engines', 'preview-pdf', 'preview-pdf-compression', 'preview-rename', 'preview-tool',
-                        'preview-image-workbench', 'preview-pdf-reader', 'preview-workflow'):
+                        'preview-image-workbench', 'preview-pdf-reader', 'preview-workflow', 'search-project', 'search-library-files'):
         request = None
         try:
             if args.command != 'check-engines':
@@ -157,6 +160,13 @@ def main():
                 from .flow_preview import preview_workflow
                 register_tools()
                 result = preview_workflow(request, engine_availability())
+            elif args.command == 'search-project':
+                from .local_index import search_project
+                result = search_project(request, index_path=os.environ.get('FORMABOX_PROJECT_INDEX'),
+                                        library_index_path=os.environ.get('FORMABOX_LIBRARY_INDEX') if 'libraryId' in request else None)
+            elif args.command == 'search-library-files':
+                from .local_index import search_library_files
+                result = search_library_files(request)
             else:
                 from .engines import check_engines
                 result = check_engines()

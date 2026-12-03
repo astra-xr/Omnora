@@ -109,6 +109,8 @@ def scan_library(ctx, inputs, params):
     total_text = 0
     total_bytes = 0
     documents = plan['documents']
+    from .core import record_search_origin, search_origin
+
     with new_index(index, version=3) as database:
         for position, entry in enumerate(documents, 1):
             source = entry['source']
@@ -118,6 +120,7 @@ def scan_library(ctx, inputs, params):
             try:
                 expected_pages = None
                 checksum = None
+                origin = None
                 if entry['output'] is not None:
                     previous = checked_path(str(parent / filename))
                     if not previous.is_file() or previous.stat().st_size > MAX_PDF_SIZE:
@@ -127,6 +130,8 @@ def scan_library(ctx, inputs, params):
                     if checksum != entry['sha256']:
                         raise ValueError('历史副本已变化，请在下一次重试中重新处理原件')
                 elif parent is None or os.path.normcase(source) in retrying:
+                    original = checked_path(source)
+                    origin = search_origin(original, 'pdf')
                     def progress(event, current, total, message):
                         fraction = current / total if total > 0 else 0
                         ctx.tick(position - 1 + fraction, len(documents), f'{Path(source).name} · {message}')
@@ -166,6 +171,8 @@ def scan_library(ctx, inputs, params):
             documents[position - 1] = dict(source=source, output=filename, sha256=checksum,
                                            pages=count, searchable_pages=len(passages))
             ctx.result_details[target] = dict(pages=count, searchable_pages=len(passages))
+            if origin is not None:
+                record_search_origin(ctx, target, original, origin)
             total_text += size
             total_bytes += used_bytes
             copies.append(target)

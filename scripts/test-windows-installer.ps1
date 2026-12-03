@@ -53,6 +53,7 @@ try {
     }
     if ($ExpectBundledEngines) {
         ./scripts/test-windows-ocr-sandbox.ps1 -Sandbox (Join-Path $target 'OmnoraOcrSandbox.exe')
+        Invoke-CheckedProcess (Join-Path $target 'OmnoraExtensionIsolation.exe') '--verify'
         $json = & $python -X utf8 -B -m formabox check-engines
         if ($LASTEXITCODE) { throw 'Installed engine diagnostics failed' }
         $checks = ($json | ConvertFrom-Json).result

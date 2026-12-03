@@ -158,10 +158,16 @@ def compress_target(ctx, inputs, params):
       engines=['pypdfium2', 'tesseract'],
       description='保留原页外观，为没有可提取文字的页面添加可搜索的文字层。')
 def searchable_pdf(ctx, inputs, params):
+    from .core import record_search_origin, search_origin
     from .pdfprocessing import add_ocr
 
-    return [add_ocr(ctx, path, str(params['language']), f'{index:04d}-{path.stem}-searchable.pdf')
-            for index, path in enumerate(inputs, 1)]
+    outputs = []
+    for index, source in enumerate(inputs, 1):
+        origin = search_origin(source, 'pdf')
+        output = add_ocr(ctx, source, str(params['language']), f'{index:04d}-{source.stem}-searchable.pdf')
+        record_search_origin(ctx, output, source, origin)
+        outputs.append(output)
+    return outputs
 
 
 _PAGE_RANGE = param('pages', '页码范围（空=全部）', '')

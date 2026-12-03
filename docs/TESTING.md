@@ -1,5 +1,141 @@
 # 实际测试记录
 
+## 3.0.0 · 资料库定位 OCR 与转写原件
+
+2026-12-03 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。离线执行 `scripts/build-windows.ps1 -TestOnly`。沙箱基线 134 项通过、1 项因 NTFS 硬链接权限跳过。本机复跑新增用例后的测试，得到 `137 passed in 81.43s`，0 失败、0 跳过。新增用例覆盖复用原有 FTS 缓存后返回多段字幕起止时间、中文短词、隔离搜索范围、失效原件和无效字幕的普通文本回退。
+
+用纯图像的两页扫描 PDF 和已有 JFK 测试音频运行 `python -m formabox run --request -`，处理引擎分别为 Tesseract 和本机 Whisper。OCR 产物命中第 2 页，转写 SRT 命中提供起止时间。后者生成的字幕结束端超出该短录音的实际长度，原音预览按 FFmpeg 读出的媒体时长收窄。原始输出见 `.dev/verify-300-library-origins/ocr-origin.jsonl`、`ocr-hits.json`、`speech-origin.jsonl` 和 `speech-hits.json`。
+
+另以真实 Tesseract 运行 `image.ocr` 和 `pdf.scan_library`，核对输出里记录的来源类型、路径及大小。结果分别见同目录的 `image.ocr.jsonl`、`pdf.scan_library.jsonl`。
+
+沿用 592 份混合基准文件，并加入同一批测试生成的 OCR PDF 和转写 SRT，共 594 份。三轮首次索引、重复搜索、OCR 搜索及转写搜索的中位耗时分别为 2809.1、934.3、873.3 和 927.9 毫秒，暖索引复用 594 份。缩小至 296 个成员后，恢复完整范围时复用 296 份。完整范围索引大小为 8,085,504 字节，原始结果见 `.dev/verify-300-library-origins/origin-benchmark.json`。
+
+运行 `cmake --build build/windows-3.0.0-library-index-extensions --config Release --parallel 3`，再用 `cmake --install build/windows-3.0.0-library-index-extensions --config Release --prefix build/Omnora-3.0.0-library-origins-local` 暂存。桌面验收使用 `FORMABOX_VERIFY_ORIGIN_SCAN`、`FORMABOX_VERIFY_ORIGIN_AUDIO` 选择实际扫描和录音样本，并用已有离线模型运行转写。首轮 `--verify-runtime` 返回 3。录音预览请求携带多余的界面字段，worker 按参数规则拒绝预览。修正为界面内部状态后重新构建。首轮输出保存在 `first-runtime.log`。
+
+修正后，暂存版的 `--verify-install`、`--verify-runtime`、`--verify-queue` 和 `--verify-tray` 均返回 0。桌面测试将真正的扫描 OCR PDF 和转写 SRT 从任务产物加入同一个资料库。实际验证了阅读器打开原件第 2 页、原件重新定位、改写后的来源拒绝及产物预览，并在原始音频工作台核对起止时间。专项输出见 `staged-verify-runtime.log`。
+
+覆盖本地桌面程序及七个 worker 模块，八个文件的 SHA-256 与暂存版一致。桌面 EXE 摘要为 `61A889905F9CB777E3669BC202130BA6CDFABB25D5D1E2C8FDB3DBC6AC1E9AF5`。旧文件备份至 `.dev/verify-300-library-origins/deploy-backup-20261203-204712/`。从根目录启动器以相同样本复跑四项桌面自检，退出码均为 0，CLI 返回版本 `3.0.0`。干净 Windows 安装升级、实机休眠唤醒及完整「学习资料归档」仍按用户安排留待考试结束后验收。
+
+## 3.0.0 · 文件检索范围与 Windows 插件权限隔离
+
+2026-12-03 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。执行 `scripts/build-windows.ps1 -TestOnly`。沙箱基线为 133 项通过、1 项因 NTFS 硬链接权限跳过。在本机离线运行新增范围用例后的同一命令，得到 `135 passed in 81.27s`，0 失败、0 跳过。原始输出见 `.dev/verify-300-search-isolation/baseline.log` 和 `windows-testonly.log`。
+
+范围用例验证零字节、一侧留空、上下界相等、反向范围、超出 64 位上限的数字和非法日期。Windows 本地跨午夜样本验证结束日最后的亚秒时间与次日零点进入各自日期。桌面自检从「查找文件」填写范围，按标签、来源和扩展名组合搜索，再打开命中的同名文件。输出包含 `Library metadata ranges passed`。
+
+生成两组共 592 份测试文件，其中 480 份 TXT、64 份 DOCX、48 份两页 PDF。每轮使用新的 SQLite 文件，连续执行直接搜索、首次建立索引、重复搜索、缩小到 296 份后搜索、恢复完整范围后搜索。三轮均核对了 32 个完整范围命中、PDF 页码和缩小范围后的 16 个命中。下表是三轮中位数，计时从 worker 搜索入口开始，系统磁盘缓存未清空。单库缓存约 7.71 MiB，原始结果见 `.dev/verify-300-search-isolation/index-benchmark.json`。复跑时把 `OMNORA_RANGE_BENCH_ROOT` 指向新建空目录，从项目虚拟环境运行同目录的 `benchmark-library-index.py`。
+
+| 搜索场景 | 中位耗时 | 复用份数 |
+| --- | ---: | ---: |
+| 直接读取 | 3,580.2 ms | 0 / 592 |
+| 首次建索引 | 3,117.2 ms | 0 / 592 |
+| 重复搜索 | 928.4 ms | 592 / 592 |
+| 缩小范围 | 537.4 ms | 296 / 296 |
+| 恢复完整范围 | 1,943.9 ms | 296 / 592 |
+
+隔离探针命令为 `OmnoraExtensionIsolation.exe --verify`。沙箱内的控制进程无法建立回环基线，返回 WSAEACCES。在本机运行时，复用启动器作为子进程的初版能创建 LPAC，但初始化失败并返回 `0xC0000142`。拆分为最小 Win32 子程序后，零能力令牌可完成文件和子进程检查，Winsock 初始化仍返回 `10107`。仅授予 `registryRead` 后，探针能实际尝试连接已验证可用的回环监听并被拒绝。正式原型在启动前核对令牌只包含该项能力和预期容器 SID。暂存探针验证了只读输入句柄、只追加输出句柄、未授权文件拒绝、子进程拒绝和回环拒绝。原始输出见 `.dev/verify-300-search-isolation/staged-isolation.log`。
+
+使用 `cmake --build build/windows-3.0.0-library-index-extensions --config Release --parallel 3` 构建，再用 `cmake --install build/windows-3.0.0-library-index-extensions --config Release --prefix build/Omnora-3.0.0-search-isolation-local` 暂存。桌面自检 `--verify-install`、`--verify-runtime`、`--verify-queue`、`--verify-tray` 均返回 0。最后重编探针并复核桌面 EXE 的 SHA-256 未变化。最终暂存隔离检查返回 0，直接启动探针子程序返回 10，导入表只有 KERNEL32。最终隔离日志见 `final-staged-isolation.log`。
+
+覆盖本地桌面程序、`local_index.py` 和两份隔离 EXE。四个文件的 SHA-256 与暂存版一致，桌面 EXE 的 SHA-256 为 `1BB10B252DD9A219E2D8CFC59C3BA1CD1BE7ECF6B8C7B18FADAE5DBB69C6BFA5`。覆盖前的文件已备份至 `.dev/verify-300-search-isolation/deploy-backup-20261203-200109/`。覆盖后的根目录启动器四项自检及 `dist/OmnoraExtensionIsolation.exe --verify` 均返回 0，命令行版本为 `3.0.0`。干净 Windows 安装升级、实机休眠唤醒及完整「学习资料归档」待用户考试结束后验收。
+
+## 3.0.0 · 资料库 FTS5 索引和声明式插件
+
+2026-12-03 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。运行 `scripts/build-windows.ps1 -TestOnly`。沙箱基线为 132 项通过、1 项因 NTFS 硬链接权限跳过。包含资料库 FTS5 新用例的本机离线复测为 `134 passed in 81.56s`，0 失败、0 跳过。原始输出位于 `.dev/verify-300-library-index-extensions/baseline.log` 和 `windows-testonly.log`。
+
+新增后端测试对照首次提取、命中缓存及直接搜索，核对中文短词、带引号的字面查询、Unicode 大小写折叠及文件修改后的重提取。还直接查询 SQLite FTS5 表，验证范围缩小和空范围时清理过期词条。可单独运行 `python -m pytest -q tests/test_library_index.py`。
+
+使用 Ninja Release 全量配置 `build/windows-3.0.0-library-index-extensions`，执行 `cmake --build build/windows-3.0.0-library-index-extensions --config Release --parallel 3`，再用 `cmake --install build/windows-3.0.0-library-index-extensions --config Release --prefix build/Omnora-3.0.0-library-index-extensions-local` 暂存。
+
+首轮暂存运行自检返回 3。插件工作流已完成，自检按普通任务的根路径找统计报告而失败。改为从任务产物记录取已提交的报告路径，并校验任务标题中的插件版本，再重新编译和验收。首轮日志保存在 `.dev/verify-300-library-index-extensions/first-runtime.log`。
+
+单独使用示例清单和 `python -m formabox run --request -` 运行两步工作流。统计报告显示清理结果有 2 行，原件字节一致。原始 worker 事件位于 `.dev/verify-300-library-index-extensions/sample-plugin/worker-events.jsonl`。
+
+修正后在暂存版运行 `--verify-install`、`--verify-runtime`、`--verify-queue` 和 `--verify-tray`，退出码均为 0。资料库桌面验收验证开启索引、首次提取、二次复用、按来源和标签限定后的 PDF 第 2 页命中、重建和关闭。插件桌面验收用独立清单验证 API 不兼容、额外权限、非法参数及未开放工具均被拒绝。正常清单默认禁用，启用并重新进入后可运行。实际成果为清理后的统计，任务历史显示插件名称、版本和产物。禁用和卸载后无法重新提交，原件及已有产物仍可读取。专项输出见 `.dev/verify-300-library-index-extensions/staged-verify-runtime.log`。
+
+覆盖本地桌面程序及四个 worker 模块。五个文件的 SHA-256 与暂存版一致，桌面 EXE 的 SHA-256 为 `2B651C4239A113F3848CB4B0A5E216ED622474A4B23F49D847D67E8EF86CBC75`。旧文件备份于 `.dev/verify-300-library-index-extensions/deploy-backup-20261203-192527/`。从根目录启动器复跑四项自检均返回 0，`dist/omnora-cli.exe --version` 返回 `3.0.0`。干净 Windows 普通用户安装升级、实机休眠唤醒和完整「学习资料归档」仍待环境具备后验收。
+
+## 3.0.0 · 资料库文件名、路径和扩展名检索
+
+2026-12-03 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。基线执行 `scripts/build-windows.ps1 -TestOnly`，沙箱内 129 项通过，1 项因 NTFS 拒绝创建硬链接而跳过。新增用例后在本机离线执行同一命令，得到 `133 passed in 110.62s`，0 失败、0 跳过。两次输出见 `.dev/verify-300-library-metadata/baseline.log` 和 `windows-testonly.log`。
+
+新增的 3 项后端用例覆盖了同名文件、重叠目录引用、中文路径、两种路径分隔符、大小写混合的扩展名、无扩展名、无匹配和非法输入。测试在检索期间拦截打开文件内容的调用，并核对结果里的大小及修改时间。还验证了失效引用、100 项命中上限和遍历上限。可单独运行 `python -m pytest -q tests/test_library_file_search.py`。
+
+运行 `cmake --build build/windows-3.0.0-library-search --config Release --parallel 3`，再用 `cmake --install build/windows-3.0.0-library-search --config Release --prefix build/Omnora-3.0.0-library-metadata-local` 暂存编译产物和 worker。暂存 EXE 的 `--verify-install`、`--verify-runtime`、`--verify-queue` 和 `--verify-tray` 均返回 0。
+
+桌面自检从「查找文件」入口运行真实检索。在甲库用两个目录下的同名讲义验证路径筛选，逐项核对无扩展名和查无结果，并确认预览打开乙目录的原件。结合标签及「项目输入」筛选后只返回该来源的成员。项目原件重新定位后，旧路径不再命中，新路径可查询。移出成员后旧结果无法预览。切到乙库只返回该库登记的同名文件。输入为空时搜索按钮禁用。原有正文搜索与 PDF 跳页自检也通过。日志见 `.dev/verify-300-library-metadata/staged-verify-runtime.log`。
+
+将 `dist/Omnora.exe` 和随包 worker 的 `formabox/__main__.py`、`formabox/local_index.py` 一起覆盖到本地，三个文件的 SHA-256 均与暂存版一致。桌面 EXE 的 SHA-256 为 `EA8A8590169669460D8F5E010FEFE4A96A1FABEB2CD0A6EDD5F267BB0823361D`。旧文件备份于 `.dev/verify-300-library-metadata/deploy-backup-20261203-163713/`。通过根目录启动器复跑四项自检，均返回 0。`dist/omnora-cli.exe --version` 返回 `3.0.0`。干净 Windows 普通用户安装升级、实机休眠唤醒和完整「学习资料归档」工作流仍待环境具备后验收。
+
+## 3.0.0 · 资料库正文搜索与 PDF 跳页
+
+2026-12-03 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。离线执行 `scripts/build-windows.ps1 -TestOnly`。沙箱内 129 项通过，1 项因 NTFS 拒绝创建硬链接而跳过。在本机 Windows 环境复跑得到 `130 passed in 113.04s`，0 失败、0 跳过。两次原始输出分别在 `.dev/verify-300-library-search/testonly.log` 和 `windows-testonly.log`。
+
+在独立的 Ninja Release 目录运行 `cmake --build build/windows-3.0.0-library-search --config Release --parallel 3`，再执行 `cmake --install build/windows-3.0.0-library-search --config Release --prefix build/Omnora-3.0.0-library-search-local`。本轮构建和桌面自检的日志集中在 `.dev/verify-300-library-search/`。
+
+使用暂存版运行 `--verify-install`、`--verify-runtime`、`--verify-queue`、`--verify-tray`，四项退出码均为 0。桌面自检在甲库添加文本和两页 PDF，在乙库加入含 Markdown 的目录，三份原件包含同一关键词。甲库搜到两项，同标签叠加「项目输入」后只剩 PDF，点击命中后核对了阅读器的源路径和当前页（第 2 页）。乙库只搜到自己的 Markdown，预览指向该文件。
+
+移动 PDF 后仍能搜索其余成员，并能看到失效引用。重新定位后在新路径命中。改写文本后，旧命中无法打开，新关键词能找到新正文。分别在搜索途中、结果返回后移出成员，验证旧结果被丢弃或阻止打开。无匹配成员时搜索入口禁用。另用真实哈希任务生成报告，修改该产物后再次检索，结果列出被跳过的报告及两个有效原件。切换筛选后，旧命中列表和搜索框均已清空。专项输出见 `staged-verify-runtime.log`。
+
+覆盖本地 `dist/Omnora.exe` 后，从根目录 `Omnora.exe` 再次运行相同四项自检，退出码依次为 0、0、0、0。`dist/omnora-cli.exe --version` 返回 `3.0.0`。暂存版与部署版桌面程序的 SHA-256 同为 `F80E203B288707617DD1767D8FFDEB5B3E6F3D9CAB9E4A0B62653FFBF01FCFE0`。旧程序保存在 `.dev/verify-300-library-search/deploy-backup-20261203-111748/`。干净 Windows 普通用户安装升级、实机休眠唤醒和完整「学习资料归档」工作流仍待环境具备后验收。
+
+## 3.0.0 · 资料库成员标签与来源筛选
+
+2026-12-03 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。离线运行 `scripts/build-windows.ps1 -TestOnly`，沙箱内 129 项通过，1 项因创建 NTFS 硬链接时返回 WinError 5 而跳过。随后在本机 Windows 环境复跑，同一套后端测试 **130 项通过，0 项失败，0 项跳过**，耗时 80.03 秒。
+
+首次在旧的增量构建目录链接时，`main.cpp.obj` 仍引用两参数的旧函数符号，MSVC 报 LNK2019。改在独立目录用 Ninja、Release 和 `-DCMAKE_TRY_COMPILE_CONFIGURATION=Release` 重新配置。执行 `cmake --build build/windows-3.0.0-tags --config Release --parallel 3` 全量构建，再用 `cmake --install build/windows-3.0.0-tags --config Release --prefix build/Omnora-3.0.0-tags-local` 暂存。暂存版安装、运行、队列和托盘四项自检均返回 0。
+
+桌面运行自检先在甲库给普通文件打标签，再将同一文件以项目输入身份加入乙库。编号合并后甲库仍保留自己的标签，乙库可以另加「待复习」。用一次真实 `file.hash` 生成报告，再用第二次任务处理该报告，确认「任务产物」筛选命中的资产编号与下游任务记录的输入编号、生成任务一致。通过标签编辑框验证了首尾空格处理、重复添加去重，并通过目录接口验证了拒绝多行标签。
+
+使用两个下拉框验证了三种来源、单标签、「未标记」、组合无匹配，以及只将命中的报告载入工作台。模拟另一处更改标签后再次载入，界面保留打开状态并刷新结果。重新定位原件、移除项目、关闭并重新打开资料库后，原件仍能按标签和来源找到。在甲库移出并重新加入原件，甲库的旧标签已清除，乙库的标签保留。另用两个独立目录实例逐项增删同一成员的标签，验证重新打开保留两次写入，目录格式随标签从 2 升到 3，清空后回到 2。专项输出见 `.dev/verify-300-tags/staged-verify-runtime.log`。
+
+覆盖本地 `dist/Omnora.exe`，SHA-256 与暂存版一致。旧程序备份于 `.dev/verify-300-tags/deploy-backup-20261203-101437`。通过根目录 `Omnora.exe` 运行 `--verify-install`、`--verify-runtime`、`--verify-queue`、`--verify-tray`，四项均返回 0。已部署的 `dist/omnora-cli.exe --version` 返回 `3.0.0`。干净 Windows 普通用户安装升级、实际休眠唤醒及完整「学习资料归档」工作流仍按原计划暂缓。
+
+## 3.0.0 · 多资料库共享引用
+
+2026-12-02，在本机 Windows x64 上使用 Qt 6.8.3、MSVC 19.44、Windows SDK 10.0.26100.0 和 Python 3.11。离线运行 `scripts/build-windows.ps1 -TestOnly`，沙箱内 129 项通过，NTFS 硬链接夹具因 WinError 5 跳过 1 项。在本机 Windows 环境复跑同一命令，**130 项通过，0 项失败，0 项跳过**，耗时 81.91 秒。
+
+使用 `cmake --build build/windows-3.0.0 --config Release --parallel 3` 构建，再用 `cmake --install build/windows-3.0.0 --config Release --prefix build/Omnora-3.0.0-libraries-local` 暂存。桌面专项使用独立临时目录、两份文本和 `file.hash` 实际生成的 JSON。甲库直接选入原件，乙库从项目加入同一原件、额外的一份文本和哈希报告。核对原件及产物编号与任务来源记录一致，重复加入同一原件仍只计一项。包含缺失路径的一批文件添加失败，甲库的原有成员保留。
+
+移动原件后，在项目中重新定位，再移除源项目、关闭并重新打开资料库。两库保留了原路径和新位置。移出甲库成员并移除甲库后，从乙库成功预览移动后的原件，并将三项实际路径载入工作台。改写哈希报告后载入整库会报错，仍可单独读取原件。移除最后一库后，原件内容及产物文件均保留。
+
+用旧格式项目和两个独立的 `ProjectCatalog` 实例复核磁盘记录。创建首库后原任务和来源编号可读取，重新定位后另一个实例可解析新位置。移除最后一库时，共享资产表已清理，磁盘目录恢复格式 1。暂存版运行 `--verify-install`、`--verify-runtime`、`--verify-queue` 和 `--verify-tray` 均返回 0。日志见 `.dev/verify-300-libraries/delivery-staged-verify-runtime.log`。
+
+本轮覆盖 `dist/Omnora.exe`，与暂存版 SHA-256 一致，旧程序备份于 `.dev/verify-300-libraries/deploy-backup-20261202-233020`。从根目录 `Omnora.exe` 复跑上述四项自检，退出码均为 0，`dist/omnora-cli.exe --version` 返回 `3.0.0`。干净 Windows 普通用户安装升级、实机休眠唤醒和整条「学习资料归档」工作流验收继续暂缓。
+
+## 3.0.0 · 项目正文增量索引
+
+2026-12-02，在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。开始前运行 `scripts/build-windows.ps1 -TestOnly`，125 项原有测试通过。新增回归覆盖跨连接复用、目录新增和删除、同大小同修改时间的改写、文件夹迁移、清空引用、PDF 页码、读取失败、字符预算以及中断时的事务回滚。
+
+首次包含硬链接用例的全量回归为 128 项通过、1 项失败，沙箱在创建 NTFS 硬链接夹具时返回 WinError 5。把硬链接和残留日志检查拆成独立用例后，沙箱内专项 6 项通过，1 项因夹具权限跳过。最终在沙箱外的本机 Windows 环境离线运行同一 `-TestOnly` 命令，**130 项通过，0 项失败，0 项跳过**，耗时 78.71 秒。实际建立的硬链接被 worker 拒绝用作索引，原件内容完好。
+
+执行 `cmake --build build/windows-3.0.0 --config Release --parallel 3` 和 `cmake --install build/windows-3.0.0 --config Release --prefix build/Omnora-3.0.0-index-local`。在暂存 EXE 上运行 `--verify-install`、`--verify-runtime`、`--verify-queue` 和 `--verify-tray`，退出码均为 0。桌面项目页先直接搜索，再开启索引，首次提取 2 份、第二次复用 2 份。移动并重新定位 PDF 后复用 1 份、重新提取 1 份，命中仍跳到第 2 页。关闭后恢复直接搜索，再次开启时重新建库。另一窗口持有项目索引锁期间移除失败，释放锁后移除成功，原件仍可读取。
+
+本机样本包含 12 份各 32 页的文字层 PDF 和 12 份各含 401 段文字的 DOCX。用暂存 worker 运行 `.venv/Scripts/python.exe .dev/verify-300-index/benchmark.py`，每次搜索启动独立进程并核对所有结果。直接搜索三次为 873、643、593 毫秒，中位数 643 毫秒。首次建库 624 毫秒，复用后三次为 238、235、228 毫秒，中位数 235 毫秒。三种方式的 24 个命中、片段和页码一致，索引占 212,992 字节。索引仍需从磁盘读取源文件核对摘要。日志和复测脚本在 `.dev/verify-300-index`。
+
+对已部署的 worker 运行 `.venv/Scripts/python.exe -B .dev/verify-300-index/interrupt.py`。两份 250 万字符级文本建库后同时改写，在第一份索引已写入、整次事务尚未提交时让子进程以 73 退出。磁盘存在回滚日志，重新打开数据库时两份正文均恢复至上次完整版本，再搜索命中两份新正文。
+
+备份位置为 `.dev/verify-300-index/deploy-backup-20261202-182301`。本地部署更新 `dist/Omnora.exe` 和 worker 的三个文件，并与暂存版逐个核对 SHA-256。通过根目录 `Omnora.exe` 复跑安装自检、运行、队列和托盘四项，均返回 0，`dist/omnora-cli.exe --version` 返回 `3.0.0`。干净 Windows 普通用户安装升级、实机休眠唤醒和整条「学习资料归档」工作流验收继续暂缓。
+
+## 3.0.0 · 项目任务来源追溯
+
+2026-12-02 在 Windows x64 上复用 MSVC 19.44、Windows SDK 10.0.26100.0、Qt 6.8.3 和 Python 3.11。通过现有虚拟环境和本地引擎运行 `scripts/build-windows.ps1 -TestOnly`，**125 项通过、0 项失败、0 项跳过**，用时 38.88 秒。Python 退出时仍有既有的 pyreadline3 句柄清理警告。
+
+用 `cmake --build build/windows-3.0.0 --config Release --parallel 3` 构建，再通过 `cmake --install build/windows-3.0.0 --config Release --prefix build/Omnora-3.0.0-sources-local` 暂存。首次 `--verify-runtime` 在新增的工作台导出测试停下，夹具绕过工作台入口并缺少必须的图像预览参数。复查用例改为通过实际工作台打开图片并导出。
+
+暂存版的 `--verify-install`、`--verify-queue`、`--verify-runtime` 和 `--verify-tray` 均返回 0。来源专项验证旧项目读取、重新打开目录后资产编号稳定、原件移动后同时显示使用时和当前路径、移除引用后历史仍可查看、下游任务关联生成任务，以及修改后的产物改为直接输入。测试从图片工作台导出真实文件，并用加密任务验证项目目录未记录密码夹具及其输入来源。项目移除后原件和结果文件仍在。日志位于 `.dev/verify-300-sources`。
+
+备份旧的 `dist/Omnora.exe` 到 `.dev/verify-300-sources/deploy-backup-20261202-152209` 后，覆盖并核对 SHA-256。通过项目根目录启动器再跑四项自检，退出码均为 0，已部署 CLI 返回 `3.0.0`。干净 Windows 普通用户安装升级、真实休眠唤醒和「学习资料归档」整条综合验收仍暂缓。
+
+## 3.0.0 · 项目正文搜索、文件重新定位与脱敏诊断
+
+2026-12-02 在 Windows x64（构建 26200）使用 MSVC 19.44、Windows SDK 10.0.26100.0、Qt 6.8.3 和 Python 3.11。复用虚拟环境内的 setuptools 和已有 FFmpeg、Tesseract 中英文语言包、LibreOffice、whisper.cpp 与 FSRCNN 模型，离线运行 `scripts/build-windows.ps1 -TestOnly`。最终结果为 **125 项通过，0 项失败，0 项跳过**，用时 39.85 秒。初次运行的 PDF 测试夹具把内容流直接嵌入页面，PDFium 没有读到文字层。改为间接流后，第二页命中用例通过。新增样本覆盖 UTF-16 中文长文本、DOCX、带文字层的 PDF、项目范围外文件、重复引用以及缺失文件。
+
+使用 `cmake --build build/windows-3.0.0 --config Release --parallel 3` 和 `cmake --install build/windows-3.0.0 --config Release --prefix build/Omnora-3.0.0-local` 构建、部署暂存版。`--verify-runtime` 的项目专项用两个包含同一关键词的项目验证搜索范围，并验证已完成任务的 JSON 文件产物参与搜索。PDF 结果打开正确页；移动原件后旧结果失效，重复目标被拒绝。重新定位后保存的引用更新，任务和产物记录保持一致，文件内容保持一致。
+
+桌面专项通过一项缺少输入文件的视频转换任务验证脱敏诊断。原失败文本带有文件名，预览和导出的 JSON 仅包含结构化字段。核对应用版本、FFmpeg 可用状态、排队至失败的执行阶段及错误码，向已存在的诊断目标再次保存时返回错误，原诊断内容保持一致。搜索每次读取当前文件，单文件最多 64 MiB，PDF 最多 300 页。项目目录搜索有文件和正文预算，最多返回 100 条，触及预算时提示部分结果。
+
+暂存版和项目根目录启动器的 `--verify-install`、`--verify-queue`、`--verify-runtime`、`--verify-tray` 均返回 0。覆盖前在 `.dev/verify-300/deploy-backup-20261202-141106` 备份旧文件，覆盖 7 个文件并逐项核对 SHA-256。根目录启动器、桌面 EXE 和 `dist/omnora-cli.exe --version` 确认为 `3.0.0`。干净 Windows 普通用户安装升级、真实休眠唤醒和「学习资料归档」整条综合验收暂缓。
+
 ## 2.2.2 · Windows 本地覆盖与安装验收准备
 
 2026-12-02 在 Windows x64（系统构建 26200）使用 MSVC 19.44、Windows SDK 10.0.26100.0、Qt 6.8.3 和 Python 3.11。初次 CMake 编译探测的 Debug 配置返回 C1902，指定 `-DCMAKE_TRY_COMPILE_CONFIGURATION=Release` 后通过。运行 `cmake --build build/windows-2.2.2 --config Release --parallel 3` 与 `cmake --install build/windows-2.2.2 --config Release --prefix build/Omnora-2.2.2-local` 完成构建和暂存。

@@ -18,6 +18,8 @@ git describe --tags --always
 
 构建脚本在项目内创建 `.venv`，部署程序到 `dist`，另在仓库根目录放置启动器。开发启动和自检应保留这两个位置的相对关系。发布的安装向导从[正式下载页](https://github.com/astra-xr/Omnora/releases)获取。旧机器的绝对路径、虚拟环境和构建缓存随各自机器管理。
 
+本轮沿用 `build/windows-3.0.0-library-index-extensions` 构建，暂存至 `build/Omnora-3.0.0-library-origins-local`。更新本轮改动时同时覆盖桌面程序与随包 worker 的来源记录、OCR、字幕和检索模块。资料库索引运行时需要 SQLite FTS5 三元组分词。扩展隔离诊断依赖可创建 Windows AppContainer 的会话和可用的回环测试端口。[本轮测试记录](../TESTING.md) · [声明式插件 API](../EXTENSIONS.md)
+
 命令行测试通过 PATH、引擎环境变量或已部署的引擎目录查找 FFmpeg、Tesseract、LibreOffice 和 whisper.cpp。桌面另有引擎设置。OCR 需要对应的语言包，简体中文用 `chi_sim`。优先按[依赖文档](../DEPENDENCIES.md)检查配置。
 
 ```powershell
@@ -48,7 +50,7 @@ $test.ExitCode
 
 源码相同版本可从标签检出。任务历史位于本机 `%LOCALAPPDATA%\Omnora\tasks.sqlite`，用户偏好也保存在本机。需要迁移私人数据时，在两台设备之间单独备份。提交到 GitHub 的测试资料应使用公开素材或合成样本。
 
-发布前对齐 CMake 项目版本、worker 模块与包版本、README 和发行说明。发布工作流可在主分支手动触发，修改 `packaging/windows/release-notes.md` 也会触发。它先构建和验证全新安装，再用已发布的安装包并行验证升级回滚，2.2.2 增加了 2.1.1 基线。最后校验安装包摘要并发布 Release。更新 FFmpeg 或 Whisper 模型时，同步更新发布工作流里的对应下载地址与摘要。发版前确认用户授权及标签是否存在。[第三方依赖与分发](../DEPENDENCIES.md)
+发布前对齐 CMake 项目版本、worker 模块与包版本、README 和发行说明。发布工作流可在主分支手动触发，修改 `packaging/windows/release-notes.md` 也会触发。它先构建并验证安装，再用已发布的安装包并行验证升级回滚。3.0.0 增加了 2.2.2 基线。最后校验安装包摘要并发布 Release。更新 FFmpeg 或 Whisper 模型时，同步更新发布工作流里的下载地址与摘要。发版前确认用户授权及标签是否存在。[第三方依赖与分发](../DEPENDENCIES.md)
 
 ## 本机 x64 安装器
 

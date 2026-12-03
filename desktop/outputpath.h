@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDir>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QVariant>
 
@@ -14,6 +15,16 @@ inline QString comparableTaskPath(QString path)
         return path.mid(4);
 #endif
     return path;
+}
+
+inline QString normalizedTaskPathKey(const QString &path)
+{
+    const auto normalized = QDir::cleanPath(comparableTaskPath(path));
+#ifdef Q_OS_WIN
+    return normalized.toCaseFolded();
+#else
+    return normalized;
+#endif
 }
 
 inline bool isTaskOutput(const QFileInfo &directory, const QFileInfo &file)
@@ -45,6 +56,26 @@ inline QVariantMap taskOutputRow(const QFileInfo &file, const QVariantMap &detai
 {
     QVariantMap row{{"path", file.filePath()}, {"name", file.fileName()},
                     {"bytes", file.isDir() ? -1LL : file.size()}, {"folder", file.isDir()}};
+    if (file.isFile() && file.lastModified().isValid())
+        row.insert("modifiedMs", file.lastModified().toMSecsSinceEpoch());
+    const auto origin = details.value("search_origin").toMap();
+    if (file.isFile() && !origin.isEmpty()) {
+        const auto kind = origin.value("kind").toString();
+        const auto path = QDir::cleanPath(comparableTaskPath(origin.value("path").toString()));
+        const auto suffix = file.suffix().toLower();
+        bool sized = false, dated = false, tracked = false;
+        const auto bytes = origin.value("bytes").toLongLong(&sized);
+        const auto modified = origin.value("modified_ms").toLongLong(&dated);
+        const auto track = origin.value("track").toInt(&tracked);
+        const bool supported = (kind == "pdf" && suffix == "pdf") ||
+            (kind == "image" && suffix == "txt") ||
+            (kind == "transcript" && suffix == "srt" && tracked && track >= 0 && track < 256);
+        if (supported && QDir::isAbsolutePath(path) && path.size() <= 32767 && sized && bytes >= 0 && dated) {
+            QVariantMap source{{"kind", kind}, {"path", path}, {"bytes", bytes}, {"modifiedMs", modified}};
+            if (kind == "transcript") source["track"] = track;
+            row.insert("searchOrigin", source);
+        }
+    }
     for (const auto *key : {"original_bytes", "target_bytes"}) {
         bool valid = false;
         const auto size = details.value(key).toLongLong(&valid);

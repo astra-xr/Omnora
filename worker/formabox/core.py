@@ -75,6 +75,19 @@ def output_path(path):
     plain=display_path(path)
     return str(plain if len(str(plain))<248 else path)
 
+def search_origin(path, kind, **details):
+    info = path.stat()
+    return dict(path=str(display_path(path)), kind=kind, bytes=info.st_size,
+                modified_ms=info.st_mtime_ns // 1_000_000, **details)
+
+def record_search_origin(ctx, output, source, origin):
+    try:
+        current = search_origin(source, origin['kind'])
+    except OSError:
+        return
+    if all(origin.get(key) == value for key, value in current.items()):
+        ctx.result_details.setdefault(output, {})['search_origin'] = origin
+
 def checked_path(value, *, allow_missing=False):
     if not isinstance(value, str) or not value.strip():
         raise ValueError('需要有效的文件或目录路径')

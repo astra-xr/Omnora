@@ -99,17 +99,22 @@ def read_subtitles(ctx, path):
         raise ValueError(f'{path.name}：字幕文件不能超过 8 MiB')
     encoding = 'utf-16' if data.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
     try:
-        text = data.decode(encoding).replace('\r\n', '\n').replace('\r', '\n')
+        text = data.decode(encoding)
     except UnicodeDecodeError:
         raise ValueError(f'{path.name}：请选择 UTF-8 或带 BOM 的 UTF-16 字幕') from None
+    return parse_subtitle_text(ctx, text, format, path.name)
+
+
+def parse_subtitle_text(ctx, text, format, filename):
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
     if '\x00' in text:
-        raise ValueError(f'{path.name}：字幕包含无效空字符')
+        raise ValueError(f'{filename}：字幕包含无效空字符')
     blocks = text_blocks(text)
     header = ()
     if format == 'vtt':
         first_line, header = next(blocks, (0, ()))
         if first_line != 1 or not re.fullmatch(r'WEBVTT(?:[ \t][^\n]*)?', header[0]) or any('-->' in line for line in header):
-            raise ValueError(f'{path.name}：WebVTT 需要 WEBVTT 文件头，文件头后须有空行')
+            raise ValueError(f'{filename}：WebVTT 需要 WEBVTT 文件头，文件头后须有空行')
     output = []
     previous_start = -1
     for line, block in blocks:
@@ -123,11 +128,11 @@ def read_subtitles(ctx, path):
             if format == 'vtt' and cue.start < previous_start:
                 raise ValueError('WebVTT 字幕应按开始时间排列')
         except ValueError as error:
-            raise ValueError(f'{path.name} · 第 {line} 行：{error}') from error
+            raise ValueError(f'{filename} · 第 {line} 行：{error}') from error
         previous_start = cue.start
         output.append(cue)
     if previous_start < 0:
-        raise ValueError(f'{path.name}：未找到字幕条目')
+        raise ValueError(f'{filename}：未找到字幕条目')
     return Subtitles(format, header, tuple(output))
 
 

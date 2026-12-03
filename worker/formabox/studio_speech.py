@@ -75,6 +75,8 @@ def response_temp(folder):
       maximum=8, engines=['ffmpeg', 'whisper-cli'],
       description='在本机识别音频或视频中的语音，导出 TXT 和 SRT。仅首次下载公开模型需要联网。')
 def transcribe(ctx, inputs, params):
+    from .core import record_search_origin, search_origin
+
     executable = exe('whisper-cli')
     language = choice(params, 'language', ('auto', 'zh', 'en', 'ja', 'ko'))
     model = model_path(ctx, truth(params['download_model']))
@@ -82,6 +84,7 @@ def transcribe(ctx, inputs, params):
     for index, source in enumerate(inputs, 1):
         duration, tracks = media_info(ctx, source)
         track = integer(params, 'track', 0, len(tracks['Audio'])-1)
+        origin = search_origin(source, 'transcript', track=track)
         if duration > 7200:
             raise ValueError('单个媒体最多支持 2 小时')
         ctx.tick(index-1, len(inputs), f'{source.name} · 本机转写')
@@ -106,5 +109,7 @@ def transcribe(ctx, inputs, params):
                     raise ValueError(f'{source.name}: 未识别到可输出的语音')
                 target = ctx.path(f'{index:04d}-{source.stem}.{suffix}')
                 result.rename(target)
+                if suffix == 'srt':
+                    record_search_origin(ctx, target, source, origin)
                 outputs.append(target)
     return outputs

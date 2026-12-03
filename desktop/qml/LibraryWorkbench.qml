@@ -1,0 +1,649 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Dialogs
+
+SurfaceDialog {
+    id: pane
+    required property var controller
+    signal inputsChosen(var paths)
+    signal previewRequested(string path)
+    signal pdfPageRequested(string path, int page)
+    signal audioRangeRequested(string path, real start, real end, int track)
+    property var libraries: []
+    property string selectedId: ""
+    readonly property var selected: libraries.find(row => row.id === selectedId) || null
+    property string sourceFilter: ""
+    // null includes all tags; the empty string selects untagged members.
+    property var tagFilter: null
+    readonly property var criteria: tagFilter === null ? ({source: sourceFilter}) : ({source: sourceFilter, tag: tagFilter})
+    readonly property bool filtering: sourceFilter !== "" || tagFilter !== null
+    readonly property var shownMembers: selected ? controller.filterLibraryMembers(selected.members, criteria) : []
+    readonly property var tagOptions: {
+        const labels = new Set()
+        for (const member of (selected ? selected.members : []))
+            for (const tag of member.tags) labels.add(tag)
+        if (tagFilter) labels.add(tagFilter)
+        return Array.from(labels).sort((a, b) => a.localeCompare(b))
+    }
+    onSelectedIdChanged: {
+        resetFilters()
+        if (searchDialog.visible) searchDialog.close()
+    }
+    onCriteriaChanged: if (searchDialog && searchDialog.visible) searchDialog.close()
+    onClosed: if (searchDialog.visible) searchDialog.close()
+    property string sourceProject: ""
+    property string sourceTask: ""
+    property string sourcePath: ""
+    property string message: ""
+    title: "本地资料库"
+    modal: true
+    anchors.centerIn: Overlay.overlay
+    width: Math.min(parent.width - 32, 900)
+    height: Math.min(parent.height - 32, 580)
+
+    function resetFilters() {
+        sourceFilter = ""
+        tagFilter = null
+    }
+    function refresh() {
+        if (searchDialog.visible) searchDialog.close()
+        const result = controller.libraryView()
+        libraries = result.libraries || []
+        if (!libraries.some(row => row.id === selectedId))
+            selectedId = libraries.length ? libraries[0].id : ""
+        if (result.error) message = result.error
+        return !result.error
+    }
+    function show(project, task, path) {
+        resetFilters()
+        sourceProject = project
+        sourceTask = task
+        sourcePath = path
+        message = ""
+        nameField.clear()
+        refresh()
+        open()
+    }
+    function create(name) {
+        const result = controller.createLibrary(name)
+        message = result.error || ""
+        if (result.error) return false
+        selectedId = result.id
+        nameField.clear()
+        return refresh()
+    }
+    function add(paths, project, task) {
+        const error = controller.addLibraryMembers(selectedId, paths, project, task)
+        message = error || "已加入资料库"
+        return refresh() && !error
+    }
+    function removeMember(asset) {
+        const error = controller.removeLibraryMember(selectedId, asset)
+        message = error || ""
+        return refresh() && !error
+    }
+    function removeLibrary(id) {
+        const error = controller.removeLibrary(id)
+        message = error || ""
+        return refresh() && !error
+    }
+    function useMembers(asset, preview) {
+        const result = !asset && filtering ?
+            controller.filteredLibraryInputs(selectedId, criteria, Array.from(shownMembers, member => member.assetId)) :
+            controller.libraryInputs(selectedId, asset)
+        if (result.error || !result.paths.length) {
+            message = result.error || (filtering ? "没有符合筛选条件的成员" : "资料库还没有成员")
+            refresh()
+            return false
+        }
+        close()
+        if (preview) previewRequested(result.paths[0])
+        else inputsChosen(result.paths)
+        return true
+    }
+
+    function openBodySearch() {
+        return openSearch(false)
+    }
+    function openSearch(metadata) {
+        if (!refresh() || !selected) return false
+        searchDialog.metadata = metadata
+        searchDialog.indexEnabled = !!selected.indexEnabled
+        searchDialog.open()
+        return true
+    }
+
+    SurfaceDialog {
+        id: searchDialog
+        objectName: "libraryBodySearch"
+        property bool pending: false
+        property bool metadata: false
+        property bool indexEnabled: false
+        readonly property bool hasConditions: metadata ?
+            [fileName.text, pathFragment.text, extension.text, minBytes.text, maxBytes.text, startDate.text, endDate.text]
+                .some(value => !!value.trim()) || noExtension.checked :
+            !!libraryQuery.text.trim()
+        property var hits: []
+        property var issues: []
+        property string notice: ""
+        title: metadata ? "查找资料库文件" : "搜索资料库正文"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(parent.width - 32, 780)
+        height: Math.min(parent.height - 32, metadata ? 580 : 520)
+        onOpened: (metadata ? fileName : libraryQuery).forceActiveFocus()
+        onClosed: {
+            stop()
+            hits = []
+            issues = []
+            notice = ""
+            libraryQuery.clear()
+            fileName.clear()
+            pathFragment.clear()
+            extension.clear()
+            noExtension.checked = false
+            minBytes.clear()
+            maxBytes.clear()
+            startDate.clear()
+            endDate.clear()
+        }
+        function memberIds() {
+            return Array.from(pane.shownMembers, member => member.assetId)
+        }
+        function search(query) {
+            if (pending) return false
+            hits = []
+            issues = []
+            const error = metadata ? pane.controller.findLibraryFiles(pane.selectedId, pane.criteria, memberIds(), {
+                name: fileName.text, pathFragment: pathFragment.text,
+                extension: noExtension.checked ? "" : extension.text, noExtension: noExtension.checked,
+                minBytes: minBytes.text.trim(), maxBytes: maxBytes.text.trim(),
+                startDate: startDate.text.trim(), endDate: endDate.text.trim()
+            }) : pane.controller.searchLibrary(pane.selectedId, pane.criteria, memberIds(), query)
+            pending = !error
+            notice = error || (metadata ? "正在查找成员文件…" :
+                indexEnabled ? "正在校验文件并更新资料库索引…" : "正在读取成员正文…")
+            return pending
+        }
+        function changeIndex(enabled, clear) {
+            const error = pane.controller.configureLibraryIndex(pane.selectedId, enabled, clear)
+            if (!error) {
+                indexEnabled = enabled
+                hits = []
+                issues = []
+            }
+            notice = error || (enabled ? (clear ? "已清除缓存，下次搜索时重建" : "已开启，下次搜索时建立索引") : "已关闭并清除本库索引")
+            return !error
+        }
+        function conditionsEdited() {
+            hits = []
+            issues = []
+            notice = ""
+        }
+        function stop() {
+            if (pending) {
+                pending = false
+                pane.controller.cancelProjectSearch()
+                notice = "已停止搜索"
+            }
+        }
+        function openHit(hit) {
+            const error = pane.controller.validateLibraryHit(pane.selectedId, pane.criteria, memberIds(), hit)
+            if (error) {
+                hits = []
+                issues = []
+                notice = error
+                return false
+            }
+            close()
+            pane.close()
+            if (hit.suffix === "pdf" && hit.page > 0) pane.pdfPageRequested(hit.path, hit.page - 1)
+            else pane.previewRequested(hit.path)
+            return true
+        }
+        function openOrigin(hit) {
+            const target = pane.controller.libraryHitOrigin(pane.selectedId, pane.criteria, memberIds(), hit)
+            if (target.error) {
+                notice = target.error
+                return false
+            }
+            close()
+            pane.close()
+            if (target.kind === "pdf") pane.pdfPageRequested(target.path, target.page - 1)
+            else if (target.kind === "transcript") pane.audioRangeRequested(target.path, target.start, target.end, target.track)
+            else pane.previewRequested(target.path)
+            return true
+        }
+        Connections {
+            target: pane.controller
+            function onLibrarySearchReady(libraryId, result, error) {
+                if (!searchDialog.pending || libraryId !== pane.selectedId) return
+                searchDialog.pending = false
+                searchDialog.hits = result.matches || []
+                searchDialog.issues = result.issues || []
+                const counts = result.indexed ? "复用 " + result.reused + " 份 · 提取 " + (result.scanned - result.reused) + " 份" :
+                    (searchDialog.metadata ? "已检查 " : "已读取 ") + result.scanned + " 份"
+                searchDialog.notice = error || counts + " · 命中 " + searchDialog.hits.length + " 项" +
+                    (result.skipped ? " · 跳过 " + result.skipped + " 项" : "") +
+                    (result.limited ? " · 已达到搜索上限，显示部分结果" : "")
+            }
+        }
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                text: (pane.selected ? pane.selected.name : "") + (pane.filtering ? " · 筛选结果" : " · 全部成员") +
+                      " · " + pane.shownMembers.length + " 个引用"
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+            }
+            GridLayout {
+                visible: searchDialog.metadata
+                enabled: !searchDialog.pending
+                columns: 2
+                Layout.fillWidth: true
+                Label { text: "文件名" }
+                TextField {
+                    id: fileName
+                    objectName: "libraryFindName"
+                    Layout.fillWidth: true
+                    placeholderText: "文件名中的文字"
+                    maximumLength: 255
+                    onTextChanged: searchDialog.conditionsEdited()
+                    onAccepted: if (searchButton.enabled) searchDialog.search("")
+                }
+                Label { text: "路径" }
+                TextField {
+                    id: pathFragment
+                    objectName: "libraryFindPath"
+                    Layout.fillWidth: true
+                    placeholderText: "文件路径中的文字"
+                    maximumLength: 1024
+                    onTextChanged: searchDialog.conditionsEdited()
+                    onAccepted: if (searchButton.enabled) searchDialog.search("")
+                }
+                Label { text: "扩展名" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextField {
+                        id: extension
+                        objectName: "libraryFindExtension"
+                        Layout.fillWidth: true
+                        enabled: !noExtension.checked
+                        placeholderText: "例如 .pdf"
+                        maximumLength: 40
+                        onTextChanged: searchDialog.conditionsEdited()
+                        onAccepted: if (searchButton.enabled) searchDialog.search("")
+                    }
+                    CheckBox {
+                        id: noExtension
+                        objectName: "libraryFindNoExtension"
+                        text: "无扩展名"
+                        onCheckedChanged: searchDialog.conditionsEdited()
+                    }
+                }
+                Label { text: "大小（字节）" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextField {
+                        id: minBytes
+                        objectName: "libraryFindMinBytes"
+                        Layout.fillWidth: true
+                        placeholderText: "最小字节数"
+                        Accessible.name: placeholderText
+                        maximumLength: 19
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        onTextChanged: searchDialog.conditionsEdited()
+                        onAccepted: if (searchButton.enabled) searchDialog.search("")
+                    }
+                    Label { text: "至" }
+                    TextField {
+                        id: maxBytes
+                        objectName: "libraryFindMaxBytes"
+                        Layout.fillWidth: true
+                        placeholderText: "最大字节数"
+                        Accessible.name: placeholderText
+                        maximumLength: 19
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        onTextChanged: searchDialog.conditionsEdited()
+                        onAccepted: if (searchButton.enabled) searchDialog.search("")
+                    }
+                }
+                Label { text: "修改日期" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextField {
+                        id: startDate
+                        objectName: "libraryFindStartDate"
+                        Layout.fillWidth: true
+                        placeholderText: "起始 YYYY-MM-DD"
+                        Accessible.name: placeholderText
+                        maximumLength: 10
+                        onTextChanged: searchDialog.conditionsEdited()
+                        onAccepted: if (searchButton.enabled) searchDialog.search("")
+                    }
+                    Label { text: "至" }
+                    TextField {
+                        id: endDate
+                        objectName: "libraryFindEndDate"
+                        Layout.fillWidth: true
+                        placeholderText: "结束 YYYY-MM-DD"
+                        Accessible.name: placeholderText
+                        maximumLength: 10
+                        onTextChanged: searchDialog.conditionsEdited()
+                        onAccepted: if (searchButton.enabled) searchDialog.search("")
+                    }
+                }
+            }
+            RowLayout {
+                TextField {
+                    id: libraryQuery
+                    objectName: "libraryBodyQuery"
+                    visible: !searchDialog.metadata
+                    Layout.fillWidth: true
+                    placeholderText: "搜索 PDF 文字层、DOCX 或文本"
+                    maximumLength: 255
+                    onAccepted: if (searchButton.enabled) searchDialog.search(text)
+                }
+                GlowButton {
+                    id: searchButton
+                    objectName: "runLibraryBodySearch"
+                    text: "搜索"
+                    primary: true
+                    enabled: searchDialog.hasConditions && pane.shownMembers.length > 0 && !pane.controller.inspecting
+                    onClicked: searchDialog.search(libraryQuery.text)
+                }
+                GlowButton { text: "停止"; visible: searchDialog.pending; onClicked: searchDialog.stop() }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: searchDialog.notice || (searchDialog.metadata ? "范围包含上下界，也可只填一端。修改日期按本机日期计算。" :
+                    "关闭此窗口即清除搜索词和命中片段。")
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+            }
+            ComboBox {
+                Layout.fillWidth: true
+                visible: searchDialog.issues.length > 0
+                model: searchDialog.issues.map(issue => issue.path + " · " + issue.reason)
+                displayText: "查看跳过原因 · " + currentText
+            }
+            SearchHitList {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                model: searchDialog.hits
+                inspectionBusy: pane.controller.inspecting
+                onHitChosen: hit => searchDialog.openHit(hit)
+                onOriginChosen: hit => searchDialog.openOrigin(hit)
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !searchDialog.metadata
+                wrapMode: Text.WordWrap
+                text: "开启后在本机保存当前搜索范围的正文。切换筛选并搜索会更新缓存范围。"
+                color: Theme.secondary
+            }
+            RowLayout {
+                visible: !searchDialog.metadata
+                GlowButton {
+                    text: searchDialog.indexEnabled ? "关闭并清除索引" : "开启本库索引"
+                    enabled: !pane.controller.inspecting
+                    onClicked: searchDialog.changeIndex(!searchDialog.indexEnabled, false)
+                }
+                GlowButton {
+                    text: "重建索引"
+                    visible: searchDialog.indexEnabled
+                    enabled: !pane.controller.inspecting
+                    onClicked: searchDialog.changeIndex(true, true)
+                }
+            }
+            GlowButton { Layout.alignment: Qt.AlignRight; text: "返回资料库"; onClicked: pane.refresh() }
+        }
+    }
+
+    function editTags(asset) {
+        tagEditor.libraryId = selectedId
+        tagEditor.assetId = asset
+        tagEditor.notice = ""
+        tagInput.clear()
+        tagEditor.open()
+    }
+    function changeTag(label, add) {
+        const error = controller.changeMemberTag(tagEditor.libraryId, tagEditor.assetId, label, add)
+        tagEditor.notice = error
+        const ok = refresh()
+        if (!error && add) tagInput.clear()
+        return ok && !error
+    }
+    SurfaceDialog {
+        id: tagEditor
+        objectName: "libraryTagEditor"
+        property string libraryId: ""
+        property string assetId: ""
+        property string notice: ""
+        readonly property var member: pane.selected && pane.selectedId === libraryId ?
+            pane.selected.members.find(item => item.assetId === assetId) : null
+        title: "本库成员标签"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(parent.width - 32, 520)
+        height: Math.min(parent.height - 32, 380)
+        onOpened: tagInput.forceActiveFocus()
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                text: tagEditor.member ? tagEditor.member.path : "成员已移出资料库"
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+            }
+            RowLayout {
+                TextField {
+                    id: tagInput
+                    objectName: "libraryTagInput"
+                    Layout.fillWidth: true
+                    maximumLength: 40
+                    placeholderText: "输入一个标签"
+                    onAccepted: if (addTag.enabled) pane.changeTag(text, true)
+                }
+                GlowButton {
+                    id: addTag
+                    objectName: "libraryAddTag"
+                    text: "添加标签"
+                    enabled: !!tagEditor.member && !!tagInput.text.trim()
+                    onClicked: pane.changeTag(tagInput.text, true)
+                }
+            }
+            ListView {
+                id: tagList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                ScrollBar.vertical: ScrollBar {}
+                model: tagEditor.member ? tagEditor.member.tags : []
+                delegate: RowLayout {
+                    id: tagRow
+                    required property string modelData
+                    width: tagList.width - 10
+                    Label { Layout.fillWidth: true; text: tagRow.modelData; textFormat: Text.PlainText; elide: Text.ElideRight }
+                    GlowButton { text: "移除"; compact: true; onClicked: pane.changeTag(tagRow.modelData, false) }
+                }
+            }
+            Label { text: tagEditor.notice; visible: !!text; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            GlowButton { text: "完成"; onClicked: tagEditor.close() }
+        }
+    }
+    FileDialog {
+        id: picker
+        fileMode: FileDialog.OpenFiles
+        onAccepted: pane.add(Array.from(selectedFiles, url => pane.controller.localPath(url)), "", "")
+    }
+    Dialog {
+        id: confirm
+        property string libraryId: ""
+        title: "移除资料库"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        standardButtons: Dialog.Discard | Dialog.Cancel
+        Label { text: "将移除此库的成员清单。其他资料库和磁盘文件会保留。"; wrapMode: Text.WordWrap }
+        onDiscarded: pane.removeLibrary(libraryId)
+    }
+    contentItem: ColumnLayout {
+        RowLayout {
+            TextField {
+                id: nameField
+                Layout.fillWidth: true
+                placeholderText: "新资料库名称"
+                maximumLength: 60
+                onAccepted: if (text.trim()) pane.create(text)
+            }
+            GlowButton { text: "新建资料库"; enabled: !!nameField.text.trim(); onClicked: pane.create(nameField.text) }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            ColumnLayout {
+                Layout.preferredWidth: 200
+                Layout.fillHeight: true
+                ListView {
+                    id: libraryList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    model: pane.libraries
+                    clip: true
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: ItemDelegate {
+                        required property var modelData
+                        width: libraryList.width
+                        text: modelData.name
+                        highlighted: modelData.id === pane.selectedId
+                        onClicked: { pane.selectedId = modelData.id; pane.message = "" }
+                    }
+                }
+                GlowButton {
+                    text: "移除资料库"
+                    enabled: !!pane.selected
+                    onClicked: { confirm.libraryId = pane.selectedId; confirm.open() }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                RowLayout {
+                    Label {
+                        Layout.fillWidth: true
+                        text: pane.selected ? pane.selected.name + " · " +
+                            (pane.filtering ? pane.shownMembers.length + " / " : "") + pane.selected.members.length + " 项" : "请先新建资料库"
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                    }
+                    GlowButton { text: "添加文件"; compact: true; enabled: !!pane.selected; onClicked: picker.open() }
+                }
+                RowLayout {
+                    visible: !!pane.sourcePath
+                    Label { Layout.fillWidth: true; text: pane.sourcePath; textFormat: Text.PlainText; elide: Text.ElideMiddle }
+                    GlowButton {
+                        objectName: "addSelectedLibrarySource"
+                        text: "加入所选资料库"
+                        enabled: !!pane.selected
+                        compact: true
+                        onClicked: pane.add([pane.sourcePath], pane.sourceProject, pane.sourceTask)
+                    }
+                }
+                RowLayout {
+                    visible: !!pane.selected
+                    Label { text: "来源" }
+                    ComboBox {
+                        id: sources
+                        objectName: "librarySourceFilter"
+                        Layout.fillWidth: true
+                        readonly property var keys: ["", "projectInput", "artifact", "file"]
+                        model: ["全部来源", "项目输入", "任务产物", "直接添加的文件"]
+                        currentIndex: keys.indexOf(pane.sourceFilter)
+                        onActivated: index => pane.sourceFilter = keys[index]
+                    }
+                    Label { text: "标签" }
+                    ComboBox {
+                        objectName: "libraryTagFilter"
+                        Layout.fillWidth: true
+                        model: ["全部标签", "未标记"].concat(pane.tagOptions.map(tag => "标签 · " + tag))
+                        currentIndex: pane.tagFilter === null ? 0 : pane.tagFilter === "" ? 1 : pane.tagOptions.indexOf(pane.tagFilter) + 2
+                        onActivated: index => pane.tagFilter = index === 0 ? null : index === 1 ? "" : pane.tagOptions[index - 2]
+                    }
+                }
+                Label {
+                    visible: pane.filtering && !pane.shownMembers.length
+                    text: "没有符合筛选条件的成员"
+                    color: Theme.secondary
+                }
+                ListView {
+                    id: memberList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 8
+                    ScrollBar.vertical: ScrollBar {}
+                    model: pane.shownMembers
+                    delegate: RowLayout {
+                        id: member
+                        required property var modelData
+                        width: memberList.width - 10
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                text: member.modelData.kind === "projectInput" ? "项目输入" :
+                                      member.modelData.kind === "artifact" ? "任务产物" : "本地文件"
+                                color: Theme.secondary
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: member.modelData.path
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: member.modelData.tags.length > 0
+                                text: Array.from(member.modelData.tags).join(" · ")
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                visible: member.modelData.originalPath !== member.modelData.path
+                                Layout.fillWidth: true
+                                text: "加入时 · " + member.modelData.originalPath
+                                textFormat: Text.PlainText
+                                elide: Text.ElideMiddle
+                                color: Theme.secondary
+                            }
+                        }
+                        GlowButton { text: "预览"; compact: true; enabled: !pane.controller.inspecting; onClicked: pane.useMembers(member.modelData.assetId, true) }
+                        GlowButton { text: "标签"; compact: true; onClicked: pane.editTags(member.modelData.assetId) }
+                        GlowButton { text: "移出"; compact: true; onClicked: pane.removeMember(member.modelData.assetId) }
+                    }
+                }
+            }
+        }
+        Label { Layout.fillWidth: true; text: pane.message; visible: !!text; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
+        RowLayout {
+            Item { Layout.fillWidth: true }
+            GlowButton {
+                text: "查找文件"
+                objectName: "openLibraryFileSearch"
+                enabled: pane.shownMembers.length > 0 && !pane.controller.inspecting
+                onClicked: pane.openSearch(true)
+            }
+            GlowButton {
+                text: "搜索正文"
+                objectName: "openLibraryBodySearch"
+                enabled: pane.shownMembers.length > 0 && !pane.controller.inspecting
+                onClicked: pane.openBodySearch()
+            }
+            GlowButton { text: pane.filtering ? "载入筛选结果" : "载入本库输入"; primary: true; enabled: pane.shownMembers.length > 0; onClicked: pane.useMembers("", false) }
+            GlowButton { text: "关闭"; onClicked: pane.close() }
+        }
+    }
+}

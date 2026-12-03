@@ -28,6 +28,7 @@ SurfaceDialog {
     property var audioTracks: []
     property var peaks: []
     property real mediaDuration: 0
+    property bool audioOriginSelection: false
     property var cues: []
     property var chapters: []
     property string documentDraft: ""
@@ -72,11 +73,12 @@ SurfaceDialog {
     closePolicy: controller.inspecting ? Popup.NoAutoClose : Popup.CloseOnEscape
     onClosed: controller.clearStudioPreview()
 
-    function show(spec, inputs, parameters, output) {
+    function show(spec, inputs, parameters, output, selectAudioOrigin) {
         toolId = spec.id
         title = spec.label
         paths = inputs.slice()
         options = Object.assign({}, parameters)
+        audioOriginSelection = !!selectAudioOrigin
         outputDirectory = output
         rows = []
         chosen = []
@@ -311,6 +313,11 @@ SurfaceDialog {
                 pane.audioTracks = result.audioTracks
                 pane.mediaDuration = result.duration
                 pane.peaks = result.peaks
+                if (pane.audioOriginSelection) {
+                    const start = Math.min(pane.options.start, Math.max(0, result.duration - 0.02))
+                    const end = Math.min(result.duration, Math.max(start + 0.02, pane.options.end))
+                    pane.options = Object.assign({}, pane.options, {start: start, end: end})
+                }
             }
             if (result.cues) pane.cues = result.cues
             if (result.chapters) pane.chapters = result.chapters

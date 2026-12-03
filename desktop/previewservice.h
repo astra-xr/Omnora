@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QVariant>
@@ -18,6 +19,7 @@ public:
         QString error;
         QString path;
         QVariantMap details;
+        QStringList inputs;
     };
 
     explicit PreviewService(InspectionRunner &inspection);
@@ -50,12 +52,13 @@ private:
     bool makeBatch(std::unique_ptr<QTemporaryDir> &root);
     void finish(const QString &command, const QJsonObject &request, const QJsonValue &result, const QString &error);
     void finishPdf(const QJsonObject &request, const QJsonValue &result, QString error);
-    void finishCompression(const QJsonValue &result, QString error);
+    void finishCompression(const QJsonObject &request, const QJsonValue &result, QString error);
     void finishStudio(const QJsonValue &result, QString error);
     void finishImage(const QJsonObject &request, const QJsonValue &result, QString error);
     void finishReader(const QJsonObject &request, const QJsonValue &result, QString error);
     SavedPreview savePreview(const QTemporaryDir *root, const QString &name, const QString &targetName,
-                             qint64 size, const QString &output, const QVariantMap &details) const;
+                             qint64 size, const QString &output, const QVariantMap &details,
+                             const QStringList &inputs) const;
 
     InspectionRunner &m_inspection;
     std::unique_ptr<QTemporaryDir> m_pdfRoot;
@@ -63,10 +66,13 @@ private:
     std::unique_ptr<QTemporaryDir> m_batch;
     std::unique_ptr<QTemporaryDir> m_compression;
     QVariantMap m_compressionDetails;
+    QStringList m_compressionInputs;
     qint64 m_compressionSize = 0;
     std::unique_ptr<QTemporaryDir> m_image;
     std::unique_ptr<QTemporaryDir> m_reader;
     QVariantMap m_imageResult;
+    QString m_imageInput;
+    QString m_readerInput;
     qint64 m_readerSize = 0;
     int m_imageRevision = -1;
     QList<int> m_readerCache;

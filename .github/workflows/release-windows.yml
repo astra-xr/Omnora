@@ -107,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        previous: ['0.9.0', '0.9.3', '0.9.4', '1.0.0', '1.1.0', '2.1.1']
+        previous: ['0.9.0', '0.9.3', '0.9.4', '1.0.0', '1.1.0', '2.1.1', '2.2.2']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -130,8 +130,8 @@ jobs:
             '2.1.1' = @('Omnora-2.1.1-Windows-x64-Full-Setup.exe', '08370fef92d8295eb28a39b9547be8ffaea14bf0e9aaee7788c4c96627ca7528')
           }
           $version = $env:PREVIOUS_VERSION
-          if ($version -eq '1.1.0') {
-            $name = 'Omnora-1.1.0-Windows-x64-Full-Setup.exe'
+          if ($version -in @('1.1.0', '2.2.2')) {
+            $name = "Omnora-$version-Windows-x64-Full-Setup.exe"
             $release = gh api "repos/astra-xr/Omnora/releases/tags/v$version"
             if ($LASTEXITCODE) { throw "Unable to read published release v$version" }
             $assets = @(($release | ConvertFrom-Json).assets | Where-Object { $_.name -ceq $name })

@@ -81,14 +81,14 @@ static QFileInfo lastOutput(const Controller &controller, const QString &name)
     return QFileInfo(QDir(job.value("directory").toString()).filePath(name));
 }
 
-static bool runTask(Controller &controller, const std::function<bool()> &start)
+static bool runTask(Controller &controller, const std::function<bool()> &start, int timeout = 8000)
 {
     const auto count = controller.jobs().size();
     QEventLoop wait;
     QObject::connect(&controller, &Controller::jobsChanged, &wait, [&] {
         if (!controller.busy()) wait.quit();
     });
-    QTimer::singleShot(8000, &wait, &QEventLoop::quit);
+    QTimer::singleShot(timeout, &wait, &QEventLoop::quit);
     if (!start())
         return false;
     if (controller.busy())
@@ -737,11 +737,17 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     auto *projectObject = root->findChild<QObject *>("projectWorkbench");
     if (!projectObject)
         return false;
-    const auto saved = controller.saveProject({}, QStringLiteral("项目样本"), {png});
+    const auto otherText = files.filePath(QStringLiteral("其他项目.txt"));
+    {
+        QFile other(otherText);
+        if (!other.open(QIODevice::WriteOnly) || other.write("Second page") != 11)
+            return false;
+    }
+    const auto saved = controller.saveProject({}, QStringLiteral("项目样本"), {png, pdf});
     const auto projectId = saved.value("id").toString();
     if (!saved.value("error").toString().isEmpty() || !controller.activateProject(projectId) ||
         !runTask(controller, [&] {
-            controller.submit("file.hash", {png}, {}, files.filePath("project-out"));
+            controller.submit("file.hash", {pdf}, {}, files.filePath("project-out"));
             return true;
         }) || !controller.reloadProjects().isEmpty())
         return false;
@@ -753,16 +759,864 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     if (tasks.size() != 1)
         return false;
     const auto outputs = tasks.constFirst().toMap().value("outputs").toList();
+    const auto taskId = tasks.constFirst().toMap().value("taskId").toString();
+    const auto firstTrace = controller.projectTaskTrace(projectId, taskId);
+    const auto firstSources = firstTrace.value("sources").toList();
+    if (!firstTrace.value("sourcesKnown").toBool() || firstSources.size() != 1 ||
+        firstSources.constFirst().toMap().value("kind") != "projectInput" ||
+        firstSources.constFirst().toMap().value("pathAtUse").toString() != pdf)
+        return false;
+    const auto originalAssetId = firstSources.constFirst().toMap().value("assetId").toString();
+    if (originalAssetId.size() != 32 || firstTrace.value("outputs").toList().size() != 1)
+        return false;
+    const auto outputAssetId = firstTrace.value("outputs").toList().constFirst().toMap().value("assetId").toString();
+    if (outputAssetId.size() != 32 || outputAssetId == originalAssetId)
+        return false;
     const auto hashed = lastOutput(controller, "hashes.json").absoluteFilePath();
     auto projectView = engine.newQObject(projectObject);
-    if (project.value("inputs").toStringList() != QStringList{QDir::fromNativeSeparators(png)} ||
+    const auto other = controller.saveProject({}, QStringLiteral("其他项目"), {otherText});
+    const auto otherId = other.value("id").toString();
+    if (project.value("inputs").toStringList() != QStringList{QDir::fromNativeSeparators(png), QDir::fromNativeSeparators(pdf)} ||
         outputs.size() != 1 || outputs.constFirst().toMap().value("path").toString() != hashed ||
+        otherId.isEmpty() || !other.value("error").toString().isEmpty() ||
         !invokeQml(projectView, "show", {engine.toScriptValue(QVariantList{png})}) ||
-        projectView.property("selectedId").toString() != projectId ||
-        !invokeQml(projectView, "close"))
+        projectView.property("selectedId").toString() != projectId)
         return false;
+
+    const auto search = [&](const QString &query) {
+        projectView.setProperty("showSearch", true);
+        return invokeQml(projectView, "searchText", {QJSValue(query)}) &&
+               waitUntil([&] { return !controller.inspecting() && !projectView.property("searchPending").toBool(); });
+    };
+    if (!search("sha256") || projectView.property("searchResults").property("length").toInt() != 1 ||
+        QDir::fromNativeSeparators(projectView.property("searchResults").property(0).property("path").toString()) != hashed)
+        return false;
+    const auto counts = [&](const QString &prefix) {
+        return projectView.property("searchMessage").toString().startsWith(prefix);
+    };
+    if (!counts(QStringLiteral("已读取 2 份")) ||
+        !invokeQml(projectView, "setIndexEnabled", {QJSValue(true)}) ||
+        !search("sha256") || !counts(QStringLiteral("复用 0 份 · 提取 2 份")) ||
+        !search("Second page") || !counts(QStringLiteral("复用 2 份 · 提取 0 份")) ||
+        projectView.property("searchResults").property("length").toInt() != 1) {
+        qWarning() << "Project index search failed:" << projectView.property("searchMessage").toString();
+        return false;
+    }
+    const auto hit = projectView.property("searchResults").property(0);
+    if (QDir::fromNativeSeparators(hit.property("path").toString()) != pdf || hit.property("page").toInt() != 2 ||
+        !invokeQml(projectView, "openSearchHit", {hit}) ||
+        !waitUntil([&] {
+            return !controller.inspecting() && reader.property("visible").toBool() &&
+                   reader.property("shownDocument").toBool() && reader.property("currentPage").toInt() == 1 &&
+                   QDir::fromNativeSeparators(reader.property("sourcePath").toString()) == pdf;
+        }) ||
+        !invokeQml(reader, "close"))
+        return false;
+
+    const auto moved = files.filePath(QStringLiteral("迁移 后.pdf"));
+    if (!QFile::rename(pdf, moved) || controller.isCurrentProjectHit(hit.toVariant().toMap()) ||
+        !invokeQml(projectView, "show", {engine.toScriptValue(QVariantList{})}) ||
+        !search("Second page") || projectView.property("searchResults").property("length").toInt() != 0 ||
+        projectView.property("searchIssues").property("length").toInt() != 1 ||
+        controller.relocateProjectInput(projectId, pdf, QUrl::fromLocalFile(png)).value("error").toString().isEmpty() ||
+        !invokeQml(projectView, "beginRelocation", {QJSValue(pdf)}) ||
+        !invokeQml(projectView, "relocate", {engine.toScriptValue(QUrl::fromLocalFile(moved))}) ||
+        !controller.reloadProjects().isEmpty() || !search("Second page"))
+        return false;
+    const auto relocated = controller.projects().constFirst().toMap();
+    if (relocated.value("inputs").toStringList() != QStringList{QDir::fromNativeSeparators(png), QDir::fromNativeSeparators(moved)} ||
+        relocated.value("tasks").toList() != tasks || contents(moved) != initialPdf ||
+        projectView.property("searchResults").property("length").toInt() != 1 ||
+        QDir::fromNativeSeparators(projectView.property("searchResults").property(0).property("path").toString()) != moved ||
+        !controller.removeProject(otherId).isEmpty())
+        return false;
+    qInfo("Project checks passed: scoped inputs and outputs, PDF page jump, missing reference and relocation with history preserved.");
+    if (!counts(QStringLiteral("复用 1 份 · 提取 1 份")) ||
+        !invokeQml(projectView, "setIndexEnabled", {QJSValue(false)}) ||
+        !search("Second page") || !counts(QStringLiteral("已读取 2 份")) ||
+        !invokeQml(projectView, "setIndexEnabled", {QJSValue(true)}) ||
+        !search("Second page") || !counts(QStringLiteral("复用 0 份 · 提取 2 份"))) {
+        qWarning() << "Project index reset failed:" << projectView.property("searchMessage").toString();
+        return false;
+    }
+    qInfo("Project index checks passed: opt-in, cold and warm searches, relocation, clear and rebuild.");
+
+    const auto traceFailure = [](const char *stage) {
+        qWarning("Project provenance verification failed at %s.", stage);
+        return false;
+    };
+    auto *traceObject = root->findChild<QObject *>("projectTaskTrace");
+    if (!traceObject || !invokeQml(projectView, "showTaskTrace", {QJSValue(taskId)}))
+        return traceFailure("opening the source view");
+    const auto tracedInput = projectView.property("taskTrace").property("sources").property(0);
+    if (!traceObject->property("visible").toBool() || tracedInput.property("assetId").toString() != originalAssetId ||
+        tracedInput.property("pathAtUse").toString() != pdf || tracedInput.property("currentPath").toString() != moved ||
+        !tracedInput.property("available").toBool() || !invokeQml(engine.newQObject(traceObject), "close") ||
+        !invokeQml(projectView, "close") || !controller.projectTaskTrace(otherId, taskId).contains("error"))
+        return traceFailure("showing original and current locations");
+    const auto runHash = [&](const QString &path, const QString &folder) {
+        return runTask(controller, [&] {
+            controller.submit("file.hash", {path}, {}, files.filePath(folder));
+            return true;
+        });
+    };
+    if (!runHash(hashed, "follow-up"))
+        return traceFailure("using the generated file");
+    const auto chainedId = controller.jobs().constLast().toMap().value("taskId").toString();
+    const auto chained = controller.projectTaskTrace(projectId, chainedId).value("sources").toList();
+    if (chained.size() != 1 || chained.constFirst().toMap().value("kind") != "artifact" ||
+        chained.constFirst().toMap().value("producerTaskId").toString() != taskId ||
+        chained.constFirst().toMap().value("assetId").toString() != outputAssetId)
+        return traceFailure("matching the generating task");
+    {
+        QFile altered(hashed);
+        if (!altered.open(QIODevice::Append) || altered.write(" ") != 1)
+            return traceFailure("preparing a changed artifact");
+    }
+    if (!runHash(hashed, "after-edit"))
+        return traceFailure("using the changed artifact");
+    const auto alteredId = controller.jobs().constLast().toMap().value("taskId").toString();
+    const auto unlinked = controller.projectTaskTrace(projectId, alteredId).value("sources").toList();
+    if (unlinked.size() != 1 || unlinked.constFirst().toMap().value("kind") != "submission" ||
+        unlinked.constFirst().toMap().contains("producerTaskId"))
+        return traceFailure("rejecting the changed artifact link");
+
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{png}));
+    if (!invokeQml(window, "openImageWorkbench") ||
+        !waitUntil([&] { return editor.property("currentPreview").toBool(); }) ||
+        !runTask(controller, [&] { return invokeQml(editor, "exportImage"); }) ||
+        !invokeQml(editor, "close"))
+        return traceFailure("exporting the image workbench preview");
+    const auto imageTaskId = controller.jobs().constLast().toMap().value("taskId").toString();
+    const auto imageSources = controller.projectTaskTrace(projectId, imageTaskId).value("sources").toList();
+    if (imageSources.size() != 1 || imageSources.constFirst().toMap().value("pathAtUse").toString() != png ||
+        !controller.projectTaskTrace(projectId, imageTaskId).value("sourcesKnown").toBool())
+        return traceFailure("recording the workbench input");
+
+    const auto secret = QStringLiteral("ProjectFixtureSecret_300");
+    const auto secretPath = files.filePath(secret + ".txt");
+    {
+        QFile sensitive(secretPath);
+        if (!sensitive.open(QIODevice::WriteOnly) || sensitive.write("fixture") != 7)
+            return traceFailure("creating the protected fixture");
+    }
+    if (!runTask(controller, [&] {
+            controller.submit("privacy.encrypt", {secretPath}, {{"password", secret}}, files.filePath("protected"));
+            return true;
+        }) || !controller.reloadProjects().isEmpty())
+        return traceFailure("running the protected request");
+    const auto protectedTask = controller.jobs().constLast().toMap();
+    if (protectedTask.value("state") != QStringLiteral("完成") ||
+        controller.projectTaskTrace(projectId, protectedTask.value("taskId").toString()).value("sourcesKnown").toBool() ||
+        QJsonDocument::fromVariant(controller.projects()).toJson(QJsonDocument::Compact).contains(secret.toUtf8()))
+        return traceFailure("omitting protected source metadata");
+    qInfo("Project provenance checks passed: stable original ID after relocation, linked generated input, changed artifact rejection, workbench export, protected request omission.");
     return controller.removeProject(projectId).isEmpty() && controller.activeProject().isEmpty() &&
-           QFileInfo::exists(hashed) && contents(png) == initialPng;
+           QFileInfo::exists(hashed) && contents(moved) == initialPdf && contents(png) == initialPng;
+}
+
+static bool waitForVerification(const std::function<bool()> &condition, int timeout = 10000);
+
+static bool verifyLibraries(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir files;
+    auto *projectObject = root->findChild<QObject *>("projectWorkbench");
+    auto *libraryObject = root->findChild<QObject *>("libraryWorkbench");
+    if (!files.isValid() || !projectObject || !libraryObject) return false;
+    auto projects = engine.newQObject(projectObject);
+    auto view = engine.newQObject(libraryObject);
+    const auto fail = [&](const char *stage) {
+        qWarning() << "Library verification failed:" << stage << view.property("message").toString();
+        return false;
+    };
+    const auto note = files.filePath(QStringLiteral("共享原件.txt"));
+    const auto extra = files.filePath(QStringLiteral("乙库独有.txt"));
+    const auto moved = files.filePath(QStringLiteral("新位置.txt"));
+    for (const auto &path : {note, extra}) {
+        QFile file(path);
+        if (!file.open(QIODevice::NewOnly | QIODevice::WriteOnly) || file.write("library sample") != 14)
+            return fail("write fixture");
+    }
+    auto window = engine.newQObject(root);
+    if (!invokeQml(window, "openWorkspace", {QJSValue("projects")}) ||
+        !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")}) ||
+        !libraryObject->property("visible").toBool()) return fail("open library manager");
+    const auto call = [&](const char *name, const QJSValueList &args) {
+        return view.property(QString::fromLatin1(name)).callWithInstance(view, args).toBool();
+    };
+    const auto add = [&](const QStringList &paths, const QString &project = {}, const QString &task = {}) {
+        return call("add", {engine.toScriptValue(paths), QJSValue(project), QJSValue(task)});
+    };
+    const auto members = [&] { return view.property("selected").property("members"); };
+    if (!call("create", {QJSValue("Library A")}) || !add({note})) return fail("first file reference");
+    const auto first = view.property("selectedId").toString();
+    const auto personal = QStringLiteral("甲库自用");
+    const auto review = QStringLiteral("待复习");
+    const auto firstAsset = members().property(0).property("assetId").toString();
+    if (!controller.changeMemberTag(first, firstAsset, personal, true).isEmpty()) return fail("tag standalone reference");
+    const auto saved = controller.saveProject({}, QStringLiteral("资料库来源"), {note});
+    const auto owner = saved.value("id").toString();
+    if (!saved.value("error").toString().isEmpty() || !controller.activateProject(owner) ||
+        !runTask(controller, [&] { controller.submit("file.hash", {note}, {}, files.filePath("result")); return true; }))
+        return fail("produce real artifact");
+    const auto task = controller.jobs().constLast().toMap().value("taskId").toString();
+    const auto trace = controller.projectTaskTrace(owner, task);
+    const auto inputId = trace.value("sources").toList().value(0).toMap().value("assetId").toString();
+    const auto output = trace.value("outputs").toList().value(0).toMap();
+    const auto outputPath = output.value("path").toString();
+    auto *join = libraryObject->findChild<QObject *>("addSelectedLibrarySource");
+    if (inputId.size() != 32 || output.value("assetId").toString().size() != 32 ||
+        !call("create", {QJSValue("Library B")}) || !add({note}, owner) || !add({note, extra}) ||
+        !invokeQml(view, "close") || !invokeQml(projects, "openLibraries", {owner, task, outputPath}) ||
+        !join || !join->property("visible").toBool() || !QMetaObject::invokeMethod(join, "clicked"))
+        return fail("project inputs and artifact to second library");
+    const auto second = view.property("selectedId").toString();
+    if (members().property("length").toInt() != 3 ||
+        members().property(0).property("assetId").toString() != inputId ||
+        members().property(2).property("assetId").toString() != output.value("assetId").toString())
+        return fail("existing asset IDs and duplicate prevention");
+    const auto artifactId = output.value("assetId").toString();
+    const auto extraId = members().property(1).property("assetId").toString();
+    if (!runTask(controller, [&] { controller.submit("file.hash", {outputPath}, {}, files.filePath("reuse")); return true; }))
+        return fail("reuse library artifact in downstream task");
+    const auto downstream = controller.jobs().constLast().toMap().value("taskId").toString();
+    const auto origin = controller.projectTaskTrace(owner, downstream).value("sources").toList().value(0).toMap();
+    if (origin.value("assetId") != artifactId || origin.value("producerTaskId") != task ||
+        members().property(2).property("taskId").toString() != task) return fail("match downstream provenance");
+    auto *tagEditor = libraryObject->findChild<QObject *>("libraryTagEditor");
+    auto *tagInput = libraryObject->findChild<QObject *>("libraryTagInput");
+    auto *addTag = libraryObject->findChild<QObject *>("libraryAddTag");
+    auto *sourceFilter = libraryObject->findChild<QObject *>("librarySourceFilter");
+    auto *tagFilter = libraryObject->findChild<QObject *>("libraryTagFilter");
+    if (!tagEditor || !tagInput || !addTag || !sourceFilter || !tagFilter) return fail("tag controls");
+    const auto tagMember = [&](const QString &id) {
+        if (!invokeQml(view, "editTags", {id}) || !tagEditor->property("visible").toBool()) return false;
+        tagInput->setProperty("text", " " + review + " ");
+        if (!QMetaObject::invokeMethod(addTag, "clicked") ||
+            !call("changeTag", {review, true}) || !invokeQml(engine.newQObject(tagEditor), "close")) return false;
+        return true;
+    };
+    const auto shownIds = [&] {
+        QStringList ids;
+        for (const auto &row : view.property("shownMembers").toVariant().toList())
+            ids.append(row.toMap().value("assetId").toString());
+        return ids;
+    };
+    const auto choose = [](QObject *control, int index) {
+        return QMetaObject::invokeMethod(control, "activated", Q_ARG(int, index));
+    };
+    if (members().property(0).property("tags").property("length").toInt() != 0 ||
+        !tagMember(inputId) || !tagMember(artifactId) ||
+        members().property(2).property("tags").toVariant().toStringList() != QStringList{review} ||
+        controller.changeMemberTag(second, inputId, "a\nb", true).isEmpty())
+        return fail("edit and deduplicate local tags");
+    if (!choose(tagFilter, 1) || shownIds() != QStringList{extraId} ||
+        !choose(sourceFilter, 3) || shownIds() != QStringList{extraId} ||
+        !choose(tagFilter, 2) || !shownIds().isEmpty() ||
+        !choose(sourceFilter, 0) || shownIds() != QStringList{inputId, artifactId} ||
+        !choose(sourceFilter, 1) || shownIds() != QStringList{inputId} ||
+        !choose(sourceFilter, 2) || shownIds() != QStringList{artifactId})
+        return fail("source, untagged, tag and combined filters");
+    if (!controller.changeMemberTag(second, artifactId, review, false).isEmpty() ||
+        call("useMembers", {QJSValue(""), QJSValue(false)}) || !shownIds().isEmpty() ||
+        !libraryObject->property("visible").toBool() ||
+        !tagMember(artifactId) || shownIds() != QStringList{artifactId} ||
+        !call("useMembers", {QJSValue(""), QJSValue(false)}) ||
+        window.property("inputs").toVariant().toStringList() != QStringList{outputPath} ||
+        !invokeQml(window, "openWorkspace", {QJSValue("projects")}) ||
+        !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")}))
+        return fail("recheck external tag edit and load only matches");
+    view.setProperty("selectedId", first);
+    if (members().property("length").toInt() != 1 || members().property(0).property("assetId").toString() != inputId ||
+        members().property(0).property("tags").toVariant().toStringList() != QStringList{personal} ||
+        add({extra, files.filePath("missing.txt")}) || members().property("length").toInt() != 1)
+        return fail("independent scope and atomic add");
+    if (!QFile::rename(note, moved) ||
+        !controller.relocateProjectInput(owner, note, QUrl::fromLocalFile(moved)).value("error").toString().isEmpty() ||
+        !controller.removeProject(owner).isEmpty() || !invokeQml(view, "close") ||
+        !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")}))
+        return fail("relocate then reopen after source project removal");
+    if (members().property(0).property("path").toString() != moved ||
+        members().property(0).property("originalPath").toString() != note ||
+        !choose(sourceFilter, 1) || !choose(tagFilter, 2) || shownIds() != QStringList{inputId} ||
+        !call("removeMember", {QJSValue(inputId)}) || members().property("length").toInt() != 0 ||
+        !shownIds().isEmpty() || !add({moved}) || !shownIds().isEmpty() ||
+        !members().property(0).property("tags").toVariant().toStringList().isEmpty() ||
+        !call("removeLibrary", {QJSValue(first)}) || view.property("selectedId").toString() != second ||
+        members().property("length").toInt() != 3 || members().property(0).property("path").toString() != moved ||
+        members().property(0).property("tags").toVariant().toStringList() != QStringList{review} ||
+        !choose(sourceFilter, 2) || !choose(tagFilter, 2) || shownIds() != QStringList{artifactId})
+        return fail("remove only first library membership and list");
+    view.property("resetFilters").callWithInstance(view);
+    auto *preview = root->findChild<QObject *>("studioPreview");
+    if (!preview || !call("useMembers", {QJSValue(inputId), QJSValue(true)}) ||
+        !waitForVerification([&] { return !controller.inspecting() && preview->property("ready").toBool(); }) ||
+        engine.newQObject(preview).property("paths").property(0).toString() != moved ||
+        !invokeQml(engine.newQObject(preview), "close") || !invokeQml(window, "openWorkspace", {QJSValue("projects")}) ||
+        !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")}))
+        return fail("preview relocated member");
+    if (!call("useMembers", {QJSValue(""), QJSValue(false)}) ||
+        window.property("inputs").toVariant().toStringList() != QStringList{moved, extra, outputPath})
+        return fail("load remaining library into workspace");
+    {
+        QFile changed(outputPath);
+        if (!changed.open(QIODevice::Append) || changed.write(" ") != 1) return false;
+    }
+    auto *searchObject = root->findChild<QObject *>("libraryBodySearch");
+    if (!searchObject || !invokeQml(window, "openWorkspace", {QJSValue("projects")}) ||
+        !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")}) ||
+        !call("openBodySearch", {})) return fail("open search with changed artifact");
+    auto bodySearch = engine.newQObject(searchObject);
+    if (!bodySearch.property("search").callWithInstance(bodySearch, {QJSValue("library sample")}).toBool() ||
+        !waitForVerification([&] { return !controller.inspecting() && !bodySearch.property("pending").toBool(); }) ||
+        bodySearch.property("hits").property("length").toInt() != 2 ||
+        bodySearch.property("issues").property("length").toInt() != 1 ||
+        QDir::fromNativeSeparators(bodySearch.property("issues").property(0).property("path").toString()) != outputPath ||
+        !invokeQml(bodySearch, "close") || !invokeQml(view, "close") || !invokeQml(projects, "close"))
+        return fail("exclude changed artifact and keep valid members searchable");
+    if (!controller.libraryInputs(second, {}).contains("error") ||
+        controller.libraryInputs(second, inputId).value("paths").toStringList() != QStringList{moved} ||
+        !controller.removeLibrary(second).isEmpty() || !controller.libraryView().value("libraries").toList().isEmpty())
+        return fail("changed artifact and final removal");
+    QFile original(moved);
+    if (!original.open(QIODevice::ReadOnly) || original.readAll() != "library sample" ||
+        !QFileInfo::exists(extra) || !QFileInfo::exists(outputPath)) return fail("retain original files");
+    qInfo("Library checks passed: shared asset ID, independent members, disk reopen, relocation, artifact validation, workspace load and non-destructive removal.");
+    qInfo("Library tag checks passed: per-library labels, identity promotion, combined filters, downstream provenance, stale results, filtered load and membership cleanup.");
+    return true;
+}
+
+static bool verifyLibrarySearch(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir files;
+    auto *projectObject = root->findChild<QObject *>("projectWorkbench");
+    auto *libraryObject = root->findChild<QObject *>("libraryWorkbench");
+    auto *searchObject = root->findChild<QObject *>("libraryBodySearch");
+    auto *openButton = root->findChild<QObject *>("openLibraryBodySearch");
+    auto *queryInput = root->findChild<QObject *>("libraryBodyQuery");
+    auto *runButton = root->findChild<QObject *>("runLibraryBodySearch");
+    auto *readerObject = root->findChild<QObject *>("pdfReader");
+    if (!files.isValid() || !projectObject || !libraryObject || !searchObject || !openButton ||
+        !queryInput || !runButton || !readerObject) return false;
+    auto window = engine.newQObject(root);
+    auto projects = engine.newQObject(projectObject);
+    auto library = engine.newQObject(libraryObject);
+    auto search = engine.newQObject(searchObject);
+    auto reader = engine.newQObject(readerObject);
+    const auto fail = [&](const char *stage) {
+        qWarning() << "Library body search failed:" << stage << search.property("notice").toString();
+        return false;
+    };
+    const auto write = [](const QString &path, const QByteArray &body) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(body) == body.size();
+    };
+    const auto pdf = files.filePath(QStringLiteral("两页资料.pdf"));
+    const auto moved = files.filePath(QStringLiteral("迁移资料.pdf"));
+    const auto note = files.filePath(QStringLiteral("甲库.txt"));
+    const auto folder = files.filePath(QStringLiteral("乙库"));
+    const auto other = QDir(folder).filePath(QStringLiteral("笔记.md"));
+    if (!QDir().mkpath(folder) || !write(note, "library needle in A") || !write(other, "library needle in B")) return false;
+    {
+        QPdfWriter writer(pdf);
+        QPainter painter(&writer);
+        if (!painter.isActive()) return false;
+        painter.drawText(800, 600, "cover");
+        if (!writer.newPage()) return false;
+        painter.drawText(800, 600, "library needle in PDF");
+    }
+    const auto project = controller.saveProject({}, QStringLiteral("库内正文验收"), {pdf}).value("id").toString();
+    const auto first = controller.createLibrary("Search A").value("id").toString();
+    const auto second = controller.createLibrary("Search B").value("id").toString();
+    if (project.isEmpty() || first.isEmpty() || second.isEmpty() ||
+        !controller.addLibraryMembers(first, {pdf}, project, {}).isEmpty() ||
+        !controller.addLibraryMembers(first, {note}, {}, {}).isEmpty() ||
+        !controller.addLibraryMembers(second, {folder}, {}, {}).isEmpty()) return fail("fixtures");
+    const auto openLibrary = [&](const QString &id) {
+        if (!invokeQml(window, "openWorkspace", {QJSValue("projects")}) ||
+            !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")})) return false;
+        library.setProperty("selectedId", id);
+        return library.property("selectedId").toString() == id;
+    };
+    const auto showSearch = [&] {
+        return openButton->property("enabled").toBool() && QMetaObject::invokeMethod(openButton, "clicked") &&
+               search.property("visible").toBool();
+    };
+    const auto start = [&](const QString &term) {
+        return search.property("search").callWithInstance(search, {QJSValue(term)}).toBool();
+    };
+    const auto done = [&] {
+        return waitForVerification([&] { return !controller.inspecting() && !search.property("pending").toBool(); });
+    };
+    const auto run = [&](const QString &term) { return start(term) && done(); };
+    const auto hits = [&] { return search.property("hits"); };
+    const auto openHit = [&](const QJSValue &hit) {
+        return search.property("openHit").callWithInstance(search, {hit}).toBool();
+    };
+    const auto hitPath = [](const QJSValue &hit) { return QDir::fromNativeSeparators(hit.property("path").toString()); };
+    if (!openLibrary(first)) return fail("select library");
+    const auto members = library.property("shownMembers");
+    const auto pdfId = members.property(0).property("assetId").toString();
+    const auto noteId = members.property(1).property("assetId").toString();
+    if (!controller.changeMemberTag(first, pdfId, "review", true).isEmpty() ||
+        !controller.changeMemberTag(first, noteId, "review", true).isEmpty() || !showSearch()) return fail("tagged fixtures");
+    queryInput->setProperty("text", "library needle");
+    if (!runButton->property("enabled").toBool() || !QMetaObject::invokeMethod(runButton, "clicked") ||
+        !done() || hits().property("length").toInt() != 2)
+        return fail("whole library");
+    QSet<QString> hitPaths{hitPath(hits().property(0)), hitPath(hits().property(1))};
+    if (hitPaths != QSet<QString>{pdf, note}) return fail("exclude other library");
+    const auto changeIndex = [&](bool enabled, bool clear) {
+        return search.property("changeIndex").callWithInstance(search, {QJSValue(enabled), QJSValue(clear)}).toBool();
+    };
+    const auto counts = [&](const QString &prefix) { return search.property("notice").toString().startsWith(prefix); };
+    if (!changeIndex(true, false) || !run("library needle") || !counts(QStringLiteral("复用 0 份 · 提取 2 份")) ||
+        !run("library needle") || !counts(QStringLiteral("复用 2 份 · 提取 0 份")) ||
+        !changeIndex(true, true) || !run("library needle") || !counts(QStringLiteral("复用 0 份 · 提取 2 份")))
+        return fail("FTS5 index cold, warm and rebuild");
+    library.setProperty("tagFilter", "review");
+    library.setProperty("sourceFilter", "projectInput");
+    if (search.property("visible").toBool() || hits().property("length").toInt() ||
+        !queryInput->property("text").toString().isEmpty() || !showSearch() ||
+        !run("library needle") || hits().property("length").toInt() != 1 ||
+        !run("library needle") || !counts(QStringLiteral("复用 1 份 · 提取 0 份")) ||
+        hits().property(0).property("page").toInt() != 2 || !openHit(hits().property(0)) ||
+        !waitForVerification([&] {
+            return !controller.inspecting() && reader.property("visible").toBool() &&
+                   reader.property("shownDocument").toBool() && reader.property("currentPage").toInt() == 1 &&
+                   QDir::fromNativeSeparators(reader.property("sourcePath").toString()) == pdf;
+        }) || !invokeQml(reader, "close")) return fail("combined filter and real PDF page");
+    if (!openLibrary(first) || !QFile::rename(pdf, moved) || !showSearch() || !changeIndex(false, false) ||
+        !run("library needle") || !counts(QStringLiteral("已读取 1 份")) ||
+        hits().property("length").toInt() != 1 || hitPath(hits().property(0)) != note ||
+        search.property("issues").property("length").toInt() != 1) return fail("skip moved reference");
+    const auto oldHit = hits().property(0);
+    if (!write(note, "updated content") || openHit(oldHit) || !run("library needle") || hits().property("length").toInt() ||
+        !run("updated content") || hitPath(hits().property(0)) != note) return fail("stale hit and fresh read");
+    if (!controller.relocateProjectInput(project, pdf, QUrl::fromLocalFile(moved)).value("error").toString().isEmpty() ||
+        !run("library needle") || hits().property("length").toInt() != 1 || hitPath(hits().property(0)) != moved)
+        return fail("relocation");
+    if (!start("library needle") || !controller.removeLibraryMember(first, pdfId).isEmpty() || !done() ||
+        hits().property("length").toInt() || !search.property("notice").toString().contains(QStringLiteral("已变化")))
+        return fail("remove during search");
+    if (!invokeQml(search, "close") || !showSearch() || !run("updated content") ||
+        hits().property("length").toInt() != 1 || !controller.removeLibraryMember(first, noteId).isEmpty() ||
+        openHit(hits().property(0)) || !invokeQml(search, "close") || !invokeQml(library, "refresh"))
+        return fail("remove before preview");
+    library.setProperty("tagFilter", "review");
+    if (openButton->property("enabled").toBool() || controller.searchLibrary(first, {{"tag","review"}}, {}, "library").isEmpty())
+        return fail("empty scope");
+    library.setProperty("selectedId", second);
+    if (!showSearch() || !run("library needle") || hits().property("length").toInt() != 1 || hitPath(hits().property(0)) != other ||
+        !openHit(hits().property(0))) return fail("folder member in second library");
+    auto *preview = root->findChild<QObject *>("studioPreview");
+    if (!preview || !waitForVerification([&] { return !controller.inspecting() && preview->property("ready").toBool(); }) ||
+        QDir::fromNativeSeparators(engine.newQObject(preview).property("paths").property(0).toString()) != other ||
+        !invokeQml(engine.newQObject(preview), "close") || !controller.removeLibrary(first).isEmpty() ||
+        !controller.removeLibrary(second).isEmpty() || !controller.removeProject(project).isEmpty()) return fail("text preview and cleanup");
+    qInfo("Library body search passed: two libraries, folder member, combined filters, PDF page 2, relocation, changed text, stale membership and empty scope.");
+    qInfo("Library FTS5 checks passed: opt in, cold and warm searches, filtered PDF page hit, rebuild and disable.");
+    return true;
+}
+
+static bool verifyLibraryFileSearch(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir files;
+    const auto folderA = files.filePath(QStringLiteral("讲座甲"));
+    const auto folderB = files.filePath(QStringLiteral("讲座乙"));
+    const auto movedFolder = files.filePath(QStringLiteral("归档"));
+    for (const auto &dir : {folderA, folderB, movedFolder})
+        if (!QDir().mkpath(dir)) return false;
+    const auto name = QStringLiteral("讲义.TxT");
+    const auto first = QDir(folderA).filePath(name);
+    const auto sameName = QDir(folderB).filePath(name);
+    const auto outside = files.filePath(name);
+    const auto moved = QDir(movedFolder).filePath(name);
+    const auto readme = QDir(folderB).filePath("README");
+    for (const auto &path : {first, sameName, readme, outside}) {
+        const auto date = path == first ? QDate(2024, 6, 1) : QDate(2024, 6, 2);
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) ||
+            (path != readme && file.write(path.toUtf8()) != path.toUtf8().size()) ||
+            !file.flush() || !file.setFileTime(QDateTime(date, QTime(12, 0)), QFileDevice::FileModificationTime)) return false;
+    }
+    const auto projectId = controller.saveProject({}, "Metadata source", {first}).value("id").toString();
+    const auto libraryId = controller.createLibrary("Metadata A").value("id").toString();
+    const auto otherId = controller.createLibrary("Metadata B").value("id").toString();
+    if (projectId.isEmpty() || libraryId.isEmpty() || otherId.isEmpty() ||
+        !controller.addLibraryMembers(libraryId, {first}, projectId, {}).isEmpty() ||
+        !controller.addLibraryMembers(libraryId, {folderB}, {}, {}).isEmpty() ||
+        !controller.addLibraryMembers(otherId, {outside}, {}, {}).isEmpty()) return false;
+
+    const auto child = [&](const char *name) { return root->findChild<QObject *>(name); };
+    auto *libraryObject = child("libraryWorkbench"), *searchObject = child("libraryBodySearch");
+    auto *open = child("openLibraryFileSearch"), *submit = child("runLibraryBodySearch");
+    auto *fileName = child("libraryFindName"), *pathText = child("libraryFindPath");
+    auto *extension = child("libraryFindExtension"), *noExtension = child("libraryFindNoExtension");
+    auto *preview = child("studioPreview"), *projects = child("projectWorkbench");
+    auto *minBytes = child("libraryFindMinBytes"), *maxBytes = child("libraryFindMaxBytes");
+    auto *startDate = child("libraryFindStartDate"), *endDate = child("libraryFindEndDate");
+    if (!libraryObject || !searchObject || !open || !submit || !fileName || !pathText ||
+        !extension || !noExtension || !preview || !projects || !minBytes || !maxBytes || !startDate || !endDate) return false;
+    auto library = engine.newQObject(libraryObject);
+    auto search = engine.newQObject(searchObject);
+    const auto fail = [&](const char *stage) {
+        qWarning() << "Library metadata verification failed:" << stage << search.property("notice").toString();
+        return false;
+    };
+    const auto showLibrary = [&](const QString &id) {
+        if (!invokeQml(engine.newQObject(root), "openWorkspace", {QJSValue("projects")}) ||
+            !invokeQml(engine.newQObject(projects), "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")})) return false;
+        library.setProperty("selectedId", id);
+        return library.property("selectedId").toString() == id;
+    };
+    const auto click = [](QObject *control) {
+        return control->property("enabled").toBool() && QMetaObject::invokeMethod(control, "clicked");
+    };
+    const auto submitFind = [&] {
+        return click(submit) && waitForVerification([&] { return !controller.inspecting() && !search.property("pending").toBool(); });
+    };
+    const auto openFind = [&] { return click(open) && search.property("visible").toBool() && search.property("metadata").toBool(); };
+    const auto find = [&](const QString &fragment, const QString &location, const QString &suffix, bool noSuffix = false) {
+        fileName->setProperty("text", fragment);
+        pathText->setProperty("text", location);
+        extension->setProperty("text", suffix);
+        noExtension->setProperty("checked", noSuffix);
+        return submitFind() &&
+               search.property("notice").toString().startsWith(QStringLiteral("已检查"));
+    };
+    const auto paths = [&] {
+        QStringList result;
+        for (const auto &hit : search.property("hits").toVariant().toList())
+            result.append(QDir::fromNativeSeparators(hit.toMap().value("path").toString()));
+        result.sort();
+        return result;
+    };
+    const auto openHit = [&](const QJSValue &hit) { return search.property("openHit").callWithInstance(search, {hit}).toBool(); };
+    if (!showLibrary(libraryId)) return fail("library selection");
+    const auto members = library.property("selected").property("members");
+    const auto fileId = members.property(0).property("assetId").toString();
+    const auto folderId = members.property(1).property("assetId").toString();
+    if (!controller.changeMemberTag(libraryId, fileId, "review", true).isEmpty() ||
+        !controller.changeMemberTag(libraryId, folderId, "review", true).isEmpty() || !openFind() ||
+        submit->property("enabled").toBool()) return fail("empty conditions");
+    QStringList both{first, sameName};
+    both.sort();
+    if (!find(QStringLiteral("讲义"), {}, ".tXt") || paths() != both ||
+        !find({}, {}, {}, true) || paths() != QStringList{readme} ||
+        !find(QStringLiteral("不存在"), {}, {}) || !paths().isEmpty()) return fail("names, suffix, extensionless and no matches");
+    maxBytes->setProperty("text", "0");
+    if (!find({}, {}, {}) || paths() != QStringList{readme}) return fail("zero-byte upper bound");
+    minBytes->setProperty("text", "1");
+    if (!submitFind() || !search.property("notice").toString().contains(QStringLiteral("最小文件大小")) || !paths().isEmpty())
+        return fail("invalid reversed byte bounds");
+    minBytes->setProperty("text", QString{});
+    maxBytes->setProperty("text", QString{});
+    startDate->setProperty("text", "2024-06-02");
+    endDate->setProperty("text", "2024-06-02");
+    if (!find(QStringLiteral("讲义"), QStringLiteral("讲座乙/讲"), "TXT") || paths() != QStringList{sameName} ||
+        !openHit(search.property("hits").property(0)) ||
+        !waitForVerification([&] { return !controller.inspecting() && preview->property("ready").toBool(); }) ||
+        QDir::fromNativeSeparators(engine.newQObject(preview).property("paths").property(0).toString()) != sameName ||
+        !invokeQml(engine.newQObject(preview), "close") || !showLibrary(libraryId)) return fail("exact preview");
+    library.setProperty("tagFilter", "review");
+    library.setProperty("sourceFilter", "projectInput");
+    if (!openFind()) return fail("open filtered search");
+    minBytes->setProperty("text", QString::number(QFileInfo(first).size()));
+    endDate->setProperty("text", "2024-06-01");
+    if (!find({}, {}, "txt") || paths() != QStringList{first}) return fail("member, size and date filters");
+    const auto oldHit = search.property("hits").property(0);
+    if (!QFile::rename(first, moved) ||
+        !controller.relocateProjectInput(projectId, first, QUrl::fromLocalFile(moved)).value("error").toString().isEmpty() ||
+        openHit(oldHit) || !find({}, QStringLiteral("讲座甲"), "txt") || !paths().isEmpty() ||
+        !find({}, QStringLiteral("归档"), "txt") || paths() != QStringList{moved}) return fail("relocation");
+    const auto relocatedHit = search.property("hits").property(0);
+    if (!controller.removeLibraryMember(libraryId, fileId).isEmpty() || openHit(relocatedHit) ||
+        !invokeQml(search, "close") || !invokeQml(library, "refresh") || open->property("enabled").toBool())
+        return fail("removed membership");
+    library.setProperty("selectedId", otherId);
+    if (!openFind() || !find(QStringLiteral("讲义"), {}, {}) || paths() != QStringList{outside} ||
+        !invokeQml(search, "close") || !invokeQml(library, "close") || !invokeQml(engine.newQObject(projects), "close") ||
+        !controller.removeLibrary(libraryId).isEmpty() || !controller.removeLibrary(otherId).isEmpty() ||
+        !controller.removeProject(projectId).isEmpty()) return fail("other library and cleanup");
+    qInfo("Library metadata checks passed: duplicate names, Unicode paths, extensions, exact preview, scoped filters, relocation and removal.");
+    qInfo("Library metadata ranges passed: zero bytes, reversed bounds, inclusive local date and filters combined.");
+    return true;
+}
+
+static bool verifyLibraryOrigins(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir files;
+    auto *projectObject = root->findChild<QObject *>("projectWorkbench");
+    auto *libraryObject = root->findChild<QObject *>("libraryWorkbench");
+    auto *searchObject = root->findChild<QObject *>("libraryBodySearch");
+    auto *readerObject = root->findChild<QObject *>("pdfReader");
+    auto *previewObject = root->findChild<QObject *>("studioPreview");
+    if (!files.isValid() || !projectObject || !libraryObject || !searchObject || !readerObject || !previewObject) return false;
+    auto projects = engine.newQObject(projectObject);
+    auto library = engine.newQObject(libraryObject);
+    auto search = engine.newQObject(searchObject);
+    auto reader = engine.newQObject(readerObject);
+    auto preview = engine.newQObject(previewObject);
+    const auto fail = [&](const char *step) {
+        qWarning() << "Library origin checks failed:" << step << search.property("notice").toString();
+        return false;
+    };
+    const auto pdf = files.filePath(QStringLiteral("扫描原件.pdf"));
+    const auto moved = files.filePath(QStringLiteral("原件移动后.pdf"));
+    const auto scanFixture = qEnvironmentVariable("FORMABOX_VERIFY_ORIGIN_SCAN");
+    if (scanFixture.isEmpty()) {
+        QPdfWriter writer(pdf);
+        QPainter painter(&writer);
+        if (!painter.isActive()) return false;
+        painter.drawText(800, 600, "Cover page");
+        if (!writer.newPage()) return false;
+        painter.drawText(800, 600, "ARCHIVE TARGET 402");
+    } else if (!QFile::copy(scanFixture, pdf)) return fail("copy real scanned PDF fixture");
+
+    const auto audioFixture = qEnvironmentVariable("FORMABOX_VERIFY_ORIGIN_AUDIO");
+    const auto audio = files.filePath(QStringLiteral("原始录音.wav"));
+    QVariantList inputs{pdf};
+    if (!audioFixture.isEmpty()) {
+        if (!QFile::copy(audioFixture, audio)) return fail("copy real speech fixture");
+        inputs.append(audio);
+    }
+    const auto projectId = controller.saveProject({}, "Origin verification", inputs).value("id").toString();
+    const auto libraryId = controller.createLibrary("Origin artifacts").value("id").toString();
+    if (projectId.isEmpty() || libraryId.isEmpty() || !controller.activateProject(projectId)) return fail("new project and library");
+    const auto addOutput = [&](const QString &expectedSuffix) {
+        const auto job = controller.jobs().constLast().toMap();
+        for (const auto &entry : job.value("outputs").toList()) {
+            const auto item = entry.toMap();
+            const auto path = item.value("path").toString();
+            if (QFileInfo(path).suffix() == expectedSuffix && item.contains("searchOrigin") &&
+                controller.addLibraryMembers(libraryId, {path}, projectId, job.value("taskId").toString()).isEmpty())
+                return path;
+        }
+        return QString{};
+    };
+    if (!runTask(controller, [&] { controller.submit("pdf.ocr", {pdf}, {{"language", "eng"}}, files.filePath("ocr")); return true; },
+                 90000)) return fail("run PDF OCR");
+    const auto derivative = addOutput("pdf");
+    if (derivative.isEmpty()) return fail("record OCR origin");
+
+    const auto openSearch = [&] {
+        if (!invokeQml(engine.newQObject(root), "openWorkspace", {QJSValue("projects")}) ||
+            !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")})) return false;
+        library.setProperty("selectedId", libraryId);
+        return library.property("openBodySearch").callWithInstance(library).toBool();
+    };
+    const auto query = [&](const char *term) {
+        return search.property("search").callWithInstance(search, {QJSValue(QString::fromLatin1(term))}).toBool() &&
+               waitForVerification([&] { return !controller.inspecting() && !search.property("pending").toBool(); });
+    };
+    const auto firstHit = [&] { return search.property("hits").property(0); };
+    const auto origin = [&] { return search.property("openOrigin").callWithInstance(search, {firstHit()}).toBool(); };
+    const auto openedPage = [&](const QString &path) {
+        return waitForVerification([&] {
+            return !controller.inspecting() && reader.property("shownDocument").toBool() &&
+                   reader.property("currentPage").toInt() == 1 &&
+                   QDir::fromNativeSeparators(reader.property("sourcePath").toString()) == QDir::fromNativeSeparators(path);
+        });
+    };
+    if (!openSearch() || !query("archive target") || firstHit().property("originKind").toString() != "pdf" ||
+        !origin() || !openedPage(pdf) || !invokeQml(reader, "close")) return fail("follow OCR hit to original page 2");
+    if (!QFile::rename(pdf, moved) ||
+        !controller.relocateProjectInput(projectId, pdf, QUrl::fromLocalFile(moved)).value("error").toString().isEmpty() ||
+        !openSearch() || !query("archive target") || !origin() || !openedPage(moved) ||
+        !invokeQml(reader, "close")) return fail("follow relocated original");
+    {
+        QFile changed(moved);
+        if (!changed.open(QIODevice::Append) || changed.write(" ") != 1) return false;
+    }
+    if (!openSearch() || !query("archive target") || origin() ||
+        !search.property("notice").toString().contains(QStringLiteral("原件已移动或修改")) ||
+        !search.property("openHit").callWithInstance(search, {firstHit()}).toBool() ||
+        !openedPage(derivative) || !invokeQml(reader, "close")) return fail("reject stale original and preview derivative");
+
+    if (!audioFixture.isEmpty()) {
+        if (!runTask(controller, [&] { controller.submit("audio.transcribe", {audio}, {{"language", "en"}}, files.filePath("speech")); return true; },
+                     90000) || addOutput("srt").isEmpty()) return fail("transcribe real speech and register subtitle");
+        if (!openSearch() || !query("country") || firstHit().property("originKind").toString() != "transcript")
+            return fail("find timed subtitle");
+        const auto start = firstHit().property("start_ms").toNumber() / 1000;
+        const auto end = firstHit().property("end_ms").toNumber() / 1000;
+        if (!(start >= 0 && end > start) || !origin()) return fail("follow original audio hit");
+        if (!waitForVerification([&] { return !controller.inspecting() && preview.property("ready").toBool(); })) {
+            qWarning() << "Original audio could not be previewed:" << preview.property("note").toString();
+            return fail("prepare original audio selection");
+        }
+        if (preview.property("toolId").toString() != "audio.timeline" ||
+            QDir::fromNativeSeparators(preview.property("paths").property(0).toString()) != audio ||
+            qAbs(preview.property("options").property("start").toNumber() - start) > 0.001 ||
+            qAbs(preview.property("options").property("end").toNumber() - qMin(end, preview.property("mediaDuration").toNumber())) > 0.001 ||
+            !invokeQml(preview, "close")) return fail("open original audio and select actual cue interval");
+        qInfo("Library timed origin passed: real transcription, subtitle cue and original audio selection.");
+    }
+    if (!controller.removeLibrary(libraryId).isEmpty() || !controller.removeProject(projectId).isEmpty())
+        return fail("cleanup verification catalog");
+    qInfo("Library OCR origin passed: original PDF page 2, relocation, stale source and derivative preview.");
+    return true;
+}
+
+static bool verifyExtensions(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir files;
+    auto *object = root->findChild<QObject *>("extensionManager");
+    if (!files.isValid() || !object) return false;
+    auto pane = engine.newQObject(object);
+    const auto fail = [&](const char *stage) {
+        qWarning() << "Declarative extension verification failed:" << stage << pane.property("notice").toString();
+        return false;
+    };
+    const auto id = QStringLiteral("qa.text-audit");
+    const auto source = files.filePath(QStringLiteral("待清理.txt"));
+    const QByteArray original("alpha\nalpha\n\nbeta\n");
+    {
+        QFile file(source);
+        if (!file.open(QIODevice::WriteOnly) || file.write(original) != original.size()) return false;
+    }
+    QJsonObject manifest{{"api", 1}, {"id", id}, {"version", "1.0.0"}, {"name", "Text cleanup audit"},
+        {"description", "Remove blank and repeated lines then count the cleaned text."}, {"author", "Test author"},
+        {"license", "MIT"}, {"permissions", QJsonArray{"input.read", "output.write"}},
+        {"steps", QJsonArray{QJsonObject{{"tool", "text.clean"}, {"params", QJsonObject{{"dedup", true}, {"blank", true}}}},
+                              QJsonObject{{"tool", "text.stats"}, {"params", QJsonObject{}}}}}};
+    const auto fixture = [&](const QString &label, const QJsonObject &data) {
+        QFile file(files.filePath(label + ".omnora-plugin.json"));
+        const auto bytes = QJsonDocument(data).toJson(QJsonDocument::Compact);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() ? QUrl::fromLocalFile(file.fileName()) : QUrl{};
+    };
+    const auto destination = files.filePath("out");
+    const auto show = [&] { return invokeQml(pane, "show", {engine.toScriptValue(QVariantList{source}), QJSValue(destination)}); };
+    const auto call = [&](const char *method, const QJSValueList &args = {}) {
+        return pane.property(QString::fromLatin1(method)).callWithInstance(pane, args).toBool();
+    };
+    auto bad = manifest;
+    bad["api"] = 2;
+    if (controller.installExtension(fixture("unsupported", bad)).isEmpty()) return fail("unsupported API");
+    bad = manifest;
+    bad["permissions"] = QJsonArray{"input.read", "output.write", "network"};
+    if (controller.installExtension(fixture("permissions", bad)).isEmpty()) return fail("ungranted permission");
+    bad = manifest;
+    bad["steps"] = QJsonArray{QJsonObject{{"tool", "file.hash"}, {"params", QJsonObject{{"output", files.path()}}}}};
+    if (controller.installExtension(fixture("params", bad)).isEmpty()) return fail("arbitrary parameter");
+    bad["steps"] = QJsonArray{QJsonObject{{"tool", "folder.batch"}, {"params", QJsonObject{}}}};
+    if (controller.installExtension(fixture("tool", bad)).isEmpty()) return fail("non-allowlisted tool");
+    const auto url = fixture("author", manifest);
+    if (!show() || !call("install", {engine.toScriptValue(url)}) ||
+        controller.installExtension(url).isEmpty() || pane.property("selectedId").toString() != id ||
+        pane.property("selected").property("enabled").toBool() ||
+        controller.runExtension(id, {source}, destination).isEmpty()) return fail("install disabled with duplicate guard");
+    if (!call("setEnabled", {QJSValue(true)}) || !invokeQml(pane, "close") || !show() ||
+        !pane.property("selected").property("enabled").toBool() ||
+        !runTask(controller, [&] { return call("run"); })) return fail("persist enable and execute tool recipe");
+    const auto lastJob = controller.jobs().constLast().toMap();
+    if (!lastJob.value("title").toString().contains("Text cleanup audit (1.0.0)"))
+        return fail("plugin identity in task history");
+    QFile statistics;
+    for (const auto &item : lastJob.value("outputs").toList()) {
+        const auto path = item.toMap().value("path").toString();
+        if (QFileInfo(path).fileName() == "statistics.json") statistics.setFileName(path);
+    }
+    if (!statistics.exists() || !statistics.open(QIODevice::ReadOnly) ||
+        QJsonDocument::fromJson(statistics.readAll()).array().at(0).toObject().value("lines") != QJsonValue(2))
+        return fail("verify derived statistics");
+    QFile input(source);
+    if (!input.open(QIODevice::ReadOnly) || input.readAll() != original || !show() ||
+        !call("setEnabled", {QJSValue(false)}) || controller.runExtension(id, {source}, destination).isEmpty() ||
+        !call("uninstall", {QJSValue(id)}) || !controller.extensions().value("plugins").toList().isEmpty() ||
+        controller.runExtension(id, {source}, destination).isEmpty() ||
+        !QFileInfo::exists(statistics.fileName()) || !invokeQml(pane, "close"))
+        return fail("disable and uninstall preserve originals and results");
+    qInfo("Extension checks passed: manifest API, permissions and tool validation, install, enable, real two-step job, disable and uninstall.");
+    return true;
+}
+
+static bool verifyLegacyProjectTrace()
+{
+    QTemporaryDir directory;
+    if (!directory.isValid()) return false;
+    const auto projectId = TaskStore::newId();
+    const auto oldTaskId = TaskStore::newId();
+    const auto original = directory.filePath(QStringLiteral("旧项目.txt"));
+    const auto moved = directory.filePath(QStringLiteral("新位置.txt"));
+    {
+        QFile file(original);
+        if (!file.open(QIODevice::WriteOnly) || file.write("fixture") != 7) return false;
+    }
+    const QVariantMap legacyTask{{"taskId", oldTaskId}, {"title", "legacy"}, {"state", "完成"},
+                                 {"outputs", QVariantList{QVariantMap{{"path", original}}}}};
+    const QVariantMap project{{"id", projectId}, {"name", "legacy"}, {"inputs", QVariantList{original}},
+                              {"tasks", QVariantList{legacyTask}}};
+    const auto before = QJsonDocument::fromVariant(QVariantMap{{"version", 1}, {"projects", QVariantList{project}}}).toJson();
+    {
+        QFile catalogFile(directory.filePath("projects.json"));
+        if (!catalogFile.open(QIODevice::WriteOnly) || catalogFile.write(before) != before.size()) return false;
+    }
+    ProjectCatalog catalog(directory.path());
+    const auto legacy = catalog.taskTrace(projectId, oldTaskId, {});
+    if (legacy.contains("error") || legacy.value("sourcesKnown").toBool() || legacy.value("outputs").toList().size() != 1)
+        return false;
+
+    const auto newTaskId = TaskStore::newId();
+    const QVariantMap newTask{{"taskId", newTaskId}, {"projectId", projectId}, {"title", "new"}, {"state", "等待"}};
+    QVariantList records;
+    if (!catalog.record(newTask, QStringList{original}, records).isEmpty()) return false;
+    const auto captured = catalog.taskTrace(projectId, newTaskId, {}).value("sources").toList();
+    if (captured.size() != 1) return false;
+    const auto capturedId = captured.first().toMap().value("assetId").toString();
+    ProjectCatalog otherWindow(directory.path());
+    const auto collection = otherWindow.createLibrary("legacy inputs").value("id").toString();
+    if (collection.isEmpty() || !catalog.addLibraryMembers(collection, {original}, {}, {}).isEmpty() ||
+        otherWindow.libraryInputs(collection, capturedId).value("paths").toStringList() != QStringList{original})
+        return false;
+    const auto format = [&] {
+        QFile file(directory.filePath("projects.json"));
+        return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object().value("version").toInt() : 0;
+    };
+    if (format() != 2 || !catalog.changeMemberTag(collection, capturedId, "one", true).isEmpty() ||
+        format() != 3 || !otherWindow.changeMemberTag(collection, capturedId, "two", true).isEmpty())
+        return false;
+    const auto savedLabels = ProjectCatalog(directory.path()).libraryView().value("libraries").toList().value(0).toMap()
+        .value("members").toList().value(0).toMap().value("tags").toStringList();
+    if (savedLabels != QStringList{"one", "two"} || !catalog.changeMemberTag(collection, capturedId, "one", false).isEmpty() ||
+        !otherWindow.changeMemberTag(collection, capturedId, "two", false).isEmpty() || format() != 2)
+        return false;
+    qInfo("Library tag storage passed: two catalog instances, reopen and format 2 to 3 to 2.");
+    auto replacement = moved;
+    if (capturedId.size() != 32 || !QFile::rename(original, moved) ||
+        !catalog.relocateInput(projectId, original, replacement, records).isEmpty()) return false;
+    const auto reopened = ProjectCatalog(directory.path()).taskTrace(projectId, newTaskId, {}).value("sources").toList();
+    if (reopened.size() != 1 || reopened.first().toMap().value("assetId").toString() != capturedId ||
+        reopened.first().toMap().value("currentPath").toString() != moved) return false;
+
+    auto editedId = projectId;
+    if (!catalog.save(editedId, "legacy", {}, records).isEmpty()) return false;
+    const auto removedInput = catalog.taskTrace(projectId, newTaskId, {}).value("sources").toList();
+    if (removedInput.size() != 1 || !removedInput.first().toMap().value("currentPath").toString().isEmpty() ||
+        removedInput.first().toMap().value("pathAtUse").toString() != original || !QFileInfo::exists(moved)) return false;
+    qInfo("Legacy project check passed: no inferred sources, ID survives reopen and relocation, removed reference preserves history.");
+    if (!catalog.setIndexEnabled(projectId, true, records).isEmpty()) return false;
+    const auto path = catalog.indexPath(projectId);
+    {
+        QFile fixture(path);
+        if (!fixture.open(QIODevice::NewOnly | QIODevice::WriteOnly) || fixture.write("fixture") != 7) return false;
+    }
+    {
+        auto busy = catalog.lockIndex(projectId);
+        if (!busy || catalog.remove(projectId, records).isEmpty() ||
+            catalog.setIndexEnabled(projectId, false, records).isEmpty() || !QFileInfo::exists(path)) return false;
+    }
+    if (!catalog.remove(projectId, records).isEmpty() || QFileInfo::exists(path) || !QFileInfo::exists(moved)) return false;
+    qInfo("Project index cleanup passed: locked index retained; removing the project removed its cache and preserved the source.");
+    if (ProjectCatalog(directory.path()).libraryInputs(collection, capturedId).value("paths").toStringList() != QStringList{moved} ||
+        !otherWindow.removeLibrary(collection).isEmpty()) return false;
+    QFile stored(directory.filePath("projects.json"));
+    if (!stored.open(QIODevice::ReadOnly)) return false;
+    const auto cleaned = QJsonDocument::fromJson(stored.readAll()).object();
+    if (cleaned.value("version").toInt() != 1 || cleaned.contains("libraryAssets") || !QFileInfo::exists(moved)) return false;
+    qInfo("Legacy library migration passed: independent catalog instances retained the original asset ID and last known location.");
+    return true;
 }
 
 static bool verifyAutomation(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
@@ -1014,14 +1868,35 @@ static bool verifyWorkerFailure(Controller &controller)
             wait.quit();
     });
     QTimer::singleShot(6500, &wait, &QEventLoop::quit);
-    controller.submit("image.convert", {fixture.filePath("missing.png")}, {}, fixture.filePath("out"));
+    const auto privateName = QStringLiteral("private-diagnostic-marker.mp4");
+    controller.submit("video.convert", {fixture.filePath(privateName)}, {}, fixture.filePath("out"));
     if (controller.busy())
         wait.exec();
     if (controller.busy() || controller.jobs().size() != count + 1)
         return false;
     const auto job = controller.jobs().constLast().toMap();
-    return job.value("state") == QStringLiteral("失败") && job.value("errorCode") == "file_not_found" &&
-           job.value("canRetry").toBool() && !QFileInfo(fixture.filePath("out")).exists();
+    const auto id = job.value("taskId").toString();
+    const auto safeReport = controller.taskDiagnostic(id);
+    const auto report = QJsonDocument::fromJson(safeReport.toUtf8()).object();
+    const auto task = report.value("task").toObject();
+    const auto events = task.value("events").toArray();
+    const auto destination = QUrl::fromLocalFile(fixture.filePath("diagnostic.json"));
+    if (job.value("state") != QStringLiteral("失败") || job.value("errorCode") != "file_not_found" ||
+        !job.value("canRetry").toBool() || QFileInfo(fixture.filePath("out")).exists() ||
+        !job.value("message").toString().contains(privateName) || safeReport.contains(privateName) ||
+        safeReport.contains(fixture.path()) || report.value("application_version").toString() != QCoreApplication::applicationVersion() ||
+        !report.value("catalogue_engine_availability_at_export").toObject().contains("ffmpeg") ||
+        task.value("error_code") != "file_not_found" || task.value("phase") != "failed" || events.size() != 3 ||
+        events.first().toObject().value("phase") != "queued" ||
+        events.last().toObject().value("phase") != "failed" ||
+        !controller.exportTaskDiagnostic(id, destination).isEmpty() ||
+        controller.exportTaskDiagnostic(id, destination).isEmpty())
+        return false;
+    QFile json(destination.toLocalFile());
+    if (!json.open(QIODevice::ReadOnly) || json.readAll() != safeReport.toUtf8())
+        return false;
+    qInfo("Task diagnostic export verified: version, engine, events, redaction and overwrite refusal.");
+    return true;
 }
 
 static bool verifyTaskStorage(const QString &directory)
@@ -1515,7 +2390,7 @@ static bool verifyScanLibrary(QQmlApplicationEngine &engine, QObject *root, Cont
         retried[1].toMap().value("scanFailures").toList().isEmpty();
 }
 
-static bool waitForVerification(const std::function<bool()> &condition, int timeout = 10000)
+static bool waitForVerification(const std::function<bool()> &condition, int timeout)
 {
     if (condition()) return true;
     QEventLoop loop;
@@ -1714,7 +2589,7 @@ static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controll
         qWarning("Studio preview or favorites verification failed.");
         return false;
     }
-    if (!verifyReadingAndImageWorkbenches(engine, root, controller)) {
+    if (!verifyLegacyProjectTrace() || !verifyReadingAndImageWorkbenches(engine, root, controller)) {
         qWarning("Image workbench or PDF reading, search and annotation export failed.");
         return false;
     }
@@ -1722,6 +2597,11 @@ static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controll
         qWarning("Scan library import, search page or isolated retry failed.");
         return false;
     }
+    if (!verifyLibraries(engine, root, controller)) return false;
+    if (!verifyLibrarySearch(engine, root, controller)) return false;
+    if (!verifyLibraryFileSearch(engine, root, controller)) return false;
+    if (!verifyLibraryOrigins(engine, root, controller)) return false;
+    if (!verifyExtensions(engine, root, controller)) return false;
     const auto call = [&](const char *method, const QJSValueList &arguments = {}) {
         return invokeQml(window, method, arguments);
     };
@@ -1746,9 +2626,14 @@ static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controll
         return false;
     auto history = engine.newQObject(root->findChild<QObject *>("taskHistory"));
     const auto job = controller.jobs().constLast().toMap();
+    auto diagnosticReview = engine.newQObject(root->findChild<QObject *>("taskDiagnosticReview"));
     const bool historyWorks = invokeQml(history, "showTask", {QJSValue(job.value("taskId").toString()),
                                                               QJSValue(job.value("title").toString())}) &&
-                              history.property("records").property("length").toInt() == 3 && invokeQml(history, "close");
+                              history.property("records").property("length").toInt() == 3 &&
+                              history.property("canExportDiagnostic").toBool() && invokeQml(history, "showDiagnostic") &&
+                              history.property("diagnosticText").toString().contains("file_not_found") &&
+                              diagnosticReview.property("visible").toBool() && invokeQml(diagnosticReview, "close") &&
+                              invokeQml(history, "close");
     if (!historyWorks || !verifyAutomation(engine, root, controller) || !verifyAutomationBacklog()) {
         qWarning("Task history or file automation verification failed.");
         return false;

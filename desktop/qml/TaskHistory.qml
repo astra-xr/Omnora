@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 
 SurfaceDialog {
     id: dialog
@@ -10,6 +11,10 @@ SurfaceDialog {
     property var nodes: []
     property bool showNodes: false
     property string notice: ""
+    property string diagnosticText: ""
+    property string diagnosticError: ""
+    readonly property bool canExportDiagnostic: controller.jobs.some(task => task.taskId === taskId &&
+        ["失败", "已取消", "已中断"].includes(task.state))
     title: "执行记录"
     anchors.centerIn: Overlay.overlay
     width: Math.min(parent.width - 32, 680)
@@ -24,6 +29,67 @@ SurfaceDialog {
         showNodes = nodes.length > 0
         notice = ""
         open()
+    }
+
+    function showDiagnostic() {
+        diagnosticText = controller.taskDiagnostic(taskId)
+        if (!diagnosticText) {
+            notice = "当前任务没有可导出的诊断"
+            return false
+        }
+        diagnosticError = ""
+        diagnosticReview.open()
+        return true
+    }
+
+    FileDialog {
+        id: saveDiagnostic
+        title: "保存脱敏任务诊断"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "json"
+        nameFilters: ["JSON 诊断 (*.json)"]
+        onAccepted: {
+            dialog.diagnosticError = dialog.controller.exportTaskDiagnostic(dialog.taskId, selectedFile)
+            if (!dialog.diagnosticError) {
+                diagnosticReview.close()
+                dialog.notice = "诊断已保存到所选位置"
+            }
+        }
+    }
+    SurfaceDialog {
+        id: diagnosticReview
+        objectName: "taskDiagnosticReview"
+        title: "预览脱敏任务诊断"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(parent.width - 32, 680)
+        height: Math.min(parent.height - 32, 480)
+        modal: true
+        contentItem: ColumnLayout {
+            Label { text: "导出应用版本、相关引擎状态、错误码和执行阶段。" }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                TextArea {
+                    text: dialog.diagnosticText
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.WrapAnywhere
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !!dialog.diagnosticError
+                text: dialog.diagnosticError
+                color: Theme.warning
+                wrapMode: Text.WrapAnywhere
+            }
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            GlowButton { text: "保存 JSON"; primary: true; onClicked: saveDiagnostic.open() }
+            GlowButton { text: "关闭"; onClicked: diagnosticReview.close() }
+        }
     }
     Timer {
         running: dialog.visible
@@ -159,6 +225,7 @@ SurfaceDialog {
     footer: RowLayout {
         Label { text: dialog.notice; visible: !!text; color: Theme.warning; Layout.leftMargin: 8 }
         Item { Layout.fillWidth: true }
+        GlowButton { text: "导出诊断"; visible: dialog.canExportDiagnostic; onClicked: dialog.showDiagnostic() }
         GlowButton { text: "关闭"; Layout.margins: 8; onClicked: dialog.close() }
     }
 }

@@ -67,6 +67,7 @@ QVariantMap snapshot(QVariantMap fields, const QStringList &secrets = {})
             auto output = value.toMap();
             for (const auto *key : {"name", "path"})
                 output[key] = redact(output.value(key).toString(), secrets);
+            output.remove("searchOrigin");
             value = output;
         }
         if (fields.contains("outputs"))
@@ -79,6 +80,14 @@ QVariantMap snapshot(QVariantMap fields, const QStringList &secrets = {})
 QString TaskStore::newId()
 {
     return QUuid::createUuid().toString(QUuid::Id128);
+}
+
+QVariantMap TaskStore::redactedView(const QVariantMap &view, const QJsonObject &request)
+{
+    QStringList secrets;
+    collectPasswords(request, secrets);
+    std::sort(secrets.begin(), secrets.end(), [](const auto &a, const auto &b) { return a.size() > b.size(); });
+    return snapshot(view, secrets);
 }
 
 TaskStore::TaskStore(const QString &directory)

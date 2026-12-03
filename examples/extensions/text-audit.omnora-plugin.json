@@ -1,0 +1,14 @@
+{
+  "api": 1,
+  "id": "examples.text-audit",
+  "version": "1.0.0",
+  "name": "清理文本并生成统计",
+  "description": "从所选 UTF-8 文本生成去重副本，再统计清理后的内容。",
+  "author": "Omnora 示例",
+  "license": "MIT",
+  "permissions": ["input.read", "output.write"],
+  "steps": [
+    {"tool": "text.clean", "params": {"dedup": true, "blank": true}},
+    {"tool": "text.stats", "params": {}}
+  ]
+}

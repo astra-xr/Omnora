@@ -205,14 +205,18 @@ def ocr_engine(ctx, lang):
 
 @tool('image.ocr','图片','图片文字识别',[param('language','Tesseract 语言','chi_sim+eng')],engines=['tesseract'])
 def ocr(ctx,inputs,p):
+    from .core import record_search_origin, search_origin
+
     lang=str(p['language'])
     engine=ocr_engine(ctx, lang)
     def one(f,i):
+        origin=search_origin(f, 'image')
         out=ctx.path(f'{i+1:04d}-{f.stem}.txt')
         with tempfile.TemporaryDirectory(prefix='ocr-',dir=ctx.root) as folder:
             work=Path(folder)
             save_png(load(f),work/'input.png')
             recognize_png(ctx, engine, work/'input.png', out, lang)
+        record_search_origin(ctx, out, f, origin)
         return out
     return each(ctx,inputs,one)
 

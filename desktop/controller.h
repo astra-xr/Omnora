@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <memory>
 #include "engineregistry.h"
+#include "extensionstore.h"
 #include "flowschedule.h"
 #include "inspectionrunner.h"
 #include "previewservice.h"
@@ -51,7 +52,41 @@ public:
  QVariantList projects() const { return m_projects; }
  QString activeProject() const { return m_activeProject; }
  Q_INVOKABLE QString reloadProjects();
+ Q_INVOKABLE QVariantMap libraryView() const { return projectCatalog.libraryView(); }
+ Q_INVOKABLE QVariantMap extensions() const { return extensionStore.view(); }
+ Q_INVOKABLE QString installExtension(const QUrl &source) const { return extensionStore.install(source.toLocalFile()); }
+ Q_INVOKABLE QString enableExtension(const QString &id, bool enable) const { return extensionStore.setEnabled(id, enable); }
+ Q_INVOKABLE QString uninstallExtension(const QString &id) const { return extensionStore.remove(id); }
+ Q_INVOKABLE QString runExtension(const QString &id, const QVariantList &inputs, const QString &output);
+ Q_INVOKABLE QVariantMap createLibrary(const QString &name) { return projectCatalog.createLibrary(name); }
+ Q_INVOKABLE QString removeLibrary(const QString &id) { return projectCatalog.removeLibrary(id); }
+ Q_INVOKABLE QString addLibraryMembers(const QString &id, const QStringList &paths, const QString &projectId,
+                                       const QString &taskId) { return projectCatalog.addLibraryMembers(id, paths, projectId, taskId); }
+ Q_INVOKABLE QString removeLibraryMember(const QString &id, const QString &asset) { return projectCatalog.removeLibraryMember(id, asset); }
+ Q_INVOKABLE QVariantMap libraryInputs(const QString &id, const QString &asset) const { return projectCatalog.libraryInputs(id, asset); }
+ Q_INVOKABLE QString changeMemberTag(const QString &id, const QString &asset, const QString &label, bool add) {
+  return projectCatalog.changeMemberTag(id, asset, label, add);
+ }
+ Q_INVOKABLE QVariantList filterLibraryMembers(const QVariantList &members, const QVariantMap &filter) const {
+  return ProjectCatalog::filterMembers(members, filter);
+ }
+ Q_INVOKABLE QVariantMap filteredLibraryInputs(const QString &id, const QVariantMap &filter, const QStringList &shown) const {
+  return projectCatalog.libraryInputs(id, {}, filter, shown);
+ }
  Q_INVOKABLE QVariantMap saveProject(QString id, const QString &name, const QVariantList &inputs);
+ Q_INVOKABLE QVariantMap relocateProjectInput(const QString &id, const QString &previous, const QUrl &replacement);
+ Q_INVOKABLE QVariantMap projectTaskTrace(const QString &id, const QString &taskId) const;
+ Q_INVOKABLE QString searchProject(const QString &id, const QString &query);
+ Q_INVOKABLE QString searchLibrary(const QString &id, const QVariantMap &filter, const QStringList &shown, const QString &query);
+ Q_INVOKABLE QString findLibraryFiles(const QString &id, const QVariantMap &filter, const QStringList &shown, const QVariantMap &fields);
+ Q_INVOKABLE QString configureLibraryIndex(const QString &id, bool enabled, bool clear) const {
+  return projectCatalog.configureLibraryIndex(id, enabled, clear);
+ }
+ Q_INVOKABLE QString validateLibraryHit(const QString &id, const QVariantMap &filter, const QStringList &shown, const QVariantMap &hit) const;
+ Q_INVOKABLE QVariantMap libraryHitOrigin(const QString &id, const QVariantMap &filter, const QStringList &shown, const QVariantMap &hit) const;
+ Q_INVOKABLE QString setProjectIndexEnabled(const QString &id, bool enabled);
+ Q_INVOKABLE void cancelProjectSearch();
+ Q_INVOKABLE bool isCurrentProjectHit(const QVariantMap &hit) const;
  Q_INVOKABLE QString removeProject(const QString &id);
  Q_INVOKABLE bool activateProject(const QString &id);
  Q_INVOKABLE bool setFavorites(const QStringList &ids);
@@ -71,6 +106,8 @@ public:
  Q_INVOKABLE QVariantList useResults(int index, const QVariantList &paths) const;
  Q_INVOKABLE bool openResult(int index, const QString &path);
  Q_INVOKABLE QVariantList taskEvents(const QString &taskId);
+ Q_INVOKABLE QString taskDiagnostic(const QString &taskId);
+ Q_INVOKABLE QString exportTaskDiagnostic(const QString &taskId, const QUrl &destination);
  Q_INVOKABLE void previewRename(const QVariantList &inputs, const QVariantMap &params);
  Q_INVOKABLE void reload();
  Q_INVOKABLE QString localPath(const QUrl &url) const;
@@ -117,6 +154,8 @@ signals:
  void presetsChanged();
  void favoritesChanged();
  void projectsChanged();
+ void projectSearchReady(QString projectId, QVariantMap result, QString error);
+ void librarySearchReady(QString libraryId, QVariantMap result, QString error);
  void keepInTrayChanged();
  void studioPreviewReady(QVariantMap preview, QString error);
  void flowPreviewReady(QVariantMap result, QString error);
@@ -147,12 +186,16 @@ private:
  PreviewService previews;
  TaskStore taskStore;
  ProjectCatalog projectCatalog;
+ ExtensionStore extensionStore;
+ std::unique_ptr<QLockFile> projectIndexLock;
+ QString projectIndexPath;
+ QString libraryIndexPath;
  FlowSchedule flowSchedule;
  QTimer triggerTimer;
  QString lastTriggerError;
  QVariantList m_projects;
  QString m_activeProject;
- void recordProjectTask(const QVariantMap &task);
+ void recordProjectTask(const QVariantMap &task, const std::optional<QStringList> &submittedInputs = std::nullopt);
  QString m_historyWarning;
  QVariantList m_jobs;
  QString m_status;
@@ -167,6 +210,8 @@ private:
  QVariantMap candidateEngines;
  bool saveEngines = false;
  void finishEngineCheck(const QJsonValue &result, QString error);
+ QString startLibrarySearch(const QString &id, const QVariantMap &filter, const QStringList &shown,
+                            const QString &command, QJsonObject request);
  QString recordPreviewExport(const PreviewService::SavedPreview &saved, const QString &title);
  void attachWorker(WorkerSlot &slot);
  void startJob(WorkerSlot &slot, Request request, bool heavy);
@@ -175,7 +220,8 @@ private:
  bool storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight);
  void reportHistoryError(const QString &error);
  void enqueue(QJsonObject request, QString title, int existing = -1, const QString &jobId = {});
- QString submitGraphJob(const QVariantMap &workflow, const QVariantList &inputs, const QString &output, const QString &jobId);
+ QString submitGraphJob(const QVariantMap &workflow, const QVariantList &inputs, const QString &output, const QString &jobId,
+                        const QString &title = {});
  QString flowOutputRoot(const QString &taskId, QString *state = nullptr) const;
  void update(int index, QVariantMap values, const QJsonObject *request = nullptr, bool inFlight = false);
  void setStatus(QString);

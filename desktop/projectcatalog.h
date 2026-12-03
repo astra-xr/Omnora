@@ -1,18 +1,50 @@
 #pragma once
 
 #include <QString>
+#include <QLockFile>
+#include <QStringList>
 #include <QVariant>
 #include <functional>
+#include <memory>
+#include <optional>
 
 class ProjectCatalog final {
 public:
     explicit ProjectCatalog(const QString &directory);
     QString read(QVariantList &projects) const;
     QString save(QString &id, const QString &name, const QVariantList &inputs, QVariantList &projects) const;
+    QString relocateInput(const QString &id, const QString &previous, QString &replacement, QVariantList &projects) const;
     QString remove(const QString &id, QVariantList &projects) const;
-    QString record(const QVariantMap &task, QVariantList &projects) const;
+    QString indexPath(const QString &id) const;
+    std::unique_ptr<QLockFile> lockIndex(const QString &id) const;
+    QString setIndexEnabled(const QString &id, bool enabled, QVariantList &projects) const;
+    QString record(const QVariantMap &task, const std::optional<QStringList> &submittedInputs,
+                   QVariantList &projects) const;
+    QVariantMap taskTrace(const QString &id, const QString &taskId, const QVariantMap &latestTask) const;
+    QVariantMap libraryView() const;
+    QVariantMap createLibrary(const QString &name) const;
+    QString removeLibrary(const QString &id) const;
+    QString addLibraryMembers(const QString &id, const QStringList &paths, const QString &projectId, const QString &taskId) const;
+    QString removeLibraryMember(const QString &id, const QString &asset) const;
+    QString changeMemberTag(const QString &id, const QString &asset, const QString &label, bool add) const;
+    static QVariantList filterMembers(const QVariantList &members, const QVariantMap &filter);
+    QVariantMap libraryInputs(const QString &id, const QString &asset = {}, const QVariantMap &filter = {},
+                              const std::optional<QStringList> &shown = std::nullopt) const;
+    QVariantMap librarySearchScope(const QString &id, const QVariantMap &filter, const QStringList &shown) const;
+    QString libraryIndexPath(const QString &id) const;
+    std::unique_ptr<QLockFile> lockLibraryIndex(const QString &id) const;
+    QString configureLibraryIndex(const QString &id, bool enabled, bool clear) const;
 
 private:
+    std::unique_ptr<QLockFile> lockCache(const QString &path) const;
+    QVariantMap resolveLibraryInputs(const QString &id, const QString &asset, const QVariantMap &filter,
+                                     const std::optional<QStringList> &shown, bool skipUnavailable) const;
+    struct State {
+        QVariantList projects, libraries;
+        QVariantMap assets;
+    };
+    QString readState(State &state) const;
+    QString edit(const std::function<QString(State &)> &change, QVariantList *projects = nullptr) const;
     QString update(QVariantList &projects, const std::function<QString(QVariantList &)> &change) const;
     const QString m_directory;
 };
