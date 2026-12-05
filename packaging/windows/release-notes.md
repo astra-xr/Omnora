@@ -13,4 +13,4 @@
 
 ### 验收范围
 
-本地 Windows 全量回归 209 项通过，安装态逐工具实测 122 项通过、零失败，HEIC 导出因缺可选组件跳过。已复验独立目录初装、从 2.2.2 升级、锁定回滚、重试和卸载。干净 Windows 普通用户验收、实机休眠唤醒和完整「学习资料归档」仍待现场验证。公开版安装包由 GitHub Actions 构建，通过发布工作流的安装与升级检查后发布。升级检查包含上一公开版本 3.0.0。[测试记录](https://github.com/astra-xr/Omnora/blob/v3.0.1/docs/TESTING.md) · [现场验收步骤](https://github.com/astra-xr/Omnora/blob/v3.0.1/docs/maintenance/NEXT.md)
+本地 Windows 全量回归 209 项通过，安装态逐工具实测 122 项通过、零失败，HEIC 导出因缺可选组件跳过。已复验独立目录初装、从 2.2.2 升级、锁定回滚、重试和卸载。干净 Windows 普通用户验收、实机休眠唤醒和完整「学习资料归档」仍待现场验证。公开版安装包由 GitHub Actions 构建，通过发布工作流的安装、发送到快捷方式、卸载与升级检查后发布。升级检查包含上一公开版本 3.0.0。[测试记录](https://github.com/astra-xr/Omnora/blob/v3.0.1/docs/TESTING.md) · [现场验收步骤](https://github.com/astra-xr/Omnora/blob/v3.0.1/docs/maintenance/NEXT.md)

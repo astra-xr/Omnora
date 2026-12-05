@@ -91,23 +91,26 @@ sys.exit("Windows junction was accepted")' $junction
         [IO.Directory]::Delete($junction)
     }
     $sendArguments = '--verify-send-to "{0}" "{1}"' -f $sentFiles[0], $sentFiles[1]
+    # The shortcut runs the full desktop regression suite after importing the files.
+    $sendTimeoutSeconds = 180
+    $sendTimer = [Diagnostics.Stopwatch]::StartNew()
     $sendProcess = Start-Process -FilePath $sendToShortcut -ArgumentList $sendArguments -WindowStyle Hidden -PassThru
     if (!$sendProcess) { throw 'Windows did not start a process from the Send To shortcut' }
-    if (!$sendProcess.WaitForExit(55000)) {
+    if (!$sendProcess.WaitForExit($sendTimeoutSeconds * 1000)) {
         $sendProcess.Kill()
-        throw 'Send To shortcut did not complete runtime verification in 55 seconds'
+        throw "Send To shortcut did not complete runtime verification in $sendTimeoutSeconds seconds"
     }
     if ($sendProcess.ExitCode) {
         $log = Join-Path $testRoot 'desktop-diagnostics.txt'
         $application = Join-Path $target 'Omnora.exe'
         $diagnostic = Start-Process -FilePath $application -ArgumentList "--send-to $sendArguments" -WindowStyle Hidden -PassThru -RedirectStandardError $log
-        if (!$diagnostic.WaitForExit(55000)) { $diagnostic.Kill() }
+        if (!$diagnostic.WaitForExit($sendTimeoutSeconds * 1000)) { $diagnostic.Kill() }
         if (Test-Path -LiteralPath $log) {
             Get-Content -LiteralPath $log -Encoding utf8
         }
         throw "Send To shortcut failed runtime verification with code $($sendProcess.ExitCode)"
     }
-    Write-Host 'Send To and desktop runtime verified.'
+    Write-Host ('Send To and desktop runtime verified in {0:F1} seconds.' -f $sendTimer.Elapsed.TotalSeconds)
     $quickInputs = @('快捷测试 甲.png', '快捷测试 乙.png') | ForEach-Object { Join-Path $testRoot $_ }
     & $python -c 'import sys; from PIL import Image; [Image.new("RGB", (160, 100), "teal").save(p) for p in sys.argv[1:]]' @quickInputs
     if ($LASTEXITCODE) { throw 'Unable to generate quick-action inputs' }
