@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,10 +13,18 @@ from formabox.scan_library import INDEX, REPORT
 from smoke_tools import text_pdf
 
 
+def run_task(output, tool, inputs, **params):
+    return execute(dict(tool=tool, inputs=list(map(str, inputs)), output=str(output), params=params),
+                   lambda *_args, **_kwargs: None)
+
+
 def run_tool(output, tool, inputs, **params):
-    result = execute(dict(tool=tool, inputs=list(map(str, inputs)), output=str(output), params=params),
-                     lambda *_args, **_kwargs: None)
-    return [Path(path) for path in result['files']]
+    return list(map(Path, run_task(output, tool, inputs, **params)['files']))
+
+
+def retry_scan(output, record, selected, report_hash):
+    return run_task(output, 'pdf.scan_library', [record], retry_paths=json.dumps([str(selected)]),
+                    retry_report_sha256=report_hash)
 
 
 def lookup(output, index, query):
@@ -31,7 +40,8 @@ def test_independent_retry_carries_existing_copies_and_merges_index(tmp_path):
     for source in (bad, other):
         source.write_bytes(b'%PDF-1.7\ninvalid')
     output = tmp_path / 'results'
-    index, record, copy = run_tool(output, 'pdf.scan_library', [original, bad, other])
+    initial = run_task(output, 'pdf.scan_library', [original, bad, other])
+    index, record, copy = map(Path, initial['files'])
     assert index.name == INDEX and record.name == REPORT
     snapshot = json.loads(record.read_text(encoding='utf-8'))
     assert [entry['output'] is not None for entry in snapshot['documents']] == [True, False, False]
@@ -40,18 +50,83 @@ def test_independent_retry_carries_existing_copies_and_merges_index(tmp_path):
     old_copy = copy.read_bytes()
     original.rename(tmp_path / 'moved-original.pdf')
     text_pdf(bad, 'Recovered searchable page')
-    new_index, new_record, carried, retried = run_tool(
-        output, 'pdf.scan_library', [record], retry_paths=json.dumps([str(bad)]))
+    retry = retry_scan(output, record, bad, initial['details'][1]['scan_report_sha256'])
+    new_index, new_record, carried, retried = map(Path, retry['files'])
     assert carried.read_bytes() == old_copy == copy.read_bytes()
     assert record.read_text(encoding='utf-8') != new_record.read_text(encoding='utf-8')
     remaining = json.loads(new_record.read_text(encoding='utf-8'))
     assert [entry['output'] is not None for entry in remaining['documents']] == [True, True, False]
     assert lookup(output, new_index, 'previously')[0]['openPath'] == str(carried)
     assert lookup(output, new_index, 'recovered')[0]['openPath'] == str(retried)
+    assert 'search_origin' not in retry['details'][2]
+    assert retry['details'][3]['search_origin']['path'] == str(bad)
 
     portable = tmp_path / '移动后的资料'
     new_index.parent.rename(portable)
     assert lookup(output, portable / INDEX, 'recovered')[0]['openPath'] == str(portable / retried.name)
+
+
+def test_retry_revalidates_original_bytes_without_discarding_searchable_copies(tmp_path):
+    same = tmp_path / '未变.pdf'
+    changed = tmp_path / '已改.pdf'
+    bad = tmp_path / '待重试.pdf'
+    text_pdf(same, 'Original held steady')
+    text_pdf(changed, 'My original document')
+    bad.write_bytes(b'%PDF-1.7\ninvalid')
+    output = tmp_path / 'results'
+    initial = run_task(output, 'pdf.scan_library', [same, changed, bad])
+    record = Path(initial['files'][1])
+    report_hash = initial['details'][1]['scan_report_sha256']
+    assert hashlib.sha256(record.read_bytes()).hexdigest() == report_hash
+
+    before = changed.stat()
+    content = changed.read_bytes()
+    replacement = content.replace(b'My original document', b'My modified document')
+    assert replacement != content and len(replacement) == len(content)
+    changed.write_bytes(replacement)
+    os.utime(changed, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert changed.stat().st_mtime_ns == before.st_mtime_ns
+    text_pdf(bad, 'Recovered searchable page')
+
+    retried = retry_scan(output, record, bad, report_hash)
+    index, _, carried_same, carried_changed, _ = map(Path, retried['files'])
+    assert retried['details'][2]['search_origin'] == initial['details'][2]['search_origin']
+    assert 'search_origin' not in retried['details'][3]
+    assert lookup(output, index, 'held steady')[0]['openPath'] == str(carried_same)
+    assert lookup(output, index, 'original document')[0]['openPath'] == str(carried_changed)
+
+
+def test_report_replacement_is_rejected_and_legacy_report_stays_retryable(tmp_path):
+    good = tmp_path / 'original.pdf'
+    bad = tmp_path / 'repair.pdf'
+    text_pdf(good, 'Previously indexed document')
+    bad.write_bytes(b'%PDF-1.7\ninvalid')
+    output = tmp_path / 'results'
+    initial = run_task(output, 'pdf.scan_library', [good, bad])
+    record = Path(initial['files'][1])
+    saved = record.read_bytes()
+    report_hash = initial['details'][1]['scan_report_sha256']
+    changed = saved.replace(b'"layout": "6"', b'"layout": "3"')
+    stamp = record.stat()
+    assert changed != saved and len(changed) == len(saved)
+    record.write_bytes(changed)
+    os.utime(record, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    text_pdf(bad, 'Recovered searchable page')
+    before = set(output.iterdir())
+    with pytest.raises(ValueError, match='扫描入库记录已变化'):
+        retry_scan(output, record, bad, report_hash)
+    assert set(output.iterdir()) == before
+
+    unpinned = retry_scan(output, record, bad, '')
+    assert 'search_origin' not in unpinned['details'][2]
+    assert 'source_sha256' not in json.loads(Path(unpinned['files'][1]).read_bytes())['documents'][0]
+    legacy = json.loads(saved)
+    legacy['documents'][0].pop('source_sha256')
+    record.write_text(json.dumps(legacy), encoding='utf-8')
+    retried = retry_scan(output, record, bad, '')
+    assert len(retried['files']) == 4
+    assert 'search_origin' not in retried['details'][2]
+    assert retried['details'][3]['search_origin']['path'] == str(bad)
 
 
 def test_all_failures_keep_retry_record_and_reject_unrelated_sources(tmp_path):

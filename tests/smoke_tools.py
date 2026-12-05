@@ -211,6 +211,19 @@ def run_suite(root):
             entries[tool] = {'status': 'failed', 'details': str(error)}
             return []
 
+    def privacy_copy_verified(paths):
+        if len(paths) != 2:
+            return False
+        clean = next(path for path in paths if path.suffix == '.png')
+        report = read_json(next(path for path in paths if path.suffix == '.json'))
+        result, = report['images']
+        with Image.open(image) as original, Image.open(clean) as copy:
+            return (original.info.get('Author') == 'Fixture author' and 'Author' not in copy.info
+                    and original.size == copy.size and original.tobytes() == copy.tobytes()
+                    and result['status'] == 'success' and result['after_count'] == 0
+                    and result['decoded'] and result['pixels_match'])
+
+    check('image.privacy_clean', [image], privacy_copy_verified)
     pw = {'password': 'FormaBox-smoke-2026'}
     check('image.convert', [image], lambda p: image_info(p[0]) == ('JPEG', (320, 240)))
     check('image.compress', [image], lambda p: p[0].stat().st_size <= 1024, {'target_kib': 1})

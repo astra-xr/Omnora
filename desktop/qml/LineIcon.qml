@@ -35,6 +35,7 @@ Item {
         settings: "M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-6 1v4",
         panels: "M3 5h18v14H3zm6 0v14",
         chevron: "m9 6 6 6-6 6",
+        back: "m15 6-6 6 6 6",
         down: "m6 9 6 6 6-6",
         minimize: "M7 13h10",
         maximize: "M7 7h10v10H7z",

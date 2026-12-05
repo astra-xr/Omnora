@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "ToolSearch.js" as ToolSearch
 
 SurfaceDialog {
     id: pane
@@ -14,13 +15,7 @@ SurfaceDialog {
     header: null
     property var entries: []
     property string query: ""
-    readonly property var matches: {
-        const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-        return entries.filter(entry => {
-            const title = (entry.label + " " + entry.id + " " + entry.category).toLowerCase()
-            return words.every(word => title.includes(word))
-        })
-    }
+    readonly property var matches: ToolSearch.rank(entries, query)
     signal chosen(var entry)
 
     function show(initialQuery) {

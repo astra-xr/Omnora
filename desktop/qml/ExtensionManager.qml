@@ -68,6 +68,15 @@ SurfaceDialog {
         nameFilters: ["万象插件清单 (*.omnora-plugin.json)"]
         onAccepted: pane.install(selectedFile)
     }
+    NativeExtensionManager {
+        id: nativePane
+        objectName: "nativeExtensionManager"
+        controller: pane.controller
+        onSubmitted: { pane.close(); pane.submitted() }
+    }
+    function openNativePlugins() {
+        nativePane.show(inputs, output)
+    }
     Dialog {
         id: removal
         property string pluginId: ""
@@ -82,6 +91,11 @@ SurfaceDialog {
         RowLayout {
             Layout.fillWidth: true
             GlowButton { text: "安装插件…"; onClicked: picker.open() }
+            GlowButton {
+                text: "签名插件…"
+                visible: pane.controller.nativePluginsAvailable()
+                onClicked: pane.openNativePlugins()
+            }
             Item { Layout.fillWidth: true }
             Label { text: pane.plugins.length + " 个插件"; color: Theme.secondary }
         }

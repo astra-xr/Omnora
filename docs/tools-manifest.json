@@ -3290,6 +3290,13 @@
         "default": "[]",
         "kind": "internal",
         "choices": []
+      },
+      {
+        "key": "retry_report_sha256",
+        "label": "历史记录摘要",
+        "default": "",
+        "kind": "internal",
+        "choices": []
       }
     ],
     "minimum": 1,
@@ -3298,6 +3305,84 @@
     "engines": [
       "pypdfium2",
       "tesseract"
+    ]
+  },
+  {
+    "id": "image.privacy_clean",
+    "category": "隐私",
+    "label": "图片隐私清理",
+    "params": [
+      {
+        "key": "mode",
+        "label": "清理方式",
+        "default": "thorough",
+        "kind": "choice",
+        "choices": [
+          "thorough",
+          "privacy",
+          "location",
+          "custom"
+        ]
+      },
+      {
+        "key": "categories",
+        "label": "自定义类别（逗号分隔）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "recursive",
+        "label": "递归扫描子文件夹",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "naming",
+        "label": "产物名称规则（{stem} 原名，{n} 序号）",
+        "default": "{stem}-已清理",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "conflict",
+        "label": "批内同名处理",
+        "default": "rename",
+        "kind": "choice",
+        "choices": [
+          "rename",
+          "skip",
+          "fail"
+        ]
+      },
+      {
+        "key": "anonymous",
+        "label": "使用匿名文件名",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "reset_times",
+        "label": "重置产物文件时间",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "allow_tiff_rewrite",
+        "label": "允许无损重写 TIFF",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 0,
+    "description": "按格式无损移除图片元数据，并重新读回和验证每张输出。",
+    "engines": [
+      "Pillow"
     ]
   }
 ]

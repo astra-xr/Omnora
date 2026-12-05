@@ -9,8 +9,8 @@ SurfaceDialog {
     title: "文件自动化工作流"
     objectName: "flowEditor"
     anchors.centerIn: Overlay.overlay
-    width: Math.min(1080, parent.width - 28)
-    height: Math.min(705, parent.height - 28)
+    width: parent.width - 22
+    height: parent.height - 22
     modal: true
     required property var controller
     property var files: []
@@ -23,6 +23,7 @@ SurfaceDialog {
     property var moving: null
     property var previewRows: []
     property string previewMessage: ""
+    property bool showNodeProperties: true
     readonly property var selected: nodes.find(node => node.id === chosenId) || null
     readonly property var tools: Array.from(controller.tools).filter(item => item.id !== "folder.batch"
         && !item.params.some(param => param.kind === "password"))
@@ -35,6 +36,19 @@ SurfaceDialog {
         outputDirectory = output
         notice = ""
         open()
+    }
+
+    function showRules(paths, output) {
+        show(paths, output)
+        trigger.open()
+    }
+
+    function showTemplate(paths, output, key) {
+        show(paths, output)
+        if (key === "sample")
+            template()
+        else
+            load(controller.flowTemplate(key))
     }
 
     function template() {
@@ -384,13 +398,14 @@ SurfaceDialog {
                 editor.notice = "工作流已保存"
         }
     }
-    FlowRules { id: trigger; controller: editor.controller; editor: editor }
+    FlowRules { id: trigger; objectName: "flowRules"; controller: editor.controller; editor: editor }
 
     contentItem: ColumnLayout {
         spacing: 9
-        RowLayout {
+        Flow {
             objectName: "flowActionRow"
             Layout.fillWidth: true
+            spacing: 5
             GlowButton { text: "模板"; onClicked: flowTemplates.open()
                 Menu {
                     id: flowTemplates
@@ -410,15 +425,20 @@ SurfaceDialog {
                     MenuItem { text: "人工确认"; onTriggered: editor.add("approval") }
                 }
             }
-            Item { Layout.fillWidth: true }
             GlowButton {
+                compact: true
                 text: "运行至此节点"
                 enabled: editor.files.length > 0 && !!editor.outputDirectory && !!editor.selected && editor.selected.kind === "tool"
                 onClicked: editor.runToSelected()
             }
-            GlowButton { text: "打开"; onClicked: openGraph.open() }
-            GlowButton { text: "保存"; enabled: !!editor.nodes.length; onClicked: saveGraph.open() }
-            GlowButton { text: "自动触发"; glyph: "clock"; onClicked: trigger.open() }
+            GlowButton { text: "打开"; compact: true; quiet: true; onClicked: openGraph.open() }
+            GlowButton { text: "保存"; compact: true; quiet: true; enabled: !!editor.nodes.length; onClicked: saveGraph.open() }
+            GlowButton { text: "自动触发"; compact: true; quiet: true; glyph: "clock"; onClicked: trigger.open() }
+            GlowButton {
+                text: "节点参数"; glyph: "panels"; quiet: true; compact: true
+                enabled: !!editor.selected; selected: editor.showNodeProperties && !!editor.selected
+                onClicked: editor.showNodeProperties = !editor.showNodeProperties
+            }
             GlowButton {
                 text: "预演"; glyph: "search"
                 enabled: !!editor.nodes.length && !editor.controller.inspecting
@@ -570,6 +590,7 @@ SurfaceDialog {
             }
             ScrollView {
                 id: properties
+                visible: !!editor.selected && editor.showNodeProperties
                 Layout.preferredWidth: Math.min(245, editor.width * .31)
                 Layout.fillHeight: true
                 contentWidth: availableWidth

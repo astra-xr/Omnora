@@ -3,12 +3,16 @@ import QtQuick
 
 QtObject {
     property bool dark: true
-    readonly property color canvas: dark ? "#111217" : "#F8F9FC"
-    readonly property color sidebar: dark ? "#17181F" : "#EFF0F5"
-    readonly property color surface: dark ? "#1B1C24" : "#FFFFFF"
-    readonly property color hover: dark ? "#252630" : "#E9EAF1"
-    readonly property color selection: dark ? "#292A37" : "#E5E1F8"
-    readonly property color border: dark ? "#2C2E39" : "#DFE1E8"
+    property bool reduceMotion: false
+    property bool hoverLight: true
+    readonly property color canvas: dark ? "#14151A" : "#FAFAFC"
+    readonly property color sidebar: dark ? "#191A20" : "#F0F1F5"
+    readonly property color surface: dark ? "#1C1D24" : "#FFFFFF"
+    readonly property color hover: dark ? "#24262E" : "#ECEEF4"
+    readonly property color selection: dark ? "#292638" : "#ECE8F8"
+    readonly property color border: dark ? "#30313A" : "#E2E4EB"
+    readonly property int radius: 8
+    readonly property int gutter: 24
     readonly property color brand: dark ? "#8274D9" : "#7063CF"
     readonly property color emphasis: dark ? "#A69BFF" : "#5747A9"
     readonly property color primary: dark ? "#6556B8" : "#6658BF"

@@ -14,7 +14,8 @@ SurfaceDialog {
     property var retryPaths: []
     signal resultFilesChosen(var paths)
     signal scanSearchRequested(string path)
-    signal scanRetryRequested(string report, var paths)
+    signal privacyReportRequested(int job, string path)
+    required property string outputPath
 
     title: "任务结果"
     anchors.centerIn: Overlay.overlay
@@ -60,6 +61,11 @@ SurfaceDialog {
         scanSearchRequested(path)
     }
 
+    function openPrivacyReport(path) {
+        close()
+        privacyReportRequested(jobIndex, path)
+    }
+
     function reviewRetry(item) {
         retryItem = item
         retryPaths = [item.scanFailures[0].path]
@@ -67,13 +73,12 @@ SurfaceDialog {
     }
 
     function submitRetry() {
-        if (!retryPaths.length || !controller.useResults(jobIndex, [retryItem.path]).length) {
-            notice = "请选择要重试的文件，或检查入库记录是否仍在输出目录"
+        if (!retryItem)
             return
-        }
+        notice = controller.submitScanRetry(jobIndex, retryItem.path, retryPaths, outputPath)
         scanRetry.close()
-        close()
-        scanRetryRequested(retryItem.path, retryPaths)
+        if (!notice.length)
+            close()
     }
 
     function sizeLabel(bytes) {
@@ -134,6 +139,11 @@ SurfaceDialog {
                                 let info = dialog.sizeLabel(item.bytes)
                                 if (item.scanSucceeded !== undefined)
                                     info = "已入库 " + item.scanSucceeded + " 份 · " + item.scanFailures.length + " 份待重试"
+                                if (item.imagePrivacy)
+                                    info = "成功 " + item.imagePrivacy.success + " · 部分成功 " + item.imagePrivacy.partial +
+                                           " · 失败 " + item.imagePrivacy.failed + " · 跳过 " + item.imagePrivacy.skipped
+                                if (item.imagePrivacyPartial)
+                                    info += " · 部分成功，请查看残留"
                                 if (item.original_bytes !== undefined)
                                     info = dialog.sizeLabel(item.original_bytes) + " → " + info
                                 if (item.target_bytes > 0)
@@ -160,9 +170,15 @@ SurfaceDialog {
                 }
                 GlowButton {
                     text: "打开"
-                    visible: !entry.modelData.scanIndex
+                    visible: !entry.modelData.scanIndex && !entry.modelData.imagePrivacy
                     enabled: entry.modelData.canOpen
                     onClicked: dialog.openItem(entry.modelData.path)
+                }
+                GlowButton {
+                    text: "查看验证报告"
+                    visible: !!entry.modelData.imagePrivacy
+                    enabled: entry.modelData.available && !dialog.controller.inspecting
+                    onClicked: dialog.openPrivacyReport(entry.modelData.path)
                 }
             }
             ScrollBar.vertical: ScrollBar {}

@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QVariant>
 
 inline QString comparableTaskPath(QString path)
@@ -84,6 +85,15 @@ inline QVariantMap taskOutputRow(const QFileInfo &file, const QVariantMap &detai
     }
     if (file.isFile() && file.suffix() == "sqlite" && details.value("scan_index").toBool())
         row.insert("scanIndex", true);
+    if (file.isFile() && file.fileName().endsWith(".omnora-image-privacy.json") && details.contains("image_privacy")) {
+        QVariantMap totals;
+        const auto counts = details.value("image_privacy").toMap();
+        for (const auto *key : {"success", "partial", "failed", "skipped"})
+            totals[key] = qBound(0, counts.value(key).toInt(), 256);
+        row.insert("imagePrivacy", totals);
+    }
+    if (details.value("image_privacy_status").toString() == "partial")
+        row.insert("imagePrivacyPartial", true);
     if (file.isFile() && file.fileName().endsWith(".omnora-scan.json") && details.contains("scan_succeeded")) {
         QVariantList failures;
         for (const auto &entry : details.value("scan_failures").toList()) {
@@ -96,6 +106,18 @@ inline QVariantMap taskOutputRow(const QFileInfo &file, const QVariantMap &detai
         }
         row.insert("scanSucceeded", qBound(0, details.value("scan_succeeded").toInt(), 12));
         row.insert("scanFailures", failures);
+        const auto hash = details.value("scan_report_sha256").toString();
+        static const QRegularExpression sha256("^[0-9a-f]{64}$");
+        if (sha256.match(hash).hasMatch()) {
+            row.insert("scanReportSha256", hash);
+            QStringList sources;
+            for (const auto &path : details.value("scan_sources").toStringList()) {
+                if (path.size() <= 32767 && QDir::isAbsolutePath(path) && path.endsWith(".pdf", Qt::CaseInsensitive))
+                    sources.append(path);
+                if (sources.size() == 12) break;
+            }
+            row.insert("scanSources", sources);
+        }
     }
     return row;
 }

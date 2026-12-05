@@ -4,12 +4,16 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
+#include <QFontDatabase>
 #include <QApplication>
 #include <QIcon>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJSValue>
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QMenu>
 #include <QPainter>
@@ -19,6 +23,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -444,6 +449,8 @@ static bool verifyEngineRegistry()
 
 static bool verifyEngineControls(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
+    auto window = engine.newQObject(root);
+    if (!invokeQml(window, "showSettings", {QJSValue("engines")})) return false;
     const auto *button = root->findChild<QObject *>("engineSettingsButton");
     auto *settings = root->findChild<QObject *>("engineSettings");
     if (!button || button->property("visible").toBool() == controller.hasBundledEngines())
@@ -451,7 +458,7 @@ static bool verifyEngineControls(QQmlApplicationEngine &engine, QObject *root, C
     if (!controller.hasBundledEngines()) {
         const auto dialog = engine.newQObject(settings);
         return invokeQml(dialog, "open") && dialog.property("engines").property("length").toInt() == 4 &&
-               invokeQml(dialog, "close");
+               invokeQml(dialog, "close") && invokeQml(window, "showCategory", {QJSValue(QStringLiteral("常用"))});
     }
     if (settings)
         return false;
@@ -469,7 +476,7 @@ static bool verifyEngineControls(QQmlApplicationEngine &engine, QObject *root, C
         return false;
     }
     qInfo("Bundled engine settings hidden and packaged tools available.");
-    return true;
+    return invokeQml(window, "showCategory", {QJSValue(QStringLiteral("常用"))});
 }
 
 static bool verifyToolNavigation(QJSValue window, QObject *root, const QVariantList &tools)
@@ -488,19 +495,41 @@ static bool verifyToolNavigation(QJSValue window, QObject *root, const QVariantL
     const auto featured = visibleIds();
     if (!search || !workflowToggle || window.property("category").toString() != QStringLiteral("常用") ||
         window.property("workflowExpanded").toBool() || window.property("taskCenterExpanded").toBool() ||
-        featured.size() != 12 || featured.first() != "doc.pdf" ||
+        featured.size() != 6 || featured.first() != "doc.pdf" ||
         QSet<QString>(featured.cbegin(), featured.cend()).size() != featured.size())
         return false;
 
-    if (!showCategory(QStringLiteral("文档与数据")) || !visibleIds().contains("data.json") ||
-        !showCategory(QStringLiteral("文件与隐私")) || !visibleIds().contains("file.rename") ||
-        !visibleIds().contains("privacy.encrypt") || !showCategory(QStringLiteral("音频")) ||
+    if (!showCategory(QStringLiteral("文本与数据")) || !visibleIds().contains("data.json") ||
+        !showCategory(QStringLiteral("文件管理")) || !visibleIds().contains("file.rename") ||
+        !showCategory(QStringLiteral("隐私与安全")) || !visibleIds().contains("privacy.encrypt") ||
+        !showCategory(QStringLiteral("音频")) ||
         !visibleIds().contains("audio.convert") || visibleIds().contains("pdf.ocr"))
         return false;
 
+    QSet<QString> discoverable;
+    const auto sections = window.property("availableSections").toVariant().toList();
+    for (const auto &section : sections) {
+        if (!showCategory(section.toMap().value("title").toString()) || visibleIds().isEmpty())
+            return false;
+        const auto ids = visibleIds();
+        for (const auto &id : ids) {
+            if (discoverable.contains(id)) return false;
+            discoverable.insert(id);
+        }
+    }
+    if (discoverable.size() != tools.size()) return false;
+
+    search->setProperty("text", QStringLiteral("减小照片体积"));
+    if (visibleIds().value(0) != "image.compress") return false;
+    search->setProperty("text", QStringLiteral("去除拍摄位置"));
+    if (visibleIds().value(0) != "image.privacy_clean") return false;
+    search->setProperty("text", "shrink photo");
+    if (visibleIds().value(0) != "image.compress") return false;
+    search->setProperty("text", "image conevrt");
+    if (visibleIds().value(0) != "image.convert") return false;
     search->setProperty("text", " PDF.OCR ");
     if (visibleIds() != QStringList{"pdf.ocr", "pdf.ocr_layout"} || !showCategory(QStringLiteral("全部工具")) ||
-        !search->property("text").toString().isEmpty() || visibleIds().size() != tools.size())
+        !search->property("text").toString().isEmpty() || visibleIds().isEmpty() || visibleIds().size() >= tools.size())
         return false;
 
     const auto theme = window.property("themeMode");
@@ -1256,8 +1285,12 @@ static bool verifyLibraryFileSearch(QQmlApplicationEngine &engine, QObject *root
     auto *preview = child("studioPreview"), *projects = child("projectWorkbench");
     auto *minBytes = child("libraryFindMinBytes"), *maxBytes = child("libraryFindMaxBytes");
     auto *startDate = child("libraryFindStartDate"), *endDate = child("libraryFindEndDate");
+    auto *saveFind = child("openSaveLibraryQuery"), *saveName = child("savedLibraryQueryName");
+    auto *saveConfirm = child("confirmSaveLibraryQuery"), *queryPicker = child("savedLibraryQueryPicker");
+    auto *replay = child("replaySavedLibraryQuery");
     if (!libraryObject || !searchObject || !open || !submit || !fileName || !pathText ||
-        !extension || !noExtension || !preview || !projects || !minBytes || !maxBytes || !startDate || !endDate) return false;
+        !extension || !noExtension || !preview || !projects || !minBytes || !maxBytes || !startDate || !endDate ||
+        !saveFind || !saveName || !saveConfirm || !queryPicker || !replay) return false;
     auto library = engine.newQObject(libraryObject);
     auto search = engine.newQObject(searchObject);
     const auto fail = [&](const char *stage) {
@@ -1325,14 +1358,39 @@ static bool verifyLibraryFileSearch(QQmlApplicationEngine &engine, QObject *root
     minBytes->setProperty("text", QString::number(QFileInfo(first).size()));
     endDate->setProperty("text", "2024-06-01");
     if (!find({}, {}, "txt") || paths() != QStringList{first}) return fail("member, size and date filters");
+    if (!click(saveFind)) return fail("open saved query dialog");
+    saveName->setProperty("text", QStringLiteral("六月讲义"));
+    if (!click(saveConfirm)) return fail("save current conditions");
+    const auto queryId = search.property("selectedQueryId").toString();
+    if (queryId.size() != 32 || !invokeQml(search, "close")) return fail("saved query ID");
+    library.setProperty("sourceFilter", "file");
+    library.setProperty("tagFilter", "missing tag");
+    if (!openFind() || !QMetaObject::invokeMethod(queryPicker, "activated", Q_ARG(int, 0)) || !click(replay) ||
+        !waitForVerification([&] { return !controller.inspecting(); }) || paths() != QStringList{first} ||
+        library.property("sourceFilter").toString() != "projectInput" || library.property("tagFilter").toString() != "review" ||
+        minBytes->property("text").toString() != QString::number(QFileInfo(first).size()) ||
+        endDate->property("text").toString() != "2024-06-01") return fail("reopen and replay saved metadata and member filters");
+    if (!controller.changeMemberTag(libraryId, fileId, "review", false).isEmpty() ||
+        !click(replay) || !paths().isEmpty() || controller.inspecting() ||
+        !search.property("notice").toString().contains(QStringLiteral("当前范围没有可搜索的成员")) ||
+        !controller.changeMemberTag(libraryId, fileId, "review", true).isEmpty() || !click(replay) ||
+        !waitForVerification([&] { return !controller.inspecting(); }) || paths() != QStringList{first})
+        return fail("replay reads current library memberships and tags");
     const auto oldHit = search.property("hits").property(0);
     if (!QFile::rename(first, moved) ||
         !controller.relocateProjectInput(projectId, first, QUrl::fromLocalFile(moved)).value("error").toString().isEmpty() ||
         openHit(oldHit) || !find({}, QStringLiteral("讲座甲"), "txt") || !paths().isEmpty() ||
-        !find({}, QStringLiteral("归档"), "txt") || paths() != QStringList{moved}) return fail("relocation");
+        !find({}, QStringLiteral("归档"), "txt") || paths() != QStringList{moved} || !click(replay) ||
+        !waitForVerification([&] { return !controller.inspecting(); }) ||
+        paths() != QStringList{moved}) return fail("replay after relocation");
     const auto relocatedHit = search.property("hits").property(0);
     if (!controller.removeLibraryMember(libraryId, fileId).isEmpty() || openHit(relocatedHit) ||
-        !invokeQml(search, "close") || !invokeQml(library, "refresh") || open->property("enabled").toBool())
+        !invokeQml(search, "close") || !invokeQml(library, "refresh") || !openFind() ||
+        !QMetaObject::invokeMethod(queryPicker, "activated", Q_ARG(int, 0)) || !click(replay) ||
+        !paths().isEmpty() || controller.inspecting() ||
+        controller.removeLibraryQuery(otherId, queryId).isEmpty() ||
+        !search.property("deleteQuery").callWithInstance(search, {QJSValue(queryId)}).toBool() ||
+        open->property("enabled").toBool())
         return fail("removed membership");
     library.setProperty("selectedId", otherId);
     if (!openFind() || !find(QStringLiteral("讲义"), {}, {}) || paths() != QStringList{outside} ||
@@ -1341,6 +1399,7 @@ static bool verifyLibraryFileSearch(QQmlApplicationEngine &engine, QObject *root
         !controller.removeProject(projectId).isEmpty()) return fail("other library and cleanup");
     qInfo("Library metadata checks passed: duplicate names, Unicode paths, extensions, exact preview, scoped filters, relocation and removal.");
     qInfo("Library metadata ranges passed: zero bytes, reversed bounds, inclusive local date and filters combined.");
+    qInfo("Saved library query checks passed: UI save and reopen, restored bounds and filters, fresh membership and tags, scoped deletion.");
     return true;
 }
 
@@ -1532,6 +1591,332 @@ static bool verifyExtensions(QQmlApplicationEngine &engine, QObject *root, Contr
     return true;
 }
 
+static bool verifyNativePlugins(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    const auto location = qEnvironmentVariable("FORMABOX_VERIFY_NATIVE_FIXTURES");
+    if (location.isEmpty()) {
+        qInfo("Desktop signed-plugin fixture not supplied; signed lifecycle check skipped.");
+        return true;
+    }
+    const QDir fixtures(location);
+    QTemporaryDir files;
+    auto *native = root->findChild<QObject *>("nativeExtensionManager");
+    auto *extension = root->findChild<QObject *>("extensionManager");
+    auto *taskHistory = root->findChild<QObject *>("taskHistory");
+    if (!files.isValid() || !native || !extension || !taskHistory) return false;
+    const auto localData = qgetenv("LOCALAPPDATA");
+    const auto restoreData = qScopeGuard([&] {
+        if (localData.isNull()) qunsetenv("LOCALAPPDATA");
+        else qputenv("LOCALAPPDATA", localData);
+    });
+    if (!qputenv("LOCALAPPDATA", QFile::encodeName(files.path()))) return false;
+    auto pane = engine.newQObject(native);
+    auto declarative = engine.newQObject(extension);
+    auto history = engine.newQObject(taskHistory);
+    const auto fail = [&](const char *stage) {
+        qWarning() << "Desktop signed plugin check failed:" << stage << pane.property("notice").toString()
+                   << controller.jobs().value(controller.jobs().size() - 1).toMap().value("message").toString();
+        return false;
+    };
+    const auto source = files.filePath(QStringLiteral("选中的原件.txt"));
+    const auto destination = files.filePath(QStringLiteral("选择的输出"));
+    const auto outputName = QStringLiteral("转换产物.txt");
+    const QByteArray original("Example ascii 123\n");
+    {
+        QFile file(source);
+        if (!file.open(QIODevice::WriteOnly) || file.write(original) != original.size()) return false;
+    }
+    const auto key = QUrl::fromLocalFile(fixtures.filePath("publisher.pem"));
+    const auto call = [&](const char *method, const QJSValueList &args = {}) {
+        const auto answer = pane.property(QString::fromLatin1(method)).callWithInstance(pane, args);
+        if (answer.isError()) qWarning() << method << answer.toString();
+        return answer.toBool();
+    };
+    const auto idle = [&] {
+        return waitForVerification([&] { return !controller.inspecting() && pane.property("pending").toString().isEmpty(); });
+    };
+    const auto show = [&] {
+        return invokeQml(declarative, "show", {engine.toScriptValue(QVariantList{source}), QJSValue(destination)}) &&
+            invokeQml(declarative, "openNativePlugins") && idle() && pane.property("visible").toBool();
+    };
+    const auto selectedEnabled = [&] { return pane.property("selected").property("enabled").toBool(); };
+    const auto install = [&](const QString &name) {
+        const auto package = QUrl::fromLocalFile(fixtures.filePath(name + ".omnora-native.zip"));
+        if (!call("verifyPackage", {engine.toScriptValue(package), engine.toScriptValue(key)}) || !idle()) return false;
+        const auto preview = pane.property("review");
+        const auto signer = preview.property("signer_sha256").toString();
+        const auto id = "example.native-" + name;
+        if (signer.size() != 64 || preview.property("id").toString() != id ||
+            call("installReviewed", {QJSValue(QString(64, QLatin1Char('0')))}) ||
+            !call("installReviewed", {QJSValue(signer)}) || !idle() ||
+            pane.property("selectedId").toString() != id || selectedEnabled() || call("run"))
+            return false;
+        return call("setEnabled", {QJSValue(true)}) && idle() && selectedEnabled();
+    };
+    if (!show() || !install("uppercase")) return fail("open signed plugin panel, review fingerprint and enable");
+    pane.setProperty("artifactName", outputName);
+    if (!runTask(controller, [&] { return call("run"); })) return fail("submit real signed extension through task center");
+    const auto completed = controller.jobs().constLast().toMap();
+    const auto id = completed.value("taskId").toString();
+    const auto artifact = lastOutput(controller, outputName);
+    QFile result(artifact.filePath());
+    if (completed.value("toolId") != "native_plugin" || !result.open(QIODevice::ReadOnly) ||
+        result.readAll() != original.toUpper() ||
+        !invokeQml(history, "showTask", {QJSValue(id), QJSValue(completed.value("title").toString())}) ||
+        history.property("records").property("length").toInt() < 3 || !invokeQml(history, "close"))
+        return fail("open persisted task history and verify committed output");
+    result.close();
+
+    if (QFileInfo::exists(fixtures.filePath("uppercase-update.omnora-native.zip"))) {
+        const auto pluginId = QStringLiteral("example.native-uppercase");
+        const auto blockerId = QStringLiteral("example.native-slow");
+        const auto oldPackage = pane.property("selected").property("package_sha256").toString();
+        const auto oldGrant = pane.property("selected").property("grant_id").toString();
+        const auto update = engine.toScriptValue(QUrl::fromLocalFile(fixtures.filePath("uppercase-update.omnora-native.zip")));
+        const auto preview = [&] { return call("previewUpdate", {QJSValue(pluginId), update}) && idle(); };
+        const auto outputMatches = [&](int index, const QByteArray &expected) {
+            const auto directory = controller.jobs().value(index).toMap().value("directory").toString();
+            QFile file(QDir(directory).filePath(outputName));
+            return file.open(QIODevice::ReadOnly) && file.readAll() == expected;
+        };
+        if (!show() || !install("slow"))
+            return fail("install the queue fixture");
+        const auto slowPackage = pane.property("selected").property("package_sha256").toString();
+        const auto slowGrant = pane.property("selected").property("grant_id").toString();
+        if (!controller.runNativePlugin(blockerId, slowPackage, {source}, destination, outputName, slowGrant).isEmpty())
+            return fail("start an exclusive signed task");
+        const auto blocker = controller.jobs().size() - 1;
+        if (!controller.runNativePlugin(pluginId, oldPackage, {source}, destination, outputName, oldGrant).isEmpty())
+            return fail("queue a task pinned to the currently installed package");
+        const auto staleIndex = controller.jobs().size() - 1;
+        const auto staleJob = [&] { return controller.jobs().value(staleIndex).toMap(); };
+        if (staleJob().value("state") != QStringLiteral("等待"))
+            return fail("hold the old package request in the queue");
+        controller.pauseQueued(staleIndex, true);
+        pane.setProperty("selectedId", QJSValue(pluginId));
+        if (!preview() ||
+            pane.property("updateReview").property("current_version").toString() != "1.0.0" ||
+            pane.property("updateReview").property("version").toString() != "1.10.0" ||
+            !call("applyUpdate") || !idle() || !selectedEnabled() ||
+            pane.property("selected").property("rollback").property("package_sha256").toString() != oldPackage)
+            return fail("review signed update and retain the old snapshot");
+        controller.cancel(blocker);
+        controller.pauseQueued(staleIndex, false);
+        if (!waitForVerification([&] { return !controller.busy(); }) ||
+            staleJob().value("state") != QStringLiteral("失败") || !staleJob().value("outputs").toList().isEmpty() ||
+            !staleJob().value("message").toString().contains(QStringLiteral("版本已变化")))
+            return fail("reject a stale task without generating an artifact");
+        pane.setProperty("artifactName", outputName);
+        if (!runTask(controller, [&] { return call("run"); }) ||
+            !outputMatches(controller.jobs().size() - 1, original.toLower()))
+            return fail("run the updated signed executable");
+        if (!show() || !call("prepareRollback") ||
+            pane.property("rollbackReview").property("version").toString() != "1.0.0" ||
+            !call("applyRollback") || !idle() || !selectedEnabled() ||
+            pane.property("selected").property("package_sha256").toString() != oldPackage ||
+            pane.property("selected").property("rollback").isObject())
+            return fail("confirm rollback to the signed previous version");
+        controller.retry(staleIndex);
+        if (!waitForVerification([&] { return !controller.busy(); }) ||
+            staleJob().value("state") != QStringLiteral("完成") || !outputMatches(staleIndex, original.toUpper()))
+            return fail("retry pinned task after its exact package has been restored");
+        if (!preview() || !pane.property("notice").toString().contains(QStringLiteral("最高版本 1.10.0")) ||
+            pane.property("updateReview").isObject())
+            return fail("block same-version reinstall after rollback");
+        if (!call("uninstall", {QJSValue(blockerId)}) || !idle())
+            return fail("remove the queue fixture");
+        qInfo("Desktop signed plugin update passed: reviewed update, changed native output, stale task rejection, confirmed rollback and pinned retry.");
+    }
+
+    if (!show() || !call("setEnabled", {QJSValue(false)}) || !idle() || selectedEnabled() || call("run") ||
+        !call("uninstall", {QJSValue("example.native-uppercase")}) || !idle())
+        return fail("disable and uninstall a signed plugin");
+    if (!install("slow") || !call("run")) return fail("start cancellable signed plugin");
+    const int running = controller.jobs().size() - 1;
+    const auto job = [&] { return controller.jobs().value(running).toMap(); };
+    const auto isolatedWorkspaces = [] {
+        return QDir(QDir::tempPath()).entryList({"omnora-extension-*"}, QDir::Dirs | QDir::NoDotAndDotDot);
+    };
+    if (!waitForVerification([&] {
+        return job().value("message") == QStringLiteral("正在隔离运行插件") && !isolatedWorkspaces().isEmpty();
+    })) return fail("wait until isolated workspace is active");
+    controller.cancel(running);
+    if (!waitForVerification([&] { return !controller.busy(); }) ||
+        job().value("state") != QStringLiteral("已取消") || job().value("errorCode") != "cancelled" ||
+        !job().value("outputs").toList().isEmpty() || !isolatedWorkspaces().isEmpty())
+        return fail("cooperative cancellation and cleanup");
+
+    if (!show()) return fail("open permissions for an enabled plugin");
+    const auto slow = pane.property("selected");
+    const auto slowId = slow.property("id").toString();
+    const auto slowDigest = slow.property("package_sha256").toString();
+    const auto slowGrant = slow.property("grant_id").toString();
+    const auto submitSlow = [&] {
+        return controller.runNativePlugin(slowId, slowDigest, {source}, destination, outputName, slowGrant).isEmpty();
+    };
+    if (slowId != "example.native-slow" || slowGrant.size() != 32 || !submitSlow())
+        return fail("start a task using its current grant");
+    const auto live = int(controller.jobs().size() - 1);
+    if (!waitForVerification([&] { return !isolatedWorkspaces().isEmpty(); }) || !submitSlow())
+        return fail("hold a second task in the queue");
+    const auto queued = int(controller.jobs().size() - 1);
+    const auto rowFor = [&](int index) { return controller.jobs().value(index).toMap(); };
+    const auto permissionFailed = [&](int index) {
+        const auto row = rowFor(index);
+        return row.value("state") == QStringLiteral("失败") && row.value("errorCode") == "permission_denied" &&
+               row.value("outputs").toList().isEmpty();
+    };
+    if (rowFor(queued).value("state") != QStringLiteral("等待") ||
+        !call("showPermissions") || !call("applyPermissions", {QJSValue("")}) || !idle() ||
+        !waitForVerification([&] { return !controller.busy(); }) ||
+        !permissionFailed(live) || !permissionFailed(queued) || !isolatedWorkspaces().isEmpty() ||
+        !pane.property("selected").property("revoked").toBool())
+        return fail("revoke a running and a queued task without publishing artifacts");
+    if (!call("showPermissions") || call("applyPermissions", {QJSValue(QString(64, QLatin1Char('0')))}) ||
+        !call("applyPermissions", {QJSValue(slow.property("signer_sha256").toString())}) ||
+        !idle() || selectedEnabled() || !call("setEnabled", {QJSValue(true)}) || !idle() || !selectedEnabled())
+        return fail("require confirmed reauthorization and separate enable");
+    controller.retry(queued);
+    if (!waitForVerification([&] { return !controller.busy(); }) || !permissionFailed(queued))
+        return fail("block retries with the revoked grant after reauthorization");
+    qInfo("Desktop signed plugin permissions passed: running and queued revocation, explicit reauthorization and stale-retry rejection.");
+
+    if (!show() || !call("uninstall", {QJSValue("example.native-slow")}) || !idle() ||
+        !install("failure") || !call("run") || !waitForVerification([&] { return !controller.busy(); }))
+        return fail("run plugin that exits with an error");
+    const auto failed = controller.jobs().constLast().toMap();
+    QFile unchanged(source);
+    if (failed.value("state") != QStringLiteral("失败") || failed.value("errorCode") != "engine_failed" ||
+        !failed.value("outputs").toList().isEmpty() || !isolatedWorkspaces().isEmpty() ||
+        !QDir(destination).entryList({".formabox-*"}, QDir::Dirs | QDir::Hidden).isEmpty() ||
+        !unchanged.open(QIODevice::ReadOnly) || unchanged.readAll() != original || !artifact.exists() ||
+        !show() || !call("uninstall", {QJSValue("example.native-failure")}) || !idle() ||
+        pane.property("plugins").property("length").toInt() != 0 ||
+        !invokeQml(pane, "close") || !invokeQml(declarative, "close"))
+        return fail("failed task preserves previous results and removes staging");
+    qInfo("Desktop signed plugins passed: fingerprint review, lifecycle, real task history, cooperative cancellation and failed-output cleanup.");
+    if (QFileInfo::exists(fixtures.filePath("community.json"))) {
+        auto *catalog = root->findChild<QObject *>("nativePluginCatalog");
+        QFile trust(fixtures.filePath("community-fingerprints.txt"));
+        if (!catalog || !trust.open(QIODevice::ReadOnly | QIODevice::Text) || !show())
+            return fail("open signed community catalog fixtures");
+        const auto anchors = QString::fromUtf8(trust.readAll()).split('\n', Qt::SkipEmptyParts);
+        if (anchors.size() != 2) return fail("read independently generated trust fingerprints");
+        auto page = engine.newQObject(catalog);
+        const auto catalogCall = [&](const char *name, const QJSValueList &args) {
+            const auto reply = page.property(name).callWithInstance(page, args);
+            if (reply.isError()) qWarning() << name << reply.toString();
+            return reply.toBool();
+        };
+        const auto url = [&](const QString &name) { return engine.toScriptValue(QUrl::fromLocalFile(fixtures.filePath(name))); };
+        const auto load = [&](const QString &signer) {
+            return catalogCall("loadCatalog", {url("community.json"), url("community.sig"),
+                               url("curator.pem"), QJSValue(signer)}) && idle();
+        };
+        if (!invokeQml(page, "open") || !load(QString(64, QLatin1Char('0'))) ||
+            page.property("catalog").isObject() || page.property("notice").toString().isEmpty() ||
+            !load(anchors[0]) || page.property("matches").property("length").toInt() != 1 ||
+            pane.property("plugins").property("length").toInt() != 0)
+            return fail("verify curator independently and browse without installing");
+        if (!catalogCall("reviewPackage", {url("uppercase.omnora-native.zip"), url("publisher.pem")}) ||
+            !idle() || page.property("review").property("signer_sha256").toString() != anchors[1] ||
+            catalogCall("installReviewed", {QJSValue(anchors[0])}) ||
+            !catalogCall("installReviewed", {QJSValue(anchors[1])}) || !idle() ||
+            pane.property("plugins").property("length").toInt() != 1 || selectedEnabled())
+            return fail("review exact package and confirm publisher before disabled installation");
+        if (!invokeQml(page, "close") || !call("uninstall", {QJSValue("example.native-uppercase")}) ||
+            !idle() || !invokeQml(pane, "close") || !invokeQml(declarative, "close"))
+            return fail("close community catalog and remove the test installation");
+        qInfo("Offline signed community catalog passed: independent curator and publisher checks, browsing and manual disabled installation.");
+    }
+    return true;
+}
+
+static bool verifyImagePrivacy(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir files;
+    auto *dialog = root->findChild<QObject *>("imagePrivacy");
+    auto *taskResults = root->findChild<QObject *>("taskResults");
+    auto *workbench = root->findChild<QObject *>("toolWorkspace");
+    auto *operations = root->findChild<QObject *>("workspaceOperations");
+    if (!files.isValid() || !dialog || !taskResults || !workbench || !operations) return false;
+    auto pane = engine.newQObject(dialog);
+    const auto fail = [&](const char *stage) {
+        qWarning() << "Image privacy check failed:" << stage << pane.property("notice").toString()
+                   << controller.jobs().value(controller.jobs().size() - 1).toMap().value("message").toString();
+        return false;
+    };
+    const auto source = files.filePath(QStringLiteral("带有作者的图片.png"));
+    const auto bad = files.filePath(QStringLiteral("损坏的图片.png"));
+    const auto destination = files.filePath("privacy-output");
+    constexpr auto Marker = "Verifier Only Private Author";
+    QImage input(27, 18, QImage::Format_ARGB32);
+    input.fill(qRgba(20, 110, 210, 173));
+    input.setText("Author", Marker);
+    if (!input.save(source)) return fail("create PNG metadata fixture");
+    QFile broken(bad);
+    if (!broken.open(QIODevice::WriteOnly) || broken.write("invalid image") != 13) return false;
+    broken.close();
+    const auto waitForPreview = [&] {
+        return waitForVerification([&] { return !controller.inspecting() && pane.property("preview").isObject(); });
+    };
+    const auto show = [&](const QVariantList &paths) {
+        return invokeQml(pane, "show", {engine.toScriptValue(paths), QJSValue(destination)}) && waitForPreview();
+    };
+    auto workspace = engine.newQObject(workbench);
+    if (!invokeQml(engine.newQObject(root), "openToolWorkspace", {QJSValue("privacy")}) ||
+        !operations->setProperty("currentIndex", 1) ||
+        workspace.property("selected").property("id").toString() != "image.privacy_clean")
+        return fail("find image privacy in the privacy workspace");
+    workspace.setProperty("paths", engine.toScriptValue(QVariantList{source, bad}));
+    if (!invokeQml(workspace, "runOperation") || !dialog->property("visible").toBool())
+        return fail("open image privacy from the privacy workspace");
+    pane.setProperty("outputDirectory", QJSValue(destination));
+    if (!waitForPreview() || pane.property("preview").property("count").toInt() < 1 ||
+        pane.property("preview").property("sensitive").property(0).toString() != "identity")
+        return fail("inspect private author in an actual PNG");
+    if (!runTask(controller, [&] { return pane.property("run").callWithInstance(pane).toBool(); }))
+        return fail("submit privacy batch through queue");
+    const int index = controller.jobs().size() - 1;
+    const auto job = controller.jobs().constLast().toMap();
+    QString reportPath, imagePath;
+    for (const auto &value : controller.resultItems(index)) {
+        const auto item = value.toMap();
+        if (item.contains("imagePrivacy")) reportPath = item.value("path").toString();
+        else if (QFileInfo(item.value("path").toString()).suffix() == "png") imagePath = item.value("path").toString();
+    }
+    if (reportPath.isEmpty() || imagePath.isEmpty()) return fail("find verified PNG and report in task results");
+    auto results = engine.newQObject(taskResults);
+    if (!invokeQml(results, "showJob", {QJSValue(index), QJSValue(job.value("directory").toString())}) ||
+        !invokeQml(results, "openPrivacyReport", {QJSValue(reportPath)}) ||
+        !waitForVerification([&] { return pane.property("reportData").isObject(); }))
+        return fail("open validation report in task results");
+    const auto counts = pane.property("reportData").property("counts");
+    const QImage output(imagePath);
+    QFile report(reportPath);
+    if (counts.property("success").toInt() != 1 || counts.property("failed").toInt() != 1 ||
+        output.isNull() || output.size() != input.size() || !output.text("Author").isEmpty() ||
+        output.pixel(0, 0) != input.pixel(0, 0) || !report.open(QIODevice::ReadOnly) ||
+        report.readAll().contains(Marker) || QImage(source).text("Author") != Marker)
+        return fail("verify pixel identity, independent batch failure and redacted report");
+    if (!invokeQml(pane, "close")) return false;
+#ifdef Q_OS_WIN
+    if (!show({source}) || !pane.property("replaceSelected").callWithInstance(pane, {QJSValue(false)}).toBool() ||
+        !waitForVerification([&] { return !controller.inspecting() && pane.property("replacement").isObject() &&
+                                     pane.property("preview").isObject(); }))
+        return fail("confirm and atomically replace a single verified fixture");
+    const auto backup = pane.property("replacement").property("backup").toString();
+    if (!QImage(source).text("Author").isEmpty() || QImage(backup).text("Author") != Marker ||
+        !pane.property("replaceSelected").callWithInstance(pane, {QJSValue(true)}).toBool() ||
+        !waitForVerification([&] { return !controller.inspecting() && pane.property("replacement").isNull() &&
+                                     pane.property("preview").isObject(); }) ||
+        QImage(source).text("Author") != Marker || !invokeQml(pane, "close"))
+        return fail("restore original and preserve the recovery backup");
+#endif
+    qInfo("Image privacy checks passed: inspection, queued mixed batch, verified report and original preservation.");
+    return true;
+}
+
 static bool verifyLegacyProjectTrace()
 {
     QTemporaryDir directory;
@@ -1579,10 +1964,24 @@ static bool verifyLegacyProjectTrace()
         return false;
     const auto savedLabels = ProjectCatalog(directory.path()).libraryView().value("libraries").toList().value(0).toMap()
         .value("members").toList().value(0).toMap().value("tags").toStringList();
-    if (savedLabels != QStringList{"one", "two"} || !catalog.changeMemberTag(collection, capturedId, "one", false).isEmpty() ||
+    const auto firstQuery = catalog.saveLibraryQuery(collection, "Review", {{"source", "projectInput"}, {"tag", ""}},
+                                                     {{"extension", ".txt"}, {"maxBytes", "0"}});
+    const auto secondQuery = otherWindow.saveLibraryQuery(collection, "Any TXT", {{"source", ""}}, {{"extension", "txt"}});
+    const auto restoredQueries = ProjectCatalog(directory.path()).libraryView().value("libraries").toList().value(0).toMap()
+        .value("savedQueries").toList();
+    if (savedLabels != QStringList{"one", "two"} || !firstQuery.contains("id") || !secondQuery.contains("id") ||
+        format() != 4 || restoredQueries.size() != 2 ||
+        restoredQueries[0].toMap().value("filter").toMap().value("tag").toString() != "" ||
+        !restoredQueries[0].toMap().value("filter").toMap().contains("tag") ||
+        restoredQueries[1].toMap().value("filter").toMap().contains("tag") ||
+        catalog.saveLibraryQuery(collection, "review", {{"source", ""}}, {{"extension", "pdf"}}).contains("id") ||
+        catalog.saveLibraryQuery(collection, "Bad range", {{"source", ""}}, {{"minBytes", "2"}, {"maxBytes", "1"}}).contains("id") ||
+        !catalog.removeLibraryQuery(collection, firstQuery.value("id").toString()).isEmpty() ||
+        !otherWindow.removeLibraryQuery(collection, secondQuery.value("id").toString()).isEmpty() || format() != 3 ||
+        !catalog.changeMemberTag(collection, capturedId, "one", false).isEmpty() ||
         !otherWindow.changeMemberTag(collection, capturedId, "two", false).isEmpty() || format() != 2)
         return false;
-    qInfo("Library tag storage passed: two catalog instances, reopen and format 2 to 3 to 2.");
+    qInfo("Library tag and query storage passed: two catalog instances, all/untagged, reopen and format 2 to 3 to 4 to 3 to 2.");
     auto replacement = moved;
     if (capturedId.size() != 32 || !QFile::rename(original, moved) ||
         !catalog.relocateInput(projectId, original, replacement, records).isEmpty()) return false;
@@ -2319,6 +2718,12 @@ static bool verifyScanLibrary(QQmlApplicationEngine &engine, QObject *root, Cont
     auto *pdfReader = root->findChild<QObject *>("pdfReader");
     if (!files.isValid() || !taskResults || !studioPreview || !pdfReader)
         return false;
+    const auto fail = [&](const char *stage) {
+        qWarning() << "Scan retry verification failed:" << stage
+                   << taskResults->property("notice").toString()
+                   << controller.jobs().value(controller.jobs().size() - 1).toMap().value("message").toString();
+        return false;
+    };
     const auto good = files.filePath(QStringLiteral("资料 甲.pdf"));
     const auto bad = files.filePath(QStringLiteral("资料 乙.pdf"));
     const auto output = files.filePath("library");
@@ -2336,18 +2741,27 @@ static bool verifyScanLibrary(QQmlApplicationEngine &engine, QObject *root, Cont
     if (!broken.open(QIODevice::WriteOnly) || broken.write("%PDF-1.7\ninvalid") < 0)
         return false;
     broken.close();
+    const auto projectId = controller.saveProject({}, "Scan retry verification", {good, bad}).value("id").toString();
+    const auto libraryId = controller.createLibrary("Retried scans").value("id").toString();
+    if (projectId.isEmpty() || libraryId.isEmpty() || !controller.activateProject(projectId))
+        return fail("create project and library");
     root->findChild<QObject *>("outputDirectory")->setProperty("text", output);
     if (!runTask(controller, [&] {
         controller.submit("pdf.scan_library", {good, bad}, {}, output);
         return true;
     }))
-        return false;
+        return fail("process initial scan batch");
 
     const int job = controller.jobs().size() - 1;
     const auto items = controller.resultItems(job);
+    const auto record = items.value(1).toMap();
+    const auto reportPath = record.value("path").toString();
     if (items.size() != 3 || !items[0].toMap().value("scanIndex").toBool() ||
-        items[1].toMap().value("scanFailures").toList().size() != 1)
-        return false;
+        record.value("scanFailures").toList().size() != 1 ||
+        record.value("scanReportSha256").toString().size() != 64 ||
+        record.value("scanSources").toStringList().size() != 1 ||
+        controller.submitScanRetry(job, reportPath, {good}, output).isEmpty())
+        return fail("read stored report and restrict the selected PDF");
     const auto showResults = [&] {
         return invokeQml(engine.newQObject(taskResults), "showJob",
             {QJSValue(job), QJSValue(controller.jobs()[job].toMap().value("directory").toString())});
@@ -2370,7 +2784,7 @@ static bool verifyScanLibrary(QQmlApplicationEngine &engine, QObject *root, Cont
         !invokeQml(studio, "setOption", {QJSValue("query"), QJSValue("searchable library")}) ||
         !invokeQml(studio, "searchIndex") ||
         !waitUntil([&] { return !controller.inspecting() && studio.property("ready").toBool(); }))
-        return false;
+        return fail("search scan index");
     const auto match = studio.property("rows").property(0);
     if (match.property("page").toInt() != 2 ||
         !invokeQml(studio, "openIndexedPage", {match}) ||
@@ -2378,16 +2792,58 @@ static bool verifyScanLibrary(QQmlApplicationEngine &engine, QObject *root, Cont
                               reader.property("sizes").property("length").toInt() == 2; }) ||
         !invokeQml(reader, "leave") ||
         !waitUntil([&] { return !controller.inspecting() && !pdfReader->property("visible").toBool(); }))
-        return false;
+        return fail("open indexed page");
 
-    if (!QFile::remove(bad) || !QFile::copy(good, bad) || !showResults() ||
-        !invokeQml(results, "reviewRetry", {engine.toScriptValue(items[1])}) ||
-        !runTask(controller, [&] { return invokeQml(results, "submitRetry"); }))
-        return false;
+    const auto retryFromResults = [&] {
+        return showResults() && invokeQml(results, "reviewRetry", {engine.toScriptValue(record)}) &&
+            invokeQml(results, "submitRetry");
+    };
+    QFile report(reportPath);
+    if (!report.open(QIODevice::ReadWrite)) return fail("open report to replace it");
+    const auto saved = report.readAll();
+    auto replaced = saved;
+    replaced.replace("\"layout\": \"6\"", "\"layout\": \"3\"");
+    if (replaced == saved || !report.seek(0) || report.write(replaced) != replaced.size()) return fail("replace report");
+    report.close();
+    if (!QFile::remove(bad) || !QFile::copy(good, bad) || runTask(controller, retryFromResults))
+        return fail("submit retry with replaced report");
+    const auto rejected = controller.jobs().constLast().toMap();
+    if (rejected.value("state") != QStringLiteral("失败") ||
+        !rejected.value("message").toString().contains(QStringLiteral("扫描入库记录已变化")) ||
+        !rejected.value("outputs").toList().isEmpty() ||
+        !report.open(QIODevice::WriteOnly | QIODevice::Truncate) || report.write(saved) != saved.size())
+        return fail("assert rejection and restore original report");
+    report.close();
+    if (!runTask(controller, retryFromResults)) return fail("retry with restored report");
+
     const auto retried = controller.resultItems(controller.jobs().size() - 1);
-    return retried.size() == 4 && retried[0].toMap().value("scanIndex").toBool() &&
-        retried[1].toMap().value("scanSucceeded").toInt() == 2 &&
-        retried[1].toMap().value("scanFailures").toList().isEmpty();
+    if (retried.size() != 4 || !retried[0].toMap().value("scanIndex").toBool() ||
+        retried[1].toMap().value("scanSucceeded").toInt() != 2 ||
+        !retried[1].toMap().value("scanFailures").toList().isEmpty()) return fail("read successful retry output");
+    const auto taskId = controller.jobs().constLast().toMap().value("taskId").toString();
+    for (int i = 2; i < retried.size(); ++i) {
+        const auto copy = retried[i].toMap();
+        const auto path = copy.value("path").toString();
+        if (!controller.addLibraryMembers(libraryId, {path}, projectId, taskId).isEmpty()) return fail("add scans to the library");
+        QStringList shown;
+        for (const auto &entry : controller.libraryView().value("libraries").toList()) {
+            const auto library = entry.toMap();
+            if (library.value("id").toString() != libraryId) continue;
+            for (const auto &member : library.value("members").toList())
+                shown.append(member.toMap().value("assetId").toString());
+            break;
+        }
+        const QVariantMap hit{{"path", path}, {"bytes", copy.value("bytes")},
+                              {"modified_ms", copy.value("modifiedMs")}, {"page", 2}};
+        const auto origin = controller.libraryHitOrigin(libraryId, {}, shown, hit);
+        if (origin.value("path").toString() != (i == 2 ? good : bad) || origin.value("page").toInt() != 2) {
+            qWarning() << "Retried scan source could not be resolved:" << origin;
+            return false;
+        }
+    }
+    if (!controller.removeLibrary(libraryId).isEmpty() || !controller.removeProject(projectId).isEmpty()) return false;
+    qInfo("Scan retry origin passed: changed report rejected, restored report retried, both library copies resolve original page 2.");
+    return true;
 }
 
 static bool waitForVerification(const std::function<bool()> &condition, int timeout)
@@ -2544,6 +3000,166 @@ static bool verifyPdfSoak(QQmlApplicationEngine &engine, QObject *root, Controll
 }
 #endif
 
+static bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    auto *view = qobject_cast<QQuickWindow *>(root);
+    auto window = engine.newQObject(root);
+    QTemporaryDir files;
+    if (!view || !files.isValid()) return false;
+    const auto reportFailure = [](const char *step) {
+        qWarning() << "Workspace UI check failed:" << step;
+        return false;
+    };
+    const auto captureFolder = qEnvironmentVariable("FORMABOX_VERIFY_UI_CAPTURES");
+    const auto capture = [&](const QString &name) {
+        if (captureFolder.isEmpty()) return true;
+        QEventLoop settle;
+        QTimer::singleShot(160, &settle, &QEventLoop::quit);
+        settle.exec();
+        const auto screenshot = view->grabWindow();
+        return !screenshot.isNull() &&
+               screenshot.save(QDir(captureFolder).filePath(name + ".png"));
+    };
+    const auto go = [&](const char *method, const QString &section) {
+        return invokeQml(window, method, {QJSValue(section)});
+    };
+    const auto write = [&](const char *property, const QString &value) {
+        window.setProperty(property, QJSValue(value));
+    };
+    QDir().mkpath(captureFolder.isEmpty() ? files.path() : captureFolder);
+    write("motionMode", "reduce");
+    write("themeMode", "light");
+    if (!verifyToolNavigation(window, root, controller.tools()) || !capture("01-home-light"))
+        return reportFailure("home favourites, category coverage or screenshot");
+    write("themeMode", "dark");
+    if (!capture("02-home-dark")) return reportFailure("dark home screenshot");
+
+    auto *dropArea = root->findChild<QQuickItem *>("homeFileDrop");
+    auto *run = root->findChild<QQuickItem *>("runSelectedTool");
+    auto *advanced = root->findChild<QQuickItem *>("advancedOptions");
+    auto *output = root->findChild<QObject *>("outputDirectory");
+    if (!dropArea || !run || !advanced || !output) return reportFailure("workbench controls");
+    const auto first = files.filePath(QStringLiteral("学习资料照片与较长的原始文件名 [样本 01].png"));
+    const auto second = files.filePath(QStringLiteral("照片样本 02.png"));
+    const auto unknown = files.filePath("unrecognised.omnora-ui-test");
+    QImage photo(80, 56, QImage::Format_RGB32);
+    photo.fill(QColor("#8364B1"));
+    if (!photo.save(first) || !photo.save(second)) return reportFailure("write PNG fixtures");
+    QFile other(unknown);
+    if (!other.open(QIODevice::WriteOnly) || other.write("unrecognised") != 12)
+        return reportFailure("write unknown-format fixture");
+    other.close();
+    const auto drop = [&](const QList<QUrl> &urls) {
+        QMimeData selection;
+        selection.setUrls(urls);
+        const auto point = dropArea->mapToScene(QPointF(dropArea->width() / 2, dropArea->height() / 2));
+        QDragEnterEvent enter(point.toPoint(), Qt::CopyAction, &selection, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(view, &enter);
+        QDropEvent deliver(point, Qt::CopyAction, &selection, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(view, &deliver);
+        return deliver.isAccepted();
+    };
+    if (!drop({QUrl::fromLocalFile(unknown)}) || window.property("suggestions").property("length").toInt() != 0)
+        return reportFailure("drop unsupported input");
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{}));
+    if (!drop({QUrl::fromLocalFile(first), QUrl::fromLocalFile(second)}) ||
+        window.property("inputs").toVariant().toList().size() != 2 ||
+        window.property("suggestions").property(0).property("id").toString() != "image.compress" ||
+        !capture("03-imported-images"))
+        return reportFailure("drop two images and show tailored operations");
+    if (!go("activateSearch", QStringLiteral("改图片格式")) ||
+        window.property("selected").property("id").toString() != "image.convert" ||
+        window.property("advancedExpanded").toBool() || !run->isVisible() ||
+        !go("previewInput", first))
+        return reportFailure("open tool directly from a search and preview an input");
+    auto studio = engine.newQObject(root->findChild<QObject *>("studioPreview"));
+    if (!waitForVerification([&] { return !controller.inspecting() && studio.property("ready").toBool(); }) ||
+        !invokeQml(studio, "close"))
+        return reportFailure("inspect image input");
+    if (advanced->isVisible() && (!QMetaObject::invokeMethod(advanced, "clicked") ||
+                                 !window.property("advancedExpanded").toBool()))
+        return reportFailure("expand advanced parameters");
+    output->setProperty("text", files.filePath("output"));
+    if (!invokeQml(window, "setParam", {QJSValue("format"), QJSValue("jpg")}) ||
+        !capture("04-convert-workbench") || !runTask(controller, [&] {
+            return run->isEnabled() && QMetaObject::invokeMethod(run, "clicked");
+        }))
+        return reportFailure("process two images from the main action button");
+    const auto task = controller.jobs().constLast().toMap();
+    if (task.value("outputs").toList().size() != 2 || window.property("page").toString() != "tasks" ||
+        !capture("05-history"))
+        return reportFailure("completed task appears in history");
+    for (const auto &entry : task.value("outputs").toList()) {
+        const auto path = entry.toMap().value("path").toString();
+        if (QFileInfo(path).suffix() != "jpg" || QImage(path).size() != photo.size())
+            return reportFailure("verify converted JPEG output");
+    }
+    auto results = engine.newQObject(root->findChild<QObject *>("taskResults"));
+    const auto resultIndex = controller.jobs().size() - 1;
+    const auto firstResult = task.value("outputs").toList().value(0).toMap().value("path").toString();
+    if (!invokeQml(results, "showJob", {QJSValue(int(resultIndex)), QJSValue(task.value("directory").toString())}) ||
+        !invokeQml(results, "choose", {QJSValue(firstResult), QJSValue(true)}) ||
+        !invokeQml(results, "useSelected") || window.property("page").toString() != "home" ||
+        window.property("inputs").property("length").toInt() != 1)
+        return reportFailure("reuse verified output as input");
+
+    if (!go("showCategory", QStringLiteral("图片")) || !capture("06-catalogue-grid"))
+        return reportFailure("show image category");
+    write("toolViewMode", "list");
+    if (!capture("07-catalogue-list") || !go("showCategory", QStringLiteral("收藏")))
+        return reportFailure("switch catalog modes");
+    auto editor = engine.newQObject(root->findChild<QObject *>("favoriteEditor"));
+    auto entries = engine.newQObject(root->findChild<QObject *>("favoriteEntries"));
+    auto *save = root->findChild<QObject *>("saveFavorites");
+    if (!save || !invokeQml(editor, "open") ||
+        !waitForVerification([&] { return entries.property("count").toInt() >= 2 && editor.property("opened").toBool(); }))
+        return reportFailure("open favourites editor");
+    const auto item = entries.property("itemAtIndex").callWithInstance(entries, {QJSValue(0)});
+    auto *handle = qobject_cast<QQuickItem *>(item.property("dragHandle").toQObject());
+    if (!handle) return reportFailure("find favourite drag handle");
+    const auto start = handle->mapToScene(QPointF(handle->width() / 2, handle->height() / 2));
+    const auto sendMouse = [&](QEvent::Type type, QPointF point, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, point, view->mapToGlobal(point), button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(view, &event);
+    };
+    sendMouse(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    for (int offset : {10, 20, 32, 42})
+        sendMouse(QEvent::MouseMove, start + QPointF{0, qreal(offset)}, Qt::NoButton, Qt::LeftButton);
+    sendMouse(QEvent::MouseButtonRelease, start + QPointF{0, 42}, Qt::LeftButton, Qt::NoButton);
+    if (editor.property("order").property(1).toString() != "doc.pdf") {
+        qWarning() << "Favourite drop at" << start << "with order" << editor.property("order").toVariant();
+        return reportFailure("drag favourites to a new position");
+    }
+    if (!QMetaObject::invokeMethod(save, "clicked") || controller.favorites().value(1) != "doc.pdf")
+        return reportFailure("reorder and persist favourites");
+
+    if (!invokeQml(window, "showAutomation") || !capture("08-automation"))
+        return reportFailure("open automation page");
+    auto flow = engine.newQObject(root->findChild<QObject *>("flowEditor"));
+    if (!invokeQml(flow, "showTemplate", {window.property("inputs"), QJSValue(output->property("text").toString()), QJSValue("study")}) ||
+        flow.property("nodes").property("length").toInt() < 3 || !capture("09-workflow") || !invokeQml(flow, "close"))
+        return reportFailure("open workflow template and canvas");
+    auto rules = engine.newQObject(root->findChild<QObject *>("flowRules"));
+    if (!invokeQml(flow, "showRules", {window.property("inputs"), QJSValue(output->property("text").toString())}) ||
+        !waitForVerification([&] { return rules.property("opened").toBool(); }) ||
+        !invokeQml(rules, "close") || !invokeQml(flow, "close"))
+        return reportFailure("open local automation rules");
+
+    view->resize(688, 525);
+    write("themeMode", "light");
+    if (!go("showSettings", "appearance") || !capture("10-settings-compact"))
+        return reportFailure("settings at small size");
+    auto settings = engine.newQObject(root->findChild<QObject *>("appearanceSettings"));
+    const auto preferred = files.filePath("preferred");
+    if (!go("showSettings", "output") || !invokeQml(settings, "outputSelected", {QJSValue(preferred)}) ||
+        output->property("text").toString() != preferred || !go("showCategory", QStringLiteral("常用")) ||
+        !capture("11-home-compact") || !verifyCommandPalette(engine, root) || !capture("12-tool-compact"))
+        return reportFailure("settings apply, compact window and keyboard command");
+    qInfo() << "Workspace UI passed: categories, file drop, image conversion, history, favourites, workflow and settings at device scale"
+            << view->devicePixelRatio();
+    return true;
+}
+
 static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
     if (root->property("title").toString() != QStringLiteral("万象 · Omnora"))
@@ -2602,6 +3218,8 @@ static bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controll
     if (!verifyLibraryFileSearch(engine, root, controller)) return false;
     if (!verifyLibraryOrigins(engine, root, controller)) return false;
     if (!verifyExtensions(engine, root, controller)) return false;
+    if (!verifyNativePlugins(engine, root, controller)) return false;
+    if (!verifyImagePrivacy(engine, root, controller)) return false;
     const auto call = [&](const char *method, const QJSValueList &arguments = {}) {
         return invokeQml(window, method, arguments);
     };
@@ -2655,6 +3273,16 @@ int main(int argc, char **argv)
     app.setApplicationDisplayName(QStringLiteral("万象 · Omnora"));
     app.setApplicationVersion(QStringLiteral(OMNORA_VERSION));
     app.setWindowIcon(QIcon(QStringLiteral(":/branding/formabox.png")));
+#ifdef Q_OS_WIN
+    auto font = app.font();
+    for (const auto &family : {QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Microsoft YaHei"), QStringLiteral("Segoe UI")}) {
+        if (QFontDatabase::hasFamily(family)) {
+            font.setFamily(family);
+            break;
+        }
+    }
+    app.setFont(font);
+#endif
     QQuickStyle::setStyle("Fusion");
 
     auto arguments = app.arguments();
@@ -2665,6 +3293,9 @@ int main(int argc, char **argv)
     const auto options = sendTo < 0 ? arguments : arguments.first(sendTo);
     const bool verifyInstall = options.contains("--verify-install");
     const bool verifyRuntime = options.contains("--verify-runtime");
+    const bool verifyNativeMode = options.contains("--verify-native-plugins");
+    const bool verifyImagePrivacyMode = options.contains("--verify-image-privacy");
+    const bool verifyUiMode = options.contains("--verify-ui");
     const bool verifyTaskQueue = options.contains("--verify-queue");
     const bool verifyTray = options.contains("--verify-tray");
 #ifdef Q_OS_WIN
@@ -2674,7 +3305,7 @@ int main(int argc, char **argv)
 #endif
     const bool showPresets = options.contains("--quick-presets");
     const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime ||
-                        verifyTaskQueue || verifyReadingSoak || verifyTray;
+                        verifyNativeMode || verifyImagePrivacyMode || verifyUiMode || verifyTaskQueue || verifyReadingSoak || verifyTray;
     const QString quickTool = options.contains("--quick-office") ? "doc.pdf" :
                               options.contains("--quick-photo") ? "image.compress" :
                               options.contains("--quick-pdf") ? "pdf.merge" :
@@ -2725,10 +3356,15 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty("trayAvailable", (!verify || verifyTray) && QSystemTrayIcon::isSystemTrayAvailable());
     engine.rootContext()->setContextProperty("backend", &controller);
     engine.rootContext()->setContextProperty("launchFiles", launchedFiles);
+    engine.rootContext()->setContextProperty("desktopFontFamily", app.font().family());
 #ifdef Q_OS_WIN
     engine.rootContext()->setContextProperty("windowsFrameSupported", true);
+    BOOL animateClientArea = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animateClientArea, 0);
+    engine.rootContext()->setContextProperty("systemReducesMotion", !animateClientArea);
 #else
     engine.rootContext()->setContextProperty("windowsFrameSupported", false);
+    engine.rootContext()->setContextProperty("systemReducesMotion", false);
 #endif
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
@@ -2830,6 +3466,23 @@ int main(int argc, char **argv)
                 return;
             }
             auto *root = engine.rootObjects().constFirst();
+            if (verifyUiMode) {
+                app.exit(verifyWorkspaceUi(engine, root, controller) ? 0 : 13);
+                return;
+            }
+            if (verifyImagePrivacyMode) {
+                app.exit(verifyImagePrivacy(engine, root, controller) ? 0 : 12);
+                return;
+            }
+            if (verifyNativeMode) {
+                if (qEnvironmentVariableIsEmpty("FORMABOX_VERIFY_NATIVE_FIXTURES")) {
+                    qWarning("Signed fixture directory is required for --verify-native-plugins.");
+                    app.exit(11);
+                } else {
+                    app.exit(verifyNativePlugins(engine, root, controller) ? 0 : 11);
+                }
+                return;
+            }
             if (verifyTray) {
                 auto *window = qobject_cast<QQuickWindow *>(root);
                 if (!QSystemTrayIcon::isSystemTrayAvailable() || !window) {

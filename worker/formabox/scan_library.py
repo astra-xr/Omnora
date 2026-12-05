@@ -1,12 +1,14 @@
 """Turn a batch of scans into searchable PDF copies and a portable index."""
 
+import hashlib
 import json
 import os
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .core import Cancelled, Context, checked_path, copy_file, digest, display_path, param, report, tool, truth
+from .core import (Cancelled, Context, checked_path, copy_file, digest, display_path, extended_path, param,
+                   record_search_origin, report, search_origin, tool, truth)
 from .local_index import MAX_TEXT, new_index, pdf_passages, register_index_file, scan_text
 from .pdfprocessing import MAX_PDF_SIZE, add_ocr, open_pdf
 from .studio_pdf import clean_scans
@@ -15,7 +17,9 @@ from .studio_pdf import clean_scans
 INDEX = '扫描资料索引.sqlite'
 REPORT = '扫描入库记录.omnora-scan.json'
 MAX_DOCUMENTS = 12
+MAX_REPORT_BYTES = 2 * 1024**2
 MAX_INDEX_TEXT_BYTES = 48 * 1024**2
+SHA256 = re.compile(r'[0-9a-f]{64}')
 
 
 def output_name(position, source):
@@ -23,10 +27,17 @@ def output_name(position, source):
     return f'{position:02d}-{stem or "扫描件"}.pdf'
 
 
-def retry_plan(path, selection):
-    if path.name != REPORT or not path.is_file() or path.stat().st_size > 2 * 1024**2:
+def retry_plan(path, selection, report_sha256):
+    if path.name != REPORT or not path.is_file():
         raise ValueError('请选择万象生成的扫描入库记录')
-    plan = json.loads(path.read_text(encoding='utf-8'))
+    with path.open('rb') as stream:
+        content = stream.read(MAX_REPORT_BYTES + 1)
+    if report_sha256 and (not SHA256.fullmatch(str(report_sha256)) or
+                          hashlib.sha256(content).hexdigest() != report_sha256):
+        raise ValueError('扫描入库记录已变化，请恢复原记录后重试，或重新提交源 PDF')
+    if len(content) > MAX_REPORT_BYTES:
+        raise ValueError('扫描入库记录超过大小上限')
+    plan = json.loads(content.decode('utf-8'))
     if (not isinstance(plan, dict) or plan.get('format') != 'omnora-scan-library-1' or
             not isinstance(plan.get('documents'), list) or not 1 <= len(plan['documents']) <= MAX_DOCUMENTS or
             not isinstance(plan.get('language'), str) or type(plan.get('shadow')) is not bool or
@@ -42,7 +53,8 @@ def retry_plan(path, selection):
     for position, entry in enumerate(plan['documents'], 1):
         if not isinstance(entry, dict) or 'output' not in entry:
             raise ValueError('扫描入库记录含无效文档')
-        source, filename, checksum = (entry.get(key) for key in ('source', 'output', 'sha256'))
+        source, filename, checksum, original_hash = (
+            entry.get(key) for key in ('source', 'output', 'sha256', 'source_sha256'))
         if not isinstance(source, str) or not Path(source).is_absolute() or Path(source).suffix.lower() != '.pdf':
             raise ValueError('扫描入库记录含无效 PDF 路径')
         key = os.path.normcase(source)
@@ -52,11 +64,40 @@ def retry_plan(path, selection):
         if filename is None:
             remaining.discard(key)
         elif (filename != output_name(position, source) or
-              not isinstance(checksum, str) or not re.fullmatch('[0-9a-f]{64}', checksum)):
+              not isinstance(checksum, str) or not SHA256.fullmatch(checksum) or
+              (original_hash is not None and
+               (not isinstance(original_hash, str) or not SHA256.fullmatch(original_hash)))):
             raise ValueError('扫描入库记录含无效副本或摘要')
     if remaining:
         raise ValueError('只可重试本批未完成的 PDF')
     return plan, targets
+
+
+def fingerprint_pdf(ctx, source):
+    if not source.is_file():
+        raise ValueError('请选择 PDF 文件')
+    before = source.stat()
+    if before.st_size > MAX_PDF_SIZE:
+        raise ValueError('此操作支持不超过 256 MiB 的 PDF')
+    origin = search_origin(source, 'pdf', sha256=digest(source, ctx=ctx))
+    after = source.stat()
+    stamp = (before.st_size, before.st_mtime_ns, before.st_ino)
+    if stamp != (after.st_size, after.st_mtime_ns, after.st_ino):
+        raise ValueError('源 PDF 在读取期间发生变化')
+    return origin
+
+
+def carried_origin(ctx, source, expected_hash):
+    if not expected_hash:
+        return None
+    try:
+        original = checked_path(source)
+        origin = fingerprint_pdf(ctx, original)
+    except (OSError, ValueError):
+        return None
+    if origin['sha256'] == expected_hash:
+        return origin
+    return None
 
 
 def prepare_document(ctx, raw_path, target, options, progress):
@@ -84,14 +125,16 @@ def prepare_document(ctx, raw_path, target, options, progress):
     param('layout', '文字版面（6 连续正文，3 自动分区）', '6', 'choice', ['6', '3']),
     param('shadow', '去除纯扫描件的阴影', 'false', 'bool'),
     param('retry_paths', '所选失败文档', '[]', 'internal'),
+    param('retry_report_sha256', '历史记录摘要', '', 'internal'),
 ], maximum=MAX_DOCUMENTS, engines=['pypdfium2', 'tesseract'],
       description='逐份整理扫描 PDF、识别文字并建立同批索引。可从任务结果搜索跳页或单独重试。')
 def scan_library(ctx, inputs, params):
     parent = None
     retrying = set()
+    report_sha256 = params['retry_report_sha256']
     if len(inputs) == 1 and inputs[0].name == REPORT:
         parent = inputs[0].parent
-        plan, retrying = retry_plan(inputs[0], params['retry_paths'])
+        plan, retrying = retry_plan(inputs[0], params['retry_paths'], report_sha256)
     else:
         if any(path.suffix.lower() != '.pdf' for path in inputs):
             raise ValueError('请选择 PDF 文件')
@@ -109,7 +152,6 @@ def scan_library(ctx, inputs, params):
     total_text = 0
     total_bytes = 0
     documents = plan['documents']
-    from .core import record_search_origin, search_origin
 
     with new_index(index, version=3) as database:
         for position, entry in enumerate(documents, 1):
@@ -121,6 +163,7 @@ def scan_library(ctx, inputs, params):
                 expected_pages = None
                 checksum = None
                 origin = None
+                source_hash = None
                 if entry['output'] is not None:
                     previous = checked_path(str(parent / filename))
                     if not previous.is_file() or previous.stat().st_size > MAX_PDF_SIZE:
@@ -129,14 +172,20 @@ def scan_library(ctx, inputs, params):
                     checksum = digest(target, ctx=ctx)
                     if checksum != entry['sha256']:
                         raise ValueError('历史副本已变化，请在下一次重试中重新处理原件')
+                    if report_sha256:
+                        source_hash = entry.get('source_sha256')
+                        origin = carried_origin(ctx, source, source_hash)
                 elif parent is None or os.path.normcase(source) in retrying:
                     original = checked_path(source)
-                    origin = search_origin(original, 'pdf')
+                    origin = fingerprint_pdf(ctx, original)
                     def progress(event, current, total, message):
                         fraction = current / total if total > 0 else 0
                         ctx.tick(position - 1 + fraction, len(documents), f'{Path(source).name} · {message}')
 
                     expected_pages = prepare_document(ctx, source, target, plan, progress)
+                    if fingerprint_pdf(ctx, original) != origin:
+                        raise ValueError('源 PDF 在识别期间发生变化')
+                    source_hash = origin['sha256']
                 else:
                     failures.append(dict(path=source, reason=entry['error']))
                     continue
@@ -170,15 +219,19 @@ def scan_library(ctx, inputs, params):
             database.executemany('INSERT INTO passages VALUES (?, ?, ?, ?)', rows)
             documents[position - 1] = dict(source=source, output=filename, sha256=checksum,
                                            pages=count, searchable_pages=len(passages))
+            if source_hash is not None:
+                documents[position - 1]['source_sha256'] = source_hash
             ctx.result_details[target] = dict(pages=count, searchable_pages=len(passages))
             if origin is not None:
-                record_search_origin(ctx, target, original, origin)
+                record_search_origin(ctx, target, extended_path(Path(origin['path'])), origin)
             total_text += size
             total_bytes += used_bytes
             copies.append(target)
 
     record, = report(ctx, REPORT, plan)
-    ctx.result_details[record] = dict(scan_succeeded=len(copies), scan_failures=failures)
+    ctx.result_details[record] = dict(scan_succeeded=len(copies), scan_failures=failures,
+                                      scan_report_sha256=digest(record, ctx=ctx),
+                                      scan_sources=[entry['source'] for entry in documents if 'source_sha256' in entry])
     if not copies:
         index.unlink()
         return [record]

@@ -31,6 +31,7 @@ class Controller final : public QObject {
  Q_PROPERTY(bool inspecting READ inspecting NOTIFY inspectionChanged)
  Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
  Q_PROPERTY(QStringList favorites READ favorites NOTIFY favoritesChanged)
+ Q_PROPERTY(bool hasFavoriteOrder READ hasFavoriteOrder NOTIFY favoritesChanged)
  Q_PROPERTY(bool hasBundledEngines READ hasBundledEngines CONSTANT)
  Q_PROPERTY(QVariantList engineOptions READ engineOptions CONSTANT)
  Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
@@ -58,6 +59,12 @@ public:
  Q_INVOKABLE QString enableExtension(const QString &id, bool enable) const { return extensionStore.setEnabled(id, enable); }
  Q_INVOKABLE QString uninstallExtension(const QString &id) const { return extensionStore.remove(id); }
  Q_INVOKABLE QString runExtension(const QString &id, const QVariantList &inputs, const QString &output);
+ Q_INVOKABLE bool nativePluginsAvailable() const;
+ Q_INVOKABLE QString manageNativePlugins(const QString &action, const QVariantMap &fields);
+ Q_INVOKABLE QString runNativePlugin(const QString &id, const QString &packageSha256, const QVariantList &inputs,
+                                     const QString &output, const QString &filename, const QString &grantId);
+ Q_INVOKABLE QString previewImagePrivacy(const QString &action, const QVariantMap &fields);
+ Q_INVOKABLE QString readImagePrivacyReport(int jobIndex, const QString &path);
  Q_INVOKABLE QVariantMap createLibrary(const QString &name) { return projectCatalog.createLibrary(name); }
  Q_INVOKABLE QString removeLibrary(const QString &id) { return projectCatalog.removeLibrary(id); }
  Q_INVOKABLE QString addLibraryMembers(const QString &id, const QStringList &paths, const QString &projectId,
@@ -79,6 +86,12 @@ public:
  Q_INVOKABLE QString searchProject(const QString &id, const QString &query);
  Q_INVOKABLE QString searchLibrary(const QString &id, const QVariantMap &filter, const QStringList &shown, const QString &query);
  Q_INVOKABLE QString findLibraryFiles(const QString &id, const QVariantMap &filter, const QStringList &shown, const QVariantMap &fields);
+ Q_INVOKABLE QVariantMap saveLibraryQuery(const QString &id, const QString &name, const QVariantMap &filter, const QVariantMap &fields) const {
+  return projectCatalog.saveLibraryQuery(id, name, filter, fields);
+ }
+ Q_INVOKABLE QString removeLibraryQuery(const QString &id, const QString &queryId) const {
+  return projectCatalog.removeLibraryQuery(id, queryId);
+ }
  Q_INVOKABLE QString configureLibraryIndex(const QString &id, bool enabled, bool clear) const {
   return projectCatalog.configureLibraryIndex(id, enabled, clear);
  }
@@ -90,6 +103,7 @@ public:
  Q_INVOKABLE QString removeProject(const QString &id);
  Q_INVOKABLE bool activateProject(const QString &id);
  Q_INVOKABLE bool setFavorites(const QStringList &ids);
+ bool hasFavoriteOrder() const { return m_hasFavoriteOrder; }
  Q_INVOKABLE void previewStudio(const QString &tool, const QVariantList &inputs, const QVariantMap &params,
                                 const QVariantMap &options);
  Q_INVOKABLE void clearStudioPreview();
@@ -112,6 +126,7 @@ public:
  Q_INVOKABLE void reload();
  Q_INVOKABLE QString localPath(const QUrl &url) const;
  Q_INVOKABLE QStringList inputSuffixes(const QVariantList &paths) const;
+ Q_INVOKABLE QVariantMap inputMetadata(const QString &path) const;
  Q_INVOKABLE QVariantMap enginePaths() const;
  Q_INVOKABLE void checkEngines(const QVariantMap &paths, bool save);
  Q_INVOKABLE void previewPdf(const QVariantList &inputs, int remaining);
@@ -124,6 +139,7 @@ public:
  Q_INVOKABLE void clearWorkbench(const QString &kind);
  Q_INVOKABLE QString saveWorkbench(const QString &kind, const QString &output, int revision = -1);
  Q_INVOKABLE void submit(QString tool,QVariantList inputs,QVariantMap params,QString output);
+ Q_INVOKABLE QString submitScanRetry(int index, const QString &report, const QVariantList &paths, const QString &output);
  Q_INVOKABLE void submitWorkflow(QVariantList steps,QVariantList inputs,QString output);
  Q_INVOKABLE QString submitGraph(const QVariantMap &workflow, const QVariantList &inputs, const QString &output);
  void resetFlowObservations() { flowSchedule.resetObservations(); }
@@ -159,6 +175,8 @@ signals:
  void keepInTrayChanged();
  void studioPreviewReady(QVariantMap preview, QString error);
  void flowPreviewReady(QVariantMap result, QString error);
+ void nativePluginsReady(QString action, QVariantMap result, QString error);
+ void imagePrivacyReady(QString action, QVariantMap result, QString error);
  void imageWorkbenchReady(int revision, QVariantMap preview, QString error);
  void pdfReaderReady(QString action, QVariantMap result, QString error);
  void enginesChecked(QVariantMap results, QString message);
@@ -203,6 +221,7 @@ private:
  QQueue<Request> pending;
  QVariantList m_presets;
  QStringList m_favorites;
+ bool m_hasFavoriteOrder = false;
  QString storePreset(QString name, QVariantMap preset, const QVariantList &inputs);
  QString presetParameters(const QString &tool, const QVariantMap &params, QVariantMap &values) const;
  QString writePresets(const QVariantList &presets);
@@ -219,7 +238,8 @@ private:
  void readWorkerOutput(WorkerSlot &slot, bool finished = false);
  bool storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight);
  void reportHistoryError(const QString &error);
- void enqueue(QJsonObject request, QString title, int existing = -1, const QString &jobId = {});
+ void enqueue(QJsonObject request, QString title, int existing = -1, const QString &jobId = {},
+              const QStringList &scanSources = {});
  QString submitGraphJob(const QVariantMap &workflow, const QVariantList &inputs, const QString &output, const QString &jobId,
                         const QString &title = {});
  QString flowOutputRoot(const QString &taskId, QString *state = nullptr) const;

@@ -27,6 +27,9 @@ public:
     QString addLibraryMembers(const QString &id, const QStringList &paths, const QString &projectId, const QString &taskId) const;
     QString removeLibraryMember(const QString &id, const QString &asset) const;
     QString changeMemberTag(const QString &id, const QString &asset, const QString &label, bool add) const;
+    QVariantMap saveLibraryQuery(const QString &id, const QString &name, const QVariantMap &filter, const QVariantMap &fields) const;
+    QString removeLibraryQuery(const QString &id, const QString &queryId) const;
+    static QString normalizeFileQuery(const QVariantMap &fields, QVariantMap &normalized);
     static QVariantList filterMembers(const QVariantList &members, const QVariantMap &filter);
     QVariantMap libraryInputs(const QString &id, const QString &asset = {}, const QVariantMap &filter = {},
                               const std::optional<QStringList> &shown = std::nullopt) const;

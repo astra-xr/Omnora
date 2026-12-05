@@ -9,14 +9,17 @@
 #include <QHash>
 #include <QJsonDocument>
 #include <QLockFile>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <algorithm>
+#include <iterator>
 
 namespace {
 constexpr auto CatalogName = "projects.json";
 constexpr qint64 MaxCatalogSize = 12 * 1024 * 1024;
 constexpr qsizetype MaxTaskSources = 200;
+constexpr qsizetype MaxSavedQueries = 24;
 
 auto findEntry(QVariantList &items, const QString &field, const QString &id)
 {
@@ -202,6 +205,52 @@ bool matchesMemberFilter(const QString &kind, const QStringList &tags, const QVa
     return label.isEmpty() ? tags.isEmpty() : tags.contains(label);
 }
 
+bool validQueryName(const QString &name)
+{
+    return name == name.trimmed() && !name.isEmpty() && name.size() <= 60 &&
+        std::none_of(name.cbegin(), name.cend(), [](QChar ch) {
+            return ch.category() == QChar::Other_Control || ch.category() == QChar::Other_Format ||
+                   ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator;
+        });
+}
+
+bool validQueryFilter(const QVariantMap &filter)
+{
+    static const QStringList sources{"", "projectInput", "artifact", "file"};
+    const auto source = filter.value("source");
+    if (source.metaType().id() != QMetaType::QString || !sources.contains(source.toString()))
+        return false;
+    if (!filter.contains("tag")) return filter.size() == 1;
+    const auto tag = filter.value("tag");
+    return filter.size() == 2 && tag.metaType().id() == QMetaType::QString &&
+        (tag.toString().isEmpty() || validTag(tag.toString()));
+}
+
+bool validSavedQueries(const QVariant &value)
+{
+    const auto queries = value.toList();
+    if (value.metaType().id() != QMetaType::QVariantList || queries.isEmpty() || queries.size() > MaxSavedQueries)
+        return false;
+    static const QRegularExpression idFormat("^[a-f0-9]{32}$");
+    QSet<QString> ids, names;
+    for (const auto &entry : queries) {
+        const auto row = entry.toMap();
+        const auto id = row.value("id").toString();
+        const auto name = row.value("name").toString();
+        const auto key = name.toCaseFolded();
+        QVariantMap normalized;
+        if (row.size() != 4 || !idFormat.match(id).hasMatch() ||
+            row.value("name").metaType().id() != QMetaType::QString || !validQueryName(name) ||
+            !validQueryFilter(row.value("filter").toMap()) ||
+            !ProjectCatalog::normalizeFileQuery(row.value("fields").toMap(), normalized).isEmpty() ||
+            ids.contains(id) || names.contains(key))
+            return false;
+        ids.insert(id);
+        names.insert(key);
+    }
+    return true;
+}
+
 // A path chosen from disk can name inputs in several projects. Only infer an unambiguous origin.
 QString librarySources(const QVariantList &projects, const QString &projectId, const QString &taskId,
                        const QSet<QString> &wanted, QHash<QString, QVariantMap> &sources)
@@ -293,7 +342,7 @@ QString ProjectCatalog::readState(State &state) const
     const auto content = QJsonDocument::fromJson(file.read(MaxCatalogSize + 1)).toVariant().toMap();
     const QVariant value = content.value("projects");
     const auto version = content.value("version").toInt();
-    if (version < 1 || version > 3 || value.metaType().id() != QMetaType::QVariantList)
+    if (version < 1 || version > 4 || value.metaType().id() != QMetaType::QVariantList)
         return QStringLiteral("项目目录格式无效");
     if (version >= 2 && (content.value("libraries").metaType().id() != QMetaType::QVariantList ||
                          content.value("libraryAssets").metaType().id() != QMetaType::QVariantMap))
@@ -314,7 +363,7 @@ QString ProjectCatalog::readState(State &state) const
                     return QStringLiteral("资料库成员记录缺失或路径无效");
             }
             if (row.contains("memberTags")) {
-                if (version != 3 || row.value("memberTags").metaType().id() != QMetaType::QVariantMap)
+                if (version < 3 || row.value("memberTags").metaType().id() != QMetaType::QVariantMap)
                     return QStringLiteral("资料库标签格式无效");
                 const auto memberIds = members.toStringList();
                 const auto tags = row.value("memberTags").toMap();
@@ -327,6 +376,8 @@ QString ProjectCatalog::readState(State &state) const
                     }
                 }
             }
+            if (row.contains("savedQueries") && (version < 4 || !validSavedQueries(row.value("savedQueries"))))
+                return QStringLiteral("资料库保存查询的格式无效");
         }
     }
     return {};
@@ -351,10 +402,13 @@ QString ProjectCatalog::edit(const std::function<QString(State &)> &change, QVar
         return error;
     QVariantMap content{{"version", 1}, {"projects", next.projects}};
     if (!next.libraries.isEmpty()) {
-        const bool tagged = std::any_of(next.libraries.cbegin(), next.libraries.cend(), [](const QVariant &lib) {
-            return lib.toMap().contains("memberTags");
-        });
-        content.insert("version", tagged ? 3 : 2);
+        int version = 2;
+        for (const auto &entry : next.libraries) {
+            const auto library = entry.toMap();
+            if (library.contains("savedQueries")) { version = 4; break; }
+            if (library.contains("memberTags")) version = 3;
+        }
+        content.insert("version", version);
         content.insert("libraries", next.libraries);
         content.insert("libraryAssets", next.assets);
     }
@@ -805,6 +859,111 @@ QString ProjectCatalog::changeMemberTag(const QString &id, const QString &asset,
         else tagMap[asset] = labels;
         storeMemberTags(row, tagMap);
         *lib = row;
+        return {};
+    });
+}
+
+QString ProjectCatalog::normalizeFileQuery(const QVariantMap &fields, QVariantMap &normalized)
+{
+    normalized.clear();
+    const auto noExtension = fields.value("noExtension", false);
+    if (noExtension.metaType().id() != QMetaType::Bool)
+        return QStringLiteral("无效的扩展名条件");
+
+    struct TextField { const char *key; qsizetype limit; };
+    constexpr TextField textFields[]{
+        {"name", 255}, {"pathFragment", 1024}, {"extension", 40},
+        {"minBytes", 19}, {"maxBytes", 19}, {"startDate", 10}, {"endDate", 10}};
+    for (const auto &field : textFields) {
+        const auto raw = fields.value(field.key, QString{});
+        const auto text = raw.toString().trimmed();
+        if (raw.metaType().id() != QMetaType::QString || text.size() > field.limit)
+            return QStringLiteral("文件查询条件格式无效或过长");
+        if (!text.isEmpty()) normalized.insert(field.key, text);
+    }
+    if (noExtension.toBool()) normalized.insert("noExtension", true);
+    for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+        if (it.key() != "noExtension" && std::none_of(std::begin(textFields), std::end(textFields), [&](const auto &field) {
+            return it.key() == field.key;
+        })) return QStringLiteral("文件查询包含未知条件");
+    }
+    auto suffix = normalized.value("extension").toString();
+    if (!suffix.isEmpty()) {
+        if (suffix.startsWith('.')) suffix.remove(0, 1);
+        if (noExtension.toBool() || suffix.isEmpty() || suffix.contains('.') || suffix.contains('/') || suffix.contains('\\'))
+            return QStringLiteral("请输入单个扩展名，或选择无扩展名");
+    }
+
+    qint64 sizes[2]{-1, -1};
+    static const QRegularExpression sizePattern("^[0-9]{1,19}$");
+    const char *sizeKeys[]{"minBytes", "maxBytes"};
+    for (int i = 0; i < 2; ++i) {
+        const auto text = normalized.value(sizeKeys[i]).toString();
+        if (text.isEmpty()) continue;
+        bool valid = false;
+        sizes[i] = text.toLongLong(&valid);
+        if (!valid || !sizePattern.match(text).hasMatch())
+            return QStringLiteral("文件大小请输入非负的整数字节数");
+    }
+    if (sizes[0] >= 0 && sizes[1] >= 0 && sizes[0] > sizes[1])
+        return QStringLiteral("最小文件大小不能大于最大文件大小");
+
+    QDate dates[2];
+    static const QRegularExpression datePattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    const char *dateKeys[]{"startDate", "endDate"};
+    for (int i = 0; i < 2; ++i) {
+        const auto text = normalized.value(dateKeys[i]).toString();
+        if (text.isEmpty()) continue;
+        dates[i] = QDate::fromString(text, Qt::ISODate);
+        if (!dates[i].isValid() || !datePattern.match(text).hasMatch())
+            return QStringLiteral("修改日期请输入有效的 YYYY-MM-DD");
+    }
+    if (dates[0].isValid() && dates[1].isValid() && dates[0] > dates[1])
+        return QStringLiteral("起始修改日期不能晚于结束修改日期");
+    if (normalized.isEmpty()) return QStringLiteral("请至少填写一项文件查询条件");
+    return {};
+}
+
+QVariantMap ProjectCatalog::saveLibraryQuery(const QString &id, const QString &display, const QVariantMap &filter,
+                                             const QVariantMap &fields) const
+{
+    const auto name = display.trimmed().normalized(QString::NormalizationForm_C);
+    if (!validQueryName(name)) return {{"error", QStringLiteral("查询名称需要 1–60 个字符，请用单行文字")}};
+    if (!validQueryFilter(filter)) return {{"error", QStringLiteral("查询的来源或标签条件无效")}};
+    QVariantMap normalized;
+    if (const auto error = normalizeFileQuery(fields, normalized); !error.isEmpty()) return {{"error", error}};
+    const auto queryId = TaskStore::newId();
+    const auto error = edit([&](State &state) -> QString {
+        const auto library = findEntry(state.libraries, "id", id);
+        if (library == state.libraries.end()) return QStringLiteral("资料库已移除");
+        auto row = library->toMap();
+        auto queries = row.value("savedQueries").toList();
+        if (queries.size() >= MaxSavedQueries) return QStringLiteral("每个资料库最多保存 24 条查询");
+        const auto duplicate = std::any_of(queries.cbegin(), queries.cend(), [&](const auto &entry) {
+            return entry.toMap().value("name").toString().toCaseFolded() == name.toCaseFolded();
+        });
+        if (duplicate) return QStringLiteral("本库已有同名查询");
+        queries.append(QVariantMap{{"id", queryId}, {"name", name}, {"filter", filter}, {"fields", normalized}});
+        row["savedQueries"] = queries;
+        *library = row;
+        return {};
+    });
+    return error.isEmpty() ? QVariantMap{{"id", queryId}} : QVariantMap{{"error", error}};
+}
+
+QString ProjectCatalog::removeLibraryQuery(const QString &id, const QString &queryId) const
+{
+    return edit([&](State &state) -> QString {
+        const auto library = findEntry(state.libraries, "id", id);
+        if (library == state.libraries.end()) return QStringLiteral("资料库已移除");
+        auto row = library->toMap();
+        auto queries = row.value("savedQueries").toList();
+        const auto query = findEntry(queries, "id", queryId);
+        if (query == queries.end()) return QStringLiteral("已保存的查询不存在");
+        queries.erase(query);
+        if (queries.isEmpty()) row.remove("savedQueries");
+        else row["savedQueries"] = queries;
+        *library = row;
         return {};
     });
 }

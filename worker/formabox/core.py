@@ -1,5 +1,6 @@
 from __future__ import annotations
 import hashlib, json, os, re, shutil, stat, subprocess, tempfile, time, uuid
+from contextlib import nullcontext
 from pathlib import Path
 from dataclasses import dataclass, field
 from .protocol import EngineFailed, InvalidRequest, MissingDependency, emit, validate_request
@@ -287,6 +288,7 @@ def register_tools():
     from . import advanced_documents, advanced_images, advanced_media, local_index
     from . import file_compare, image_models, organize, visual_documents
     from . import scan_library
+    from . import image_privacy
 
 def execute(req,progress=emit):
     validate_request(req)
@@ -297,7 +299,7 @@ def execute(req,progress=emit):
         not req['inputs'] and ('steps' in req or not spec or spec[0]['minimum'])
     ):
         raise InvalidRequest('请选择输入文件或目录')
-    if sum(key in req for key in ('tool', 'steps', 'workflow')) != 1:
+    if sum(key in req for key in ('tool', 'steps', 'workflow', 'native_plugin')) != 1:
         raise InvalidRequest('请指定单个工具或工作流')
     steps = req.get('steps')
     if 'steps' in req and (not isinstance(steps, list) or not 1 <= len(steps) <= 32 or
@@ -317,8 +319,13 @@ def execute(req,progress=emit):
         from .workflow import normalize_approval, normalize_workflow, run_workflow
         graph = normalize_workflow(req['workflow'])
         approval = normalize_approval(req.get('workflow_approval'), graph, commit_id)
-    inputs=[checked_path(x) for x in req['inputs']]
-    output=extended_path(checked_path(req.get('output'),allow_missing=True))
+    operations = graph[0] if 'workflow' in req else steps if steps is not None else [req]
+    validate_path = checked_path
+    if any(node.get('tool') == 'image.privacy_clean' for node in operations):
+        from .image_privacy import local_path
+        validate_path = local_path
+    inputs=[validate_path(x) for x in req['inputs']]
+    output=extended_path(validate_path(req.get('output'),allow_missing=True))
     job=commit_id or uuid.uuid4().hex[:12]; final=output/f'Omnora-{job}'
     if any(p.is_dir() and display_path(output).is_relative_to(display_path(p)) for p in inputs): raise ValueError('输出目录不能位于输入文件夹内部')
     output.mkdir(parents=True,exist_ok=True)
@@ -332,6 +339,8 @@ def execute(req,progress=emit):
         raise FileExistsError(str(final))
     staging=Path(tempfile.mkdtemp(prefix='.formabox-',dir=output))
     try:
+        auxiliary = {}
+        publication = nullcontext()
         if steps is not None:
             def step_progress(event, current, total, message):
                 if total > 0:
@@ -346,11 +355,20 @@ def execute(req,progress=emit):
                 ctx = Context(root, cancel, step_progress)
                 ctx.tick(0, 1, f'工作流 {index + 1}/{len(steps)}')
                 results = invoke(step.get('tool'), results, step.get('params', {}), ctx)
+                if step.get('tool') == 'image.privacy_clean' and index + 1 < len(steps):
+                    auxiliary.update({path: ctx.result_details[path] for path in results
+                                      if ctx.result_details.get(path, {}).get('image_privacy')})
+                    results = [path for path in results if ctx.result_details.get(path, {}).get('image_privacy_status') == 'success']
         else:
             ctx=Context(staging,cancel,progress)
-            results=invoke(req['tool'],inputs,req.get('params',{}),ctx)
+            if 'native_plugin' in req:
+                from .native_plugin import execute_task
+                results, publication = execute_task(ctx, req['native_plugin'], inputs)
+            else:
+                results = invoke(req['tool'], inputs, req.get('params', {}), ctx)
+        results = [*results, *auxiliary]
         relative=[str(p.relative_to(staging)) for p in results]
-        details = [ctx.result_details.get(path, {}) for path in results]
+        details = [ctx.result_details.get(path, auxiliary.get(path, {})) for path in results]
         if commit_id:
             outputs = []
             for path, detail in zip(results, details):
@@ -361,9 +379,10 @@ def execute(req,progress=emit):
                 json.dump(dict(version=1, task_id=commit_id, outputs=outputs), journal, ensure_ascii=False)
                 journal.flush()
                 os.fsync(journal.fileno())
-        if cancel and cancel.exists(): raise Cancelled('任务已取消')
-        if final.exists(): raise FileExistsError(str(final))
-        staging.rename(final)
+        with publication:
+            if cancel and cancel.exists(): raise Cancelled('任务已取消')
+            if final.exists(): raise FileExistsError(str(final))
+            staging.rename(final)
         result = dict(directory=output_path(final),files=[output_path(final/p) for p in relative])
         if any(details):
             result['details'] = details

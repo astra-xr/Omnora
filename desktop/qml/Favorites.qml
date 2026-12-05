@@ -8,6 +8,14 @@ SurfaceDialog {
     required property var defaults
     property var order: []
     property string note: ""
+    readonly property var suggestedOrder: {
+        const uses = new Map()
+        for (const job of controller.jobs)
+            if (job.toolId && job.state === "完成")
+                uses.set(job.toolId, (uses.get(job.toolId) || 0) + 1)
+        return order.slice().sort((left, right) => (uses.get(right) || 0) - (uses.get(left) || 0))
+    }
+    readonly property bool hasSuggestion: suggestedOrder.some((id, index) => id !== order[index])
     title: "编辑常用工具"
     anchors.centerIn: Overlay.overlay
     width: Math.min(680, parent.width - 32)
@@ -20,6 +28,8 @@ SurfaceDialog {
     }
 
     function moveRow(index, offset) {
+        if (index < 0 || index >= order.length || index + offset < 0 || index + offset >= order.length || !offset)
+            return
         const list = order.slice()
         const item = list.splice(index, 1)[0]
         list.splice(index + offset, 0, item)
@@ -27,13 +37,13 @@ SurfaceDialog {
     }
 
     onOpened: {
-        order = Array.from(controller.favorites.length ? controller.favorites : defaults)
+        order = Array.from(controller.hasFavoriteOrder ? controller.favorites : defaults)
         note = ""
     }
 
     contentItem: ColumnLayout {
         spacing: 9
-        Label { text: pane.order.length + " / 12"; Layout.fillWidth: true }
+        Label { text: "首页显示前 6 项"; Layout.fillWidth: true; color: Theme.muted }
         RowLayout {
             Layout.fillWidth: true
             ComboBox {
@@ -51,15 +61,40 @@ SurfaceDialog {
         }
         ListView {
             id: entries
+            objectName: "favoriteEntries"
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             spacing: 4
             model: pane.order
             delegate: RowLayout {
+                id: row
+                property alias dragHandle: reorderHandle
                 required property string modelData
                 required property int index
                 width: entries.width - 10
+                height: 34
+                Item {
+                    id: reorderHandle
+                    Layout.preferredWidth: 30
+                    Layout.fillHeight: true
+                    Accessible.name: "拖动调整顺序"
+                    LineIcon { anchors.centerIn: parent; name: "tasks"; tint: reorderPointer.pressed ? Theme.emphasis : Theme.muted }
+                    MouseArea {
+                        id: reorderPointer
+                        anchors.fill: parent
+                        preventStealing: true
+                        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        property real pressedAt: 0
+                        onPressed: mouse => { pressedAt = mapToItem(entries, mouse.x, mouse.y).y }
+                        onReleased: mouse => {
+                            const releasedAt = mapToItem(entries, mouse.x, mouse.y).y
+                            const offset = Math.round((releasedAt - pressedAt) / (row.height + entries.spacing))
+                            const next = Math.max(0, Math.min(pane.order.length - 1, row.index + offset))
+                            pane.moveRow(row.index, next - row.index)
+                        }
+                    }
+                }
                 Label { text: pane.label(modelData); Layout.fillWidth: true; elide: Text.ElideRight }
                 GlowButton { text: "上移"; compact: true; enabled: index > 0; onClicked: pane.moveRow(index, -1) }
                 GlowButton { text: "下移"; compact: true; enabled: index + 1 < pane.order.length; onClicked: pane.moveRow(index, 1) }
@@ -71,12 +106,13 @@ SurfaceDialog {
     }
     footer: RowLayout {
         GlowButton { text: "恢复默认"; Layout.margins: 8; onClicked: pane.order = pane.defaults.slice() }
+        GlowButton { text: "按使用频率排序"; quiet: true; enabled: pane.hasSuggestion; onClicked: pane.order = pane.suggestedOrder }
         Item { Layout.fillWidth: true }
         GlowButton { text: "取消"; Layout.margins: 8; onClicked: pane.close() }
         GlowButton {
+            objectName: "saveFavorites"
             text: "保存"
             primary: true
-            enabled: pane.order.length > 0
             Layout.margins: 8
             onClicked: {
                 if (pane.controller.setFavorites(pane.order)) pane.close()

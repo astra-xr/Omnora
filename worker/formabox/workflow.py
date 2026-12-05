@@ -579,7 +579,9 @@ def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=Non
                         report[index].update(state='blocked', errors=['等待上游人工确认'], elapsed_ms=0)
                         save()
                     continue
-                sources = {path: known[path] for step in node['from'] for path in produced[step]}
+                sources = {path: known[path] for step in node['from'] for path in produced[step]
+                           if not details.get(path, {}).get('details', {}).get('image_privacy') and
+                           details.get(path, {}).get('details', {}).get('image_privacy_status') != 'partial'}
                 active[pool.submit(run_node, index, node, sources)] = (index, name, group)
                 groups.add(group)
             if not active:
@@ -603,6 +605,7 @@ def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=Non
     if needs_approval:
         raise ApprovalRequired('请检查待确认节点的产物，再批准继续')
     final_paths = dict.fromkeys(path for step in leaves for path in produced[step])
+    final_paths.update(dict.fromkeys(path for path, record in details.items() if record.get('details', {}).get('image_privacy')))
     records = [dict(details[path], path=path.relative_to(root).as_posix()) for path in final_paths]
     if not 1 <= len(records) <= MAX_OUTPUTS:
         raise InvalidRequest('没有匹配流程的输出，或最终输出数量超出限制')

@@ -18,7 +18,29 @@ git describe --tags --always
 
 构建脚本在项目内创建 `.venv`，部署程序到 `dist`，另在仓库根目录放置启动器。开发启动和自检应保留这两个位置的相对关系。发布的安装向导从[正式下载页](https://github.com/astra-xr/Omnora/releases)获取。旧机器的绝对路径、虚拟环境和构建缓存随各自机器管理。
 
-本轮沿用 `build/windows-3.0.0-library-index-extensions` 构建，暂存至 `build/Omnora-3.0.0-library-origins-local`。更新本轮改动时同时覆盖桌面程序与随包 worker 的来源记录、OCR、字幕和检索模块。资料库索引运行时需要 SQLite FTS5 三元组分词。扩展隔离诊断依赖可创建 Windows AppContainer 的会话和可用的回环测试端口。[本轮测试记录](../TESTING.md) · [声明式插件 API](../EXTENSIONS.md)
+3.0.1 扫描入库重试使用 `build/windows-3.0.1-scan-retry` 构建，暂存至 `build/Omnora-3.0.1-scan-retry-local`。专项后端用例在 `tests/test_scan_library.py`，桌面交互用例由 `--verify-runtime` 执行。资料库索引运行时需要 SQLite FTS5 三元组分词。扩展隔离诊断依赖可创建 Windows AppContainer 的会话和可用的回环测试端口。[本轮测试记录](../TESTING.md) · [声明式插件 API](../EXTENSIONS.md)
+
+原生插件协议改动可在同一构建目录增量编译 `OmnoraExtensionIsolation` 目标，编译会同时更新随包探针。将两者一同暂存后执行 `OmnoraExtensionIsolation.exe --verify`。本轮暂存目录为 `build/Omnora-3.0.1-extension-protocol-local`。[原生传输协议](../EXTENSIONS.md#windows-可执行插件协议原型)
+
+签名包准入由 `worker/formabox/native_extension.py` 实现。本地命令为 `dist/omnora-cli.exe verify-native-plugin`，由现有 CLI 转交 worker。签名准入暂存目录为 `build/Omnora-3.0.1-native-signing-local`，专项测试位于 `tests/test_native_extension.py`。[签名包准入](../EXTENSIONS.md#windows-签名插件包准入)
+
+签名插件生命周期由 `worker/formabox/native_plugin.py` 和 Windows 隔离宿主实现。本轮暂存目录为 `build/Omnora-3.0.1-native-lifecycle-local`。重跑专项时使用独立 Windows 用户数据目录和 `examples/extensions/native-uppercase.cpp` 编译的签名样本。[安装与运行](../EXTENSIONS.md#安装与运行签名插件)
+
+签名插件桌面入口位于 `desktop/qml/NativeExtensionManager.qml`。暂存目录为 `build/Omnora-3.0.1-native-desktop-local`。用正常版本、定义 `OMNORA_SAMPLE_WAIT` 的版本及定义 `OMNORA_SAMPLE_FAIL` 的版本分别编译示例，再使用同一测试公钥签名三份包。`FORMABOX_VERIFY_NATIVE_FIXTURES` 指向包含 `uppercase.omnora-native.zip`、`slow.omnora-native.zip`、`failure.omnora-native.zip` 和 `publisher.pem` 的目录。示例清单的编号前缀为 `example.native-`，后缀为文件名的首段。运行 `Omnora.exe --verify-native-plugins` 可单独复验，该命令使用临时用户数据目录。带夹具时 `--verify-runtime` 也覆盖此项。[测试记录](../TESTING.md)
+
+图片隐私工作台位于 `desktop/qml/ImagePrivacy.qml`，暂存目录为 `build/Omnora-3.0.1-image-privacy-local`。`Omnora.exe --verify-image-privacy` 可独立复验桌面检测、提交、报告和原子覆盖；`tests/test_image_privacy.py` 覆盖容器保真、批处理、工作流和安全用例。[使用说明](../IMAGE_PRIVACY.md)
+
+签名插件更新与回退暂存在 `build/Omnora-3.0.1-native-updates-local`。在既有签名夹具目录加入同一发行方、同一编号的 `uppercase-update.omnora-native.zip`，版本为 1.10.0，样本将 ASCII 转小写。这样 `--verify-native-plugins` 会额外核对隔离产物、旧任务摘要与回退重试。并行运行中更新的 CLI 检查使用 `.dev/verify-301-native-updates/check-updates.py`。[更新与回退](../EXTENSIONS.md#同一发行方更新与回退)
+
+本地权限撤销暂存在 `build/Omnora-3.0.1-native-revocation-local`，沿用上轮七个签名样本。运行 `--verify-native-plugins` 检查运行中任务、排队任务及重新授权后的旧任务。`.dev/verify-301-native-revocation/check-revocation.py` 通过两个进程验证撤销与回退。[撤销签名插件授权](../EXTENSIONS.md#撤销签名插件授权)
+
+离线目录暂存在 `build/Omnora-3.0.1-native-catalog-local`。同一签名夹具目录存在 `community.json`、`community.sig`、`curator.pem` 和记录维护者、发行方两个指纹的 `community-fingerprints.txt` 时，`--verify-native-plugins` 还验证目录浏览及手动安装。CLI 可用 `.dev/verify-301-native-catalog/check-catalog.py` 复跑。[离线社区目录](../EXTENSIONS.md#离线社区目录)
+
+目录签发与接收方验收暂存在 `build/Omnora-3.0.1-catalog-author-local`。通过 `.dev/verify-301-catalog-author/check-author.py --gui-fixtures <CLI 路径>` 可复跑真实签发、另一个目录中的离线接收，并准备桌面专项的公开夹具。[签发离线社区目录](../EXTENSIONS.md#签发离线社区目录)
+
+3.0.1 本地安装预检使用 `build/windows-3.0.1-scan-retry` 构建，暂存到 `build/Omnora-3.0.1-release-preflight-local`。单图 AVIF 容器实现位于 `worker/formabox/image_privacy_avif.py`，专项用例覆盖主图与 Alpha 位流一致、方向与 ICC、EXIF 与 XMP 清理、未引用数据清零、定位模式和未知结构拒绝。使用 `scripts/package-windows.ps1 -LocalNative` 生成的完整安装包及 SHA-256 位于 `build/installers-3.0.1-local`。可用 `scripts/test-windows-native-setup.ps1 -Setup <安装器> -PreviousSetup <旧版安装器>` 复跑并行目录升级、回滚和卸载保留。去掉 `-PreviousSetup` 可从新版本首次安装。社区目录候选交接文件位于 `build/Omnora-3.0.1-community-candidate`。[格式边界](../IMAGE_PRIVACY.md#格式支持) · [测试记录](../TESTING.md)
+
+3.0.1 的独立桌面重构暂存在 `build/Omnora-3.0.1-ui-local`。运行 `Omnora.exe --verify-ui` 检查主导航、分类、拖放、搜索、真实任务、收藏、自动化和设置。若把 `FORMABOX_VERIFY_UI_CAPTURES` 设为可写目录，专项测试会输出合成文件的界面截图。[桌面使用说明](../DESKTOP.md)
 
 命令行测试通过 PATH、引擎环境变量或已部署的引擎目录查找 FFmpeg、Tesseract、LibreOffice 和 whisper.cpp。桌面另有引擎设置。OCR 需要对应的语言包，简体中文用 `chi_sim`。优先按[依赖文档](../DEPENDENCIES.md)检查配置。
 

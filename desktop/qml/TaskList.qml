@@ -7,12 +7,21 @@ Item {
     id: pane
     required property var controller
     property bool compact: false
+    property string scope: "all"
+    signal toolRequested(string id)
     signal recordsRequested(var task)
     signal resultRequested(int index, string directory)
 
     readonly property var entries: {
         const jobs = controller.jobs
-        const list = jobs.map((task, index) => ({task, index})).reverse()
+        const list = jobs.map((task, index) => ({task, index})).reverse().filter(entry => {
+            if (scope === "automation")
+                return entry.task.automated || entry.task.graph || entry.task.title === "工作流" ||
+                       ["folder.batch", "workflow.run"].includes(entry.task.toolId)
+            if (scope === "active")
+                return ["等待", "运行中", "待人工确认"].includes(entry.task.state)
+            return true
+        })
         return compact ? list.slice(0, 3) : list
     }
 
@@ -79,6 +88,11 @@ Item {
                     Layout.preferredWidth: 66
                 }
                 GlowButton {
+                    visible: pane.compact && !!task.toolId && pane.controller.tools.some(tool => tool.id === task.toolId)
+                    text: "重开工具"; quiet: true; compact: true
+                    onClicked: pane.toolRequested(task.toolId)
+                }
+                GlowButton {
                     quiet: true; compact: true
                     visible: !pane.compact && task.canRetry === true
                     text: task.graph && task.state === "失败" && task.canResume ? "重试失败项" : task.canResume ? "继续" : "重试"
@@ -109,7 +123,7 @@ Item {
     Label {
         anchors.centerIn: parent
         visible: !list.count
-        text: "暂无任务"
+        text: pane.scope === "automation" ? "暂无自动化运行记录" : pane.scope === "active" ? "暂无进行中的任务" : "暂无任务"
         color: Theme.muted
     }
 }

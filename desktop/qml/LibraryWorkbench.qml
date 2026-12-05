@@ -15,11 +15,14 @@ SurfaceDialog {
     property string selectedId: ""
     readonly property var selected: libraries.find(row => row.id === selectedId) || null
     property string sourceFilter: ""
+    readonly property var sourceKeys: ["", "projectInput", "artifact", "file"]
+    readonly property var sourceNames: ["全部来源", "项目输入", "任务产物", "直接添加的文件"]
     // null includes all tags; the empty string selects untagged members.
     property var tagFilter: null
     readonly property var criteria: tagFilter === null ? ({source: sourceFilter}) : ({source: sourceFilter, tag: tagFilter})
     readonly property bool filtering: sourceFilter !== "" || tagFilter !== null
     readonly property var shownMembers: selected ? controller.filterLibraryMembers(selected.members, criteria) : []
+    readonly property var savedQueries: selected ? (selected.savedQueries || []) : []
     readonly property var tagOptions: {
         const labels = new Set()
         for (const member of (selected ? selected.members : []))
@@ -31,7 +34,7 @@ SurfaceDialog {
         resetFilters()
         if (searchDialog.visible) searchDialog.close()
     }
-    onCriteriaChanged: if (searchDialog && searchDialog.visible) searchDialog.close()
+    onCriteriaChanged: if (searchDialog && searchDialog.visible && !searchDialog.restoringScope) searchDialog.close()
     onClosed: if (searchDialog.visible) searchDialog.close()
     property string sourceProject: ""
     property string sourceTask: ""
@@ -47,8 +50,8 @@ SurfaceDialog {
         sourceFilter = ""
         tagFilter = null
     }
-    function refresh() {
-        if (searchDialog.visible) searchDialog.close()
+    function refresh(keepSearch) {
+        if (!keepSearch && searchDialog.visible) searchDialog.close()
         const result = controller.libraryView()
         libraries = result.libraries || []
         if (!libraries.some(row => row.id === selectedId))
@@ -121,6 +124,8 @@ SurfaceDialog {
         property bool pending: false
         property bool metadata: false
         property bool indexEnabled: false
+        property bool restoringScope: false
+        property string selectedQueryId: ""
         readonly property bool hasConditions: metadata ?
             [fileName.text, pathFragment.text, extension.text, minBytes.text, maxBytes.text, startDate.text, endDate.text]
                 .some(value => !!value.trim()) || noExtension.checked :
@@ -136,9 +141,12 @@ SurfaceDialog {
         onOpened: (metadata ? fileName : libraryQuery).forceActiveFocus()
         onClosed: {
             stop()
+            queryNameDialog.close()
+            deleteQueryDialog.close()
             hits = []
             issues = []
             notice = ""
+            selectedQueryId = ""
             libraryQuery.clear()
             fileName.clear()
             pathFragment.clear()
@@ -152,16 +160,68 @@ SurfaceDialog {
         function memberIds() {
             return Array.from(pane.shownMembers, member => member.assetId)
         }
+        function fileConditions() {
+            return {
+                name: fileName.text, pathFragment: pathFragment.text,
+                extension: noExtension.checked ? "" : extension.text, noExtension: noExtension.checked,
+                minBytes: minBytes.text, maxBytes: maxBytes.text,
+                startDate: startDate.text, endDate: endDate.text
+            }
+        }
+        function saveQuery(name) {
+            const libraryId = pane.selectedId
+            const result = pane.controller.saveLibraryQuery(libraryId, name, pane.criteria, fileConditions())
+            if (result.error) {
+                queryNameDialog.notice = result.error
+                return false
+            }
+            queryNameDialog.close()
+            if (!pane.refresh(true) || pane.selectedId !== libraryId) return false
+            selectedQueryId = result.id
+            notice = "已保存查询"
+            return true
+        }
+        function replayQuery(id) {
+            if (pending || pane.controller.inspecting) return false
+            const libraryId = pane.selectedId
+            if (!pane.refresh(true) || pane.selectedId !== libraryId) return false
+            const saved = pane.savedQueries.find(query => query.id === id)
+            if (!saved) {
+                selectedQueryId = ""
+                hits = []
+                issues = []
+                notice = "这条查询已移除"
+                return false
+            }
+            selectedQueryId = id
+            restoringScope = true
+            pane.sourceFilter = saved.filter.source
+            pane.tagFilter = saved.filter.tag === undefined ? null : saved.filter.tag
+            restoringScope = false
+            const fields = saved.fields
+            fileName.text = fields.name || ""
+            pathFragment.text = fields.pathFragment || ""
+            extension.text = fields.extension || ""
+            noExtension.checked = !!fields.noExtension
+            minBytes.text = fields.minBytes || ""
+            maxBytes.text = fields.maxBytes || ""
+            startDate.text = fields.startDate || ""
+            endDate.text = fields.endDate || ""
+            return search("")
+        }
+        function deleteQuery(id) {
+            const error = pane.controller.removeLibraryQuery(pane.selectedId, id)
+            const refreshed = pane.refresh(true)
+            if (!error) selectedQueryId = ""
+            notice = error || (refreshed ? "已删除保存的查询" : pane.message)
+            return !error && refreshed
+        }
         function search(query) {
             if (pending) return false
             hits = []
             issues = []
-            const error = metadata ? pane.controller.findLibraryFiles(pane.selectedId, pane.criteria, memberIds(), {
-                name: fileName.text, pathFragment: pathFragment.text,
-                extension: noExtension.checked ? "" : extension.text, noExtension: noExtension.checked,
-                minBytes: minBytes.text.trim(), maxBytes: maxBytes.text.trim(),
-                startDate: startDate.text.trim(), endDate: endDate.text.trim()
-            }) : pane.controller.searchLibrary(pane.selectedId, pane.criteria, memberIds(), query)
+            const error = metadata ? pane.controller.findLibraryFiles(pane.selectedId, pane.criteria, memberIds(), fileConditions()) :
+                pane.controller.searchLibrary(pane.selectedId, pane.criteria, memberIds(), query)
             pending = !error
             notice = error || (metadata ? "正在查找成员文件…" :
                 indexEnabled ? "正在校验文件并更新资料库索引…" : "正在读取成员正文…")
@@ -216,6 +276,70 @@ SurfaceDialog {
             else pane.previewRequested(target.path)
             return true
         }
+        SurfaceDialog {
+            id: queryNameDialog
+            objectName: "saveLibraryQueryDialog"
+            property string notice: ""
+            title: "保存当前查询"
+            modal: true
+            anchors.centerIn: Overlay.overlay
+            width: Math.min(parent.width - 32, 460)
+            onOpened: queryName.forceActiveFocus()
+            function show() {
+                notice = ""
+                queryName.clear()
+                open()
+            }
+            contentItem: ColumnLayout {
+                Label {
+                    Layout.fillWidth: true
+                    text: searchDialog.scopeLabel
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                }
+                TextField {
+                    id: queryName
+                    objectName: "savedLibraryQueryName"
+                    Layout.fillWidth: true
+                    placeholderText: "查询名称"
+                    maximumLength: 60
+                    onAccepted: if (saveQueryButton.enabled) searchDialog.saveQuery(text)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: !!text
+                    text: queryNameDialog.notice
+                    textFormat: Text.PlainText
+                    color: Theme.warning
+                    wrapMode: Text.WordWrap
+                }
+                RowLayout {
+                    Layout.alignment: Qt.AlignRight
+                    GlowButton { text: "取消"; onClicked: queryNameDialog.close() }
+                    GlowButton {
+                        id: saveQueryButton
+                        objectName: "confirmSaveLibraryQuery"
+                        text: "保存查询"
+                        primary: true
+                        enabled: !!queryName.text.trim()
+                        onClicked: searchDialog.saveQuery(queryName.text)
+                    }
+                }
+            }
+        }
+        Dialog {
+            id: deleteQueryDialog
+            property string queryId: ""
+            title: "删除保存的查询"
+            modal: true
+            anchors.centerIn: Overlay.overlay
+            standardButtons: Dialog.Discard | Dialog.Cancel
+            Label { text: "删除后无法从列表复跑这组条件。"; wrapMode: Text.WordWrap }
+            onDiscarded: searchDialog.deleteQuery(queryId)
+        }
+        readonly property string scopeLabel: (pane.selected ? pane.selected.name : "") + " · " +
+            pane.sourceNames[pane.sourceKeys.indexOf(pane.sourceFilter)] + " · " +
+            (pane.tagFilter === null ? "全部标签" : (pane.tagFilter || "未标记"))
         Connections {
             target: pane.controller
             function onLibrarySearchReady(libraryId, result, error) {
@@ -233,10 +357,40 @@ SurfaceDialog {
         contentItem: ColumnLayout {
             Label {
                 Layout.fillWidth: true
-                text: (pane.selected ? pane.selected.name : "") + (pane.filtering ? " · 筛选结果" : " · 全部成员") +
-                      " · " + pane.shownMembers.length + " 个引用"
+                text: searchDialog.scopeLabel + " · " + pane.shownMembers.length + " 个引用"
                 textFormat: Text.PlainText
                 elide: Text.ElideMiddle
+            }
+            RowLayout {
+                visible: searchDialog.metadata && pane.savedQueries.length > 0
+                enabled: !searchDialog.pending && !pane.controller.inspecting
+                Layout.fillWidth: true
+                ComboBox {
+                    id: savedPicker
+                    objectName: "savedLibraryQueryPicker"
+                    Layout.fillWidth: true
+                    model: pane.savedQueries
+                    textRole: "name"
+                    currentIndex: pane.savedQueries.findIndex(query => query.id === searchDialog.selectedQueryId)
+                    displayText: currentIndex < 0 ? "选择已保存的查询" : currentText
+                    onActivated: index => searchDialog.selectedQueryId = pane.savedQueries[index].id
+                }
+                GlowButton {
+                    objectName: "replaySavedLibraryQuery"
+                    text: "复跑查询"
+                    compact: true
+                    enabled: savedPicker.currentIndex >= 0
+                    onClicked: searchDialog.replayQuery(searchDialog.selectedQueryId)
+                }
+                GlowButton {
+                    text: "删除查询"
+                    compact: true
+                    enabled: savedPicker.currentIndex >= 0
+                    onClicked: {
+                        deleteQueryDialog.queryId = searchDialog.selectedQueryId
+                        deleteQueryDialog.open()
+                    }
+                }
             }
             GridLayout {
                 visible: searchDialog.metadata
@@ -355,6 +509,13 @@ SurfaceDialog {
                     onClicked: searchDialog.search(libraryQuery.text)
                 }
                 GlowButton { text: "停止"; visible: searchDialog.pending; onClicked: searchDialog.stop() }
+                GlowButton {
+                    objectName: "openSaveLibraryQuery"
+                    text: "保存当前查询…"
+                    visible: searchDialog.metadata
+                    enabled: searchDialog.hasConditions && !searchDialog.pending
+                    onClicked: queryNameDialog.show()
+                }
             }
             Label {
                 Layout.fillWidth: true
@@ -560,10 +721,9 @@ SurfaceDialog {
                         id: sources
                         objectName: "librarySourceFilter"
                         Layout.fillWidth: true
-                        readonly property var keys: ["", "projectInput", "artifact", "file"]
-                        model: ["全部来源", "项目输入", "任务产物", "直接添加的文件"]
-                        currentIndex: keys.indexOf(pane.sourceFilter)
-                        onActivated: index => pane.sourceFilter = keys[index]
+                        model: pane.sourceNames
+                        currentIndex: pane.sourceKeys.indexOf(pane.sourceFilter)
+                        onActivated: index => pane.sourceFilter = pane.sourceKeys[index]
                     }
                     Label { text: "标签" }
                     ComboBox {
@@ -633,7 +793,7 @@ SurfaceDialog {
             GlowButton {
                 text: "查找文件"
                 objectName: "openLibraryFileSearch"
-                enabled: pane.shownMembers.length > 0 && !pane.controller.inspecting
+                enabled: (pane.shownMembers.length > 0 || pane.savedQueries.length > 0) && !pane.controller.inspecting
                 onClicked: pane.openSearch(true)
             }
             GlowButton {

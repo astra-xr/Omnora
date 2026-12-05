@@ -102,14 +102,16 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
    previews(inspection), taskStore(taskDirectory), projectCatalog(taskDirectory), extensionStore(taskDirectory), flowSchedule(taskDirectory) {
  loadHistory();
  m_presets = QSettings().value("tools/presets").toList();
- m_favorites = QSettings().value("tools/favorites").toStringList();
+ const QSettings preferences;
+ m_favorites = preferences.value("tools/favorites").toStringList();
+ m_hasFavoriteOrder = preferences.contains("tools/favorites");
  connect(QGuiApplication::styleHints(),&QStyleHints::colorSchemeChanged,this,&Controller::systemThemeChanged);
  connect(&toolRegistry, &ToolRegistry::loading, this, [this] {
   setStatus(QStringLiteral("正在加载工具…"));
  });
  connect(&toolRegistry, &ToolRegistry::changed, this, [this] {
   emit toolsChanged();
-  setStatus(QStringLiteral("已加载 %1 个工具 · 本地处理").arg(toolRegistry.tools().size()));
+  setStatus({});
  });
  connect(&toolRegistry, &ToolRegistry::loadFailed, this, [this](const QString &details) {
   setStatus(QStringLiteral("工具引擎加载失败：") + details);
@@ -124,6 +126,10 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
                                                                const QJsonValue &result, const QString &error) {
   if (command == "check-engines") finishEngineCheck(result, error);
   if (command == "preview-workflow") emit flowPreviewReady(result.toObject().toVariantMap(), error);
+  if (command == "manage-native-plugins")
+   emit nativePluginsReady(request.value("action").toString(), result.toObject().toVariantMap(), error);
+  if (command == "preview-image-privacy")
+   emit imagePrivacyReady(request.value("action").toString(), result.toObject().toVariantMap(), error);
   if (command == "search-project" || command == "search-library-files") {
    projectIndexLock.reset();
    projectIndexPath.clear();
@@ -378,6 +384,30 @@ bool Controller::openResult(int index, const QString &path) {
  return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
+QString Controller::previewImagePrivacy(const QString &action, const QVariantMap &fields)
+{
+ if (action != "scan" && action != "inspect" && action != "replace" && action != "restore")
+  return QStringLiteral("图片隐私检查操作无效");
+ if (inspecting()) return QStringLiteral("正在完成另一项检查，请稍后重试");
+ auto request = QJsonObject::fromVariantMap(fields);
+ request.insert("action", action);
+ inspection.start("preview-image-privacy", action == "replace" || action == "restore" ? 90000 : 30000, request);
+ return {};
+}
+
+QString Controller::readImagePrivacyReport(int jobIndex, const QString &path)
+{
+ if (inspecting()) return QStringLiteral("正在完成另一项检查，请稍后重试");
+ for (const auto &value : resultItems(jobIndex)) {
+  const auto item = value.toMap();
+  if (item.value("path").toString() != path || !item.value("available").toBool() || !item.contains("imagePrivacy"))
+   continue;
+  inspection.start("preview-image-privacy", 12000, {{"action", "report"}, {"path", path}});
+  return {};
+ }
+ return QStringLiteral("无法读取这条任务的隐私报告");
+}
+
 QVariantMap Controller::enginePaths() const {
  return engineRegistry.savedPaths();
 }
@@ -414,6 +444,7 @@ bool Controller::setFavorites(const QStringList &ids) {
  settings.sync();
  if (settings.status() != QSettings::NoError) return false;
  m_favorites = ids;
+ m_hasFavoriteOrder = true;
  emit favoritesChanged();
  return true;
 }
@@ -570,7 +601,9 @@ QString Controller::searchLibrary(const QString &id, const QVariantMap &filter, 
 }
 
 QString Controller::findLibraryFiles(const QString &id, const QVariantMap &filter, const QStringList &shown, const QVariantMap &fields) {
- return startLibrarySearch(id, filter, shown, "search-library-files", QJsonObject::fromVariantMap(fields));
+ QVariantMap normalized;
+ if (const auto error = ProjectCatalog::normalizeFileQuery(fields, normalized); !error.isEmpty()) return error;
+ return startLibrarySearch(id, filter, shown, "search-library-files", QJsonObject::fromVariantMap(normalized));
 }
 
 QString Controller::startLibrarySearch(const QString &id, const QVariantMap &filter, const QStringList &shown,
@@ -717,6 +750,37 @@ void Controller::submit(QString tool,QVariantList inputs,QVariantMap params,QStr
  const auto title = spec.value("label", tool).toString();
  enqueue(QJsonObject::fromVariantMap({{"tool",tool},{"inputs",inputs},{"params",params},{"output",output}}),title);
 }
+
+QString Controller::submitScanRetry(int index, const QString &report, const QVariantList &paths, const QString &output)
+{
+ if (paths.isEmpty() || paths.size() > 12 || output.trimmed().isEmpty())
+  return QStringLiteral("请选择要重试的文件和输出目录");
+ for (const auto &value : resultItems(index)) {
+  const auto item = value.toMap();
+  if (!item.value("available").toBool() || !item.contains("scanFailures") || item.value("path").toString() != report)
+   continue;
+  QStringList failures;
+  for (const auto &failure : item.value("scanFailures").toList())
+   failures.append(failure.toMap().value("path").toString());
+  auto scanSources = item.value("scanSources").toStringList();
+  for (const auto &entry : paths) {
+   const auto path = entry.toString();
+   if (!failures.contains(path)) return QStringLiteral("只可重试该任务中未完成的 PDF");
+   if (!scanSources.contains(path)) scanSources.append(path);
+  }
+  const auto hash = item.value("scanReportSha256").toString();
+  if (hash.isEmpty() && (item.value("sizeChanged").toBool() ||
+      (item.contains("modifiedMs") && QFileInfo(report).lastModified().toMSecsSinceEpoch() != item.value("modifiedMs").toLongLong())))
+   return QStringLiteral("扫描入库记录已变化，请恢复原记录后重试，或重新提交源 PDF");
+  const auto selection = QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(paths)).toJson(QJsonDocument::Compact));
+  const QJsonObject params{{"retry_paths", selection}, {"retry_report_sha256", hash}};
+  enqueue(QJsonObject{{"tool", "pdf.scan_library"}, {"inputs", QJsonArray{report}}, {"params", params}, {"output", output}},
+          QStringLiteral("扫描 PDF 一键入库"), -1, {}, scanSources);
+  return {};
+ }
+ return QStringLiteral("扫描入库记录已移走或删除");
+}
+
 void Controller::submitWorkflow(QVariantList steps,QVariantList inputs,QString output){if(steps.isEmpty()||inputs.isEmpty()||output.trimmed().isEmpty()){setStatus(QStringLiteral("请提供工作流、输入及输出目录"));return;}enqueue(QJsonObject::fromVariantMap({{"steps",steps},{"inputs",inputs},{"output",output}}),QStringLiteral("工作流 (%1 步)").arg(steps.size()));}
 
 QString Controller::submitGraph(const QVariantMap &workflow, const QVariantList &inputs, const QString &output)
@@ -747,6 +811,48 @@ QString Controller::runExtension(const QString &id, const QVariantList &inputs, 
  }
  return submitGraphJob({{"version", 1}, {"nodes", nodes}}, inputs, output, {},
                        QStringLiteral("插件 · %1 (%2)").arg(manifest.value("name").toString(), manifest.value("version").toString()));
+}
+
+bool Controller::nativePluginsAvailable() const
+{
+#ifdef Q_OS_WIN
+ return QFileInfo(QDir(QCoreApplication::applicationDirPath()).filePath("OmnoraExtensionIsolation.exe")).isFile();
+#else
+ return false;
+#endif
+}
+
+QString Controller::manageNativePlugins(const QString &action, const QVariantMap &fields)
+{
+ if (!nativePluginsAvailable()) return QStringLiteral("Windows 签名插件隔离宿主不可用");
+ if (inspecting()) return QStringLiteral("正在处理另一项检查，请稍后重试");
+ auto request = QJsonObject::fromVariantMap(fields);
+ request.insert("action", action);
+ inspection.start("manage-native-plugins", 25000, request);
+ return {};
+}
+
+QString Controller::runNativePlugin(const QString &id, const QString &packageSha256, const QVariantList &inputs,
+                                     const QString &output, const QString &filename, const QString &grantId)
+{
+ if (!nativePluginsAvailable()) return QStringLiteral("Windows 签名插件隔离宿主不可用");
+ if (inputs.size() != 1) return QStringLiteral("签名插件需要在工作台选择一个文件");
+ const QFileInfo source(inputs.first().toString());
+ if (!source.isAbsolute() || !source.isFile() || source.isSymLink() || source.isJunction() ||
+     source.size() <= 0 || source.size() > 1024 * 1024)
+  return QStringLiteral("请选择不超过 1 MiB 的非空普通文件");
+ static const QRegularExpression idFormat("^[a-z][a-z0-9-]{0,23}(?:\\.[a-z][a-z0-9-]{0,23}){1,3}$");
+ static const QRegularExpression hashFormat("^[a-f0-9]{64}$");
+ static const QRegularExpression grantFormat("^[a-f0-9]{32}$");
+ if (!idFormat.match(id).hasMatch() || !hashFormat.match(packageSha256).hasMatch() ||
+     (!grantId.isEmpty() && !grantFormat.match(grantId).hasMatch()) ||
+     !QDir::isAbsolutePath(output) || filename.trimmed().isEmpty() || filename.size() > 120)
+  return QStringLiteral("请选择有效的签名插件、输出目录和产物名称");
+ const auto count = m_jobs.size();
+ const QJsonObject plugin{{"id", id}, {"package_sha256", packageSha256}, {"filename", filename}, {"grant_id", grantId}};
+ enqueue({{"native_plugin", plugin}, {"inputs", QJsonArray::fromVariantList(inputs)}, {"output", output}},
+         QStringLiteral("签名插件 · ") + id);
+ return m_jobs.size() > count ? QString{} : QStringLiteral("任务未能提交");
 }
 
 QString Controller::configureFlow(const QVariantMap &configuration)
@@ -924,12 +1030,26 @@ QString Controller::submitGraphJob(const QVariantMap &workflow, const QVariantLi
 static void addTaskDisplayDetails(QVariantMap &row, const QJsonObject &request)
 {
  const auto inputs = request.value("inputs").toArray();
- row.insert("toolId", request.value("tool").toString());
- row.insert("inputName", inputs.isEmpty() ? QString{} : QFileInfo(inputs.first().toString()).fileName());
+ row.insert("toolId", request.contains("native_plugin") ? QStringLiteral("native_plugin") : request.value("tool").toString());
+ const auto anonymous = request.value("params").toObject().value("anonymous").toVariant().toString();
+ const bool hideName = request.value("tool") == "image.privacy_clean" && (anonymous == "true" || anonymous == "1");
+ row.insert("inputName", inputs.isEmpty() || hideName ? QString{} : QFileInfo(inputs.first().toString()).fileName());
  row.insert("inputCount", inputs.size());
+ if (request.contains("workflow") || request.contains("steps") || request.value("tool") == "folder.batch")
+  row.insert("automated", true);
 }
 
-void Controller::enqueue(QJsonObject json, QString title, int existing, const QString &jobId) {
+QVariantMap Controller::inputMetadata(const QString &path) const
+{
+ const QFileInfo info(path);
+ if (!info.isAbsolute() || !info.exists()) return {};
+ const bool regular = info.isFile();
+ return {{"name", info.fileName()}, {"directory", info.isDir()}, {"file", regular},
+         {"suffix", info.suffix().toUpper()}, {"bytes", regular ? info.size() : -1}};
+}
+
+void Controller::enqueue(QJsonObject json, QString title, int existing, const QString &jobId,
+                         const QStringList &scanSources) {
  if (json.value("tool").toString() == "folder.batch" && batchSession(json).isEmpty()) {
   auto params = json.value("params").toObject();
   params["session"] = TaskStore::newId();
@@ -964,7 +1084,7 @@ void Controller::enqueue(QJsonObject json, QString title, int existing, const QS
   m_jobs.append(row);
  }
  if (TaskStore::hasPassword(json)) recordProjectTask(TaskStore::redactedView(row, json));
- else recordProjectTask(row, json.value("inputs").toVariant().toStringList());
+ else recordProjectTask(row, json.value("inputs").toVariant().toStringList() + scanSources);
  pending.enqueue({index, std::move(json)});
  emit jobsChanged();
  startNext();
@@ -1123,6 +1243,13 @@ void Controller::finalize(WorkerSlot &slot, int code,QProcess::ExitStatus exitSt
     auto message = QStringLiteral("输出 %1 项").arg(files.size());
     for (const auto &output : outputs) {
      const auto item = output.toMap();
+     if (item.contains("imagePrivacy")) {
+      const auto counts = item.value("imagePrivacy").toMap();
+      message = QStringLiteral("清理成功 %1 · 部分成功 %2 · 失败 %3 · 跳过 %4")
+          .arg(counts.value("success").toInt()).arg(counts.value("partial").toInt())
+          .arg(counts.value("failed").toInt()).arg(counts.value("skipped").toInt());
+      break;
+     }
      if (item.contains("scanSucceeded")) {
       message = QStringLiteral("已入库 %1 份 · %2 份待重试")
           .arg(item.value("scanSucceeded").toInt()).arg(item.value("scanFailures").toList().size());

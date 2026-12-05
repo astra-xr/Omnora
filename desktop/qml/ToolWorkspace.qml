@@ -15,8 +15,9 @@ SurfaceDialog {
     property var parameters: ({})
     readonly property var operations: toolIds.map(id => controller.tools.find(tool => tool.id === id)).filter(Boolean)
     readonly property var selected: operations.length > 0 ? operations[operationList.currentIndex] : null
-    readonly property bool admissible: !!selected && paths.length >= selected.minimum &&
-                                      (!selected.maximum || paths.length <= selected.maximum)
+    readonly property bool opensImagePrivacy: !!selected && selected.id === "image.privacy_clean"
+    readonly property bool admissible: opensImagePrivacy || (!!selected && paths.length >= selected.minimum &&
+                                      (!selected.maximum || paths.length <= selected.maximum))
     anchors.centerIn: Overlay.overlay
     width: Math.min(parent.width - 32, 910)
     height: Math.min(parent.height - 32, 625)
@@ -159,7 +160,8 @@ SurfaceDialog {
                 ColumnLayout {
                     width: optionView.availableWidth
                     Repeater {
-                        model: pane.selected ? pane.selected.params.filter(option => option.kind !== "internal") : []
+                        model: pane.selected && !pane.opensImagePrivacy ?
+                                   pane.selected.params.filter(option => option.kind !== "internal") : []
                         delegate: RowLayout {
                             id: field
                             required property var modelData
@@ -219,7 +221,8 @@ SurfaceDialog {
                 Label { Layout.fillWidth: true; text: pane.outputDirectory; elide: Text.ElideMiddle; textFormat: Text.PlainText }
                 GlowButton {
                     objectName: "workspaceRun"
-                    text: pane.selected && ["pdf.table_xlsx", "pdf.clean_scan", "video.timeline", "audio.timeline",
+                    text: pane.opensImagePrivacy ? "打开图片隐私工作台" :
+                        pane.selected && ["pdf.table_xlsx", "pdf.clean_scan", "video.timeline", "audio.timeline",
                         "audio.silence", "subtitle.edit", "doc.markdown", "doc.epub", "file.dedupe_collection",
                         "file.inspect_asset", "file.archive", "file.rename", "privacy.assist"].includes(pane.selected.id) ? "打开编辑预览" : "运行"
                     primary: true

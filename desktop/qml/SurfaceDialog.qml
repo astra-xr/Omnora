@@ -29,6 +29,6 @@ Dialog {
         }
     }
     Overlay.modal: Rectangle { color: Theme.mask }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 160 } }
+    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.reduceMotion ? 0 : 125 } }
     exit: Transition {}
 }

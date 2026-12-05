@@ -70,7 +70,7 @@ Button {
         }
     }
     background: Rectangle {
-        radius: 7
+        radius: Theme.radius
         border.width: control.visualFocus ? 2 : control.quiet && !control.selected ? 0 : 1
         border.color: control.visualFocus ? Theme.emphasis : control.filled ? Theme.primary : Theme.border
         color: control.filled ? (control.down ? Qt.darker(Theme.primary, 1.14)
@@ -78,6 +78,9 @@ Button {
              : control.down || control.selected ? Theme.selection
              : control.hovered || control.visualFocus ? Theme.hover
              : control.quiet ? "transparent" : Theme.surface
-        Behavior on color { ColorAnimation { duration: control.down ? 100 : 120 } }
+        Behavior on color {
+            enabled: !Theme.reduceMotion
+            ColorAnimation { duration: control.down ? 100 : 120 }
+        }
     }
 }

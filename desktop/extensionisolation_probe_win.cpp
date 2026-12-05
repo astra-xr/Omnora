@@ -86,13 +86,53 @@ bool blockedChild()
     return false;
 }
 
+bool writeBytes(HANDLE handle, const void *data, DWORD size)
+{
+    DWORD written = 0;
+    return WriteFile(handle, data, size, &written, nullptr) && written == size;
+}
+
+DWORD writeResponse(HANDLE output, ExtensionProbeMode mode, DWORD quota)
+{
+    constexpr DWORD sampleSize = sizeof(ExtensionProbeSample) - 1;
+    ExtensionResponse header{ExtensionResponseMagic, ExtensionStreamApi, sampleSize, 0};
+    if (mode == ExtensionProbeMode::wrongApi) ++header.api;
+    if (mode == ExtensionProbeMode::declaredOverrun) header.artifactBytes = quota + 1;
+    if (!writeBytes(output, &header, sizeof(header))) return 18;
+    switch (mode) {
+    case ExtensionProbeMode::declaredOverrun:
+        return 0;
+    case ExtensionProbeMode::streamedOverrun:
+        for (DWORD bytes = 0; bytes <= quota; bytes += sampleSize)
+            if (!writeBytes(output, ExtensionProbeSample, sampleSize)) return 18;
+        return 0;
+    case ExtensionProbeMode::truncated:
+        return writeBytes(output, ExtensionProbeSample, sampleSize - 1) ? 0 : 18;
+    case ExtensionProbeMode::trailingBytes:
+        return writeBytes(output, ExtensionProbeSample, sampleSize + 1) ? 0 : 18;
+    case ExtensionProbeMode::wrongContent:
+        return writeBytes(output, "Omnora invalid content", sampleSize) ? 0 : 18;
+    case ExtensionProbeMode::timedOut:
+        Sleep(20000);
+        return 19;
+    default:
+        if (!writeBytes(output, ExtensionProbeSample, sampleSize)) return 18;
+        return mode == ExtensionProbeMode::failed ? 19 : 0;
+    }
+}
+
 DWORD probe()
 {
     if (!appContainer()) return 10;
     const auto input = GetStdHandle(STD_INPUT_HANDLE);
     const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
+    ExtensionRequest request;
     ExtensionProbeInput fixture;
     DWORD count = 0;
+    if (!ReadFile(input, &request, sizeof(request), &count, nullptr) || count != sizeof(request) ||
+        request.magic != ExtensionRequestMagic || request.api != ExtensionStreamApi ||
+        request.inputBytes != sizeof(fixture) || !request.outputQuota || request.outputQuota > ExtensionMaxOutput)
+        return 11;
     if (!ReadFile(input, &fixture, sizeof(fixture), &count, nullptr) || count != sizeof(fixture)) return 11;
     for (unsigned int i = 0; i < sizeof(ExtensionProbeSample); ++i)
         if (fixture.sample[i] != ExtensionProbeSample[i]) return 11;
@@ -100,15 +140,15 @@ DWORD probe()
     char byte = 0;
     if (WriteFile(input, &byte, 1, &count, nullptr) || GetLastError() != ERROR_ACCESS_DENIED) return 12;
     if (ReadFile(output, &byte, 1, &count, nullptr) || GetLastError() != ERROR_ACCESS_DENIED) return 13;
+    if (fixture.mode > ExtensionProbeMode::outputCollision) return 11;
+    if (fixture.mode != ExtensionProbeMode::permissions) return writeResponse(output, fixture.mode, request.outputQuota);
     if (!blockedFile(fixture.approvedPath, GENERIC_READ, OPEN_EXISTING) ||
         !blockedFile(fixture.privatePath, GENERIC_READ, OPEN_EXISTING)) return 14;
     if (!blockedFile(fixture.deniedOutput, GENERIC_WRITE, CREATE_NEW) ||
         !blockedFile(L"unexpected.txt", GENERIC_WRITE, CREATE_NEW)) return 15;
     if (!blockedChild()) return 17;
     if (const auto error = checkNetwork(fixture.port); error) return error;
-    if (!WriteFile(output, ExtensionProbeSample, sizeof(ExtensionProbeSample) - 1, &count, nullptr) ||
-        count != sizeof(ExtensionProbeSample) - 1) return 18;
-    return 0;
+    return writeResponse(output, fixture.mode, request.outputQuota);
 }
 }
 
