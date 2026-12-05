@@ -50,7 +50,7 @@
 
 ## GitHub 发布记录
 
-**2026-12-06 · 3.0.1 发布准备。** 发布说明采用本地预检的实测结果。公开安装包由 GitHub Actions 构建并验证，升级矩阵纳入上一公开版本 3.0.0。发布状态以 v3.0.1 Release 和对应工作流为准。[发布页](https://github.com/astra-xr/Omnora/releases) · [测试记录](../TESTING.md)
+**2026-12-06 · 3.0.1 Windows x64 已发布。** 标签对应 `08705df`，附完整安装包、SHA-256、引擎对应源码和 Whisper 模型。发布工作流通过 209 项后端回归、安装注册与快捷方式、内置引擎、卸载和八组旧版升级回滚。常规 CI 通过。干净 Windows 普通用户安装升级、实机休眠唤醒和完整「学习资料归档」仍待现场验收。[v3.0.1 Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.1) · [发布验收](https://github.com/astra-xr/Omnora/actions/runs/47546521796) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/47546521789)
 
 **2026-12-03 · 3.0.0 Windows x64 已发布。** 标签对应 `cd57052`，附完整安装包、SHA-256、引擎对应源码和 Whisper 模型。发布工作流通过 137 项后端回归、安装和卸载、内置引擎与隔离检查，以及包括 2.2.2 在内的七组升级回滚。常规 CI 通过。干净 Windows 普通用户安装升级、实机休眠唤醒和完整「学习资料归档」留待考试结束后验收。[v3.0.0 Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.0) · [发布验收](https://github.com/astra-xr/Omnora/actions/runs/47113617820) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/47113618147)
 

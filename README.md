@@ -4,7 +4,7 @@
 
 **万象 3.0.1 · Windows x64**。支持 64 位 Windows 10（1809 及以上）和 Windows 11。
 
-[Windows 下载与发布记录](https://github.com/astra-xr/Omnora/releases/latest) · [验收记录](docs/TESTING.md)
+[3.0.1 Windows 下载与发布说明](https://github.com/astra-xr/Omnora/releases/tag/v3.0.1) · [验收记录](docs/TESTING.md)
 
 3.0.1 的桌面版可从首页拖入文件，或通过 Ctrl+K 搜索工具。全部工具按分类浏览，自动化、历史和设置各有独立入口。[桌面使用说明](docs/DESKTOP.md)
 
@@ -77,7 +77,7 @@
 
 ## 下载安装
 
-1. 从 [Windows 发布页](https://github.com/astra-xr/Omnora/releases/latest) 下载 Windows x64 完整安装包和对应的 SHA-256 校验文件。
+1. 下载 [v3.0.1 Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.0.1/Omnora-3.0.1-Windows-x64-Full-Setup.exe) 和对应的 [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.0.1/Omnora-3.0.1-Windows-x64-Full-Setup.exe.sha256)。
 2. 关闭正在运行的万象，再运行中文安装向导。升级时沿用当前安装目录，设置、预设和任务历史继续保存在原位置。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。
 3. 安装完成后，从桌面或开始菜单打开「万象」。卸载入口在 Windows「设置 → 应用」。
 

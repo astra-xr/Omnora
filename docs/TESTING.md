@@ -1,5 +1,13 @@
 # 实际测试记录
 
+## 3.0.1 · GitHub Windows 发布验收
+
+2026-12-06 从 `08705df` 发布 Windows x64 完整安装包。Windows 运行器以 Python 3.13 完成 209 项后端回归。正式安装器的注册、快捷方式、桌面、内置引擎与卸载均通过。安装态逐工具实跑 122 项通过、零失败，HEIC 导出因可选组件缺失跳过。八组公开版升级和锁定回滚均通过，升级来源包含 2.2.2 及 3.0.0。常规 CI 的 Windows 和 Ubuntu worker、Windows 桌面和 OCR 隔离任务均通过。[发布工作流](https://github.com/astra-xr/Omnora/actions/runs/47546521796) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/47546521789)
+
+首轮发布检查的「发送到」完整桌面自检超过脚本原有的 55 秒等待上限。同一条快捷方式启动路径在本机用时 62.64 秒，结果返回 0。将验收脚本的等待上限调整至 180 秒后，发布运行器用时 88.3 秒并通过原有检查。[首轮日志](https://github.com/astra-xr/Omnora/actions/runs/47543140251)
+
+公开安装包 SHA-256 为 `71018bf6becc107b8faa5b7d610af84c0b5182fa3f4c61fcc13129acc43ff146`。随附 FFmpeg、Tesseract 对应源码和 Whisper 模型。干净 Windows 普通用户操作、实机休眠唤醒和完整「学习资料归档」仍待现场验证。[安装包及校验文件](https://github.com/astra-xr/Omnora/releases/tag/v3.0.1)
+
 ## 3.0.1 · AVIF 无损清理与本地安装预检
 
 2026-12-05 在 Windows x64 使用 MSVC 19.44、Qt 6.8.3 和 Python 3.11。在禁用包索引、使用现有构建依赖的环境运行 `scripts/build-windows.ps1 -TestOnly`。将项目内 FFmpeg、Tesseract 及 LibreOffice 加入测试进程 PATH，提供中文语言包和已核验的 FSRCNN 模型。最终 **209 项通过，零失败、零跳过**。首轮环境缺少部分引擎，后续补齐并全量复跑。见 `.dev/verify-301-release-preflight/test-only-engines.log`。
