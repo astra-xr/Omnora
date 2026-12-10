@@ -8,6 +8,7 @@ SurfaceDialog {
     id: pane
     required property var controller
     signal inputsChosen(var paths)
+    signal workflowRequested(var scope, url workflowFile)
     signal previewRequested(string path)
     signal pdfPageRequested(string path, int page)
     signal audioRangeRequested(string path, real start, real end, int track)
@@ -31,14 +32,28 @@ SurfaceDialog {
         return Array.from(labels).sort((a, b) => a.localeCompare(b))
     }
     onSelectedIdChanged: {
+        selectedMemberPaths = ({})
         resetFilters()
         if (searchDialog.visible) searchDialog.close()
+        if (intakePreview && intakePreview.visible) intakePreview.close()
     }
-    onCriteriaChanged: if (searchDialog && searchDialog.visible && !searchDialog.restoringScope) searchDialog.close()
-    onClosed: if (searchDialog.visible) searchDialog.close()
+    onCriteriaChanged: {
+        selectedMemberPaths = ({})
+        if (searchDialog && searchDialog.visible && !searchDialog.restoringScope) searchDialog.close()
+    }
+    onClosed: {
+        if (searchDialog.visible) searchDialog.close()
+        if (tagEditor.visible) tagEditor.close()
+        if (referenceCheck.visible) referenceCheck.close()
+        if (intakePreview.visible) intakePreview.close()
+    }
     property string sourceProject: ""
     property string sourceTask: ""
     property string sourcePath: ""
+    property string resultTask: ""
+    property var resultPaths: []
+    property var selectedMemberPaths: ({})
+    readonly property var selectedMembers: Object.keys(selectedMemberPaths)
     property string message: ""
     title: "本地资料库"
     modal: true
@@ -56,6 +71,12 @@ SurfaceDialog {
         libraries = result.libraries || []
         if (!libraries.some(row => row.id === selectedId))
             selectedId = libraries.length ? libraries[0].id : ""
+        const shown = new Set(Array.from(shownMembers, member => member.assetId))
+        const retained = {}
+        for (const asset of selectedMembers) {
+            if (shown.has(asset)) retained[asset] = selectedMemberPaths[asset]
+        }
+        selectedMemberPaths = retained
         if (result.error) message = result.error
         return !result.error
     }
@@ -64,6 +85,9 @@ SurfaceDialog {
         sourceProject = project
         sourceTask = task
         sourcePath = path
+        resultTask = ""
+        resultPaths = []
+        selectedMemberPaths = ({})
         message = ""
         nameField.clear()
         refresh()
@@ -77,10 +101,72 @@ SurfaceDialog {
         nameField.clear()
         return refresh()
     }
+    function showTaskResults(task, paths) {
+        show("", "", "")
+        resultTask = task
+        resultPaths = paths
+    }
     function add(paths, project, task) {
         const error = controller.addLibraryMembers(selectedId, paths, project, task)
         message = error || "已加入资料库"
         return refresh() && !error
+    }
+    function addTaskResults() {
+        return !!resultTask && previewImport(resultPaths, resultTask)
+    }
+    function previewImport(paths, task) {
+        if (!selected || !paths.length) return false
+        intakePreview.libraryId = selectedId
+        intakePreview.libraryName = selected.name
+        intakePreview.taskId = task
+        intakePreview.paths = Array.from(paths)
+        intakePreview.open()
+        intakePreview.scan()
+        return true
+    }
+    function selectMember(asset, checked) {
+        const selection = Object.assign({}, selectedMemberPaths)
+        if (checked) {
+            const member = shownMembers.find(row => row.assetId === asset)
+            if (!member || selection[asset] !== undefined) return
+            selection[asset] = member.path
+        } else {
+            delete selection[asset]
+        }
+        selectedMemberPaths = selection
+    }
+    function toggleVisibleSelection() {
+        const selection = {}
+        if (selectedMembers.length !== shownMembers.length) {
+            for (const member of shownMembers) selection[member.assetId] = member.path
+        }
+        selectedMemberPaths = selection
+    }
+    function selectedScope() {
+        return {id: selectedId, filter: criteria, shown: Array.from(shownMembers, member => member.assetId),
+            selection: selectedMemberPaths}
+    }
+    function resolveSelectedMembers(scope) {
+        const result = controller.selectedLibraryInputs(scope.id, scope.filter, scope.shown, scope.selection)
+        if (result.error || !result.paths.length) {
+            message = result.error || "当前没有可载入的所选成员"
+            selectedMemberPaths = ({})
+            refresh()
+            return []
+        }
+        return Array.from(result.paths, path => String(path))
+    }
+    function useSelectedMembers() {
+        const paths = resolveSelectedMembers(selectedScope())
+        if (!paths.length) return false
+        close()
+        inputsChosen(paths)
+        return true
+    }
+    function previewSavedWorkflow(url, scope) {
+        if (!resolveSelectedMembers(scope).length) return false
+        workflowRequested(scope, url)
+        return true
     }
     function removeMember(asset) {
         const error = controller.removeLibraryMember(selectedId, asset)
@@ -566,35 +652,40 @@ SurfaceDialog {
     function editTags(asset) {
         tagEditor.libraryId = selectedId
         tagEditor.assetId = asset
+        tagEditor.batchIds = asset ? [] : selectedMembers.slice()
         tagEditor.notice = ""
         tagInput.clear()
         tagEditor.open()
     }
     function changeTag(label, add) {
-        const error = controller.changeMemberTag(tagEditor.libraryId, tagEditor.assetId, label, add)
-        tagEditor.notice = error
-        const ok = refresh()
-        if (!error && add) tagInput.clear()
-        return ok && !error
+        const assets = tagEditor.assetId ? [tagEditor.assetId] : tagEditor.batchIds
+        const error = controller.changeMemberTags(tagEditor.libraryId, assets, label, add)
+        tagEditor.notice = error || (tagEditor.batch ? (add ? "已添加标签" : "已移除标签") : "")
+        if (error) return false
+        if (add || tagEditor.batch) tagInput.clear()
+        return refresh()
     }
     SurfaceDialog {
         id: tagEditor
         objectName: "libraryTagEditor"
         property string libraryId: ""
         property string assetId: ""
+        property var batchIds: []
+        readonly property bool batch: batchIds.length > 0
         property string notice: ""
         readonly property var member: pane.selected && pane.selectedId === libraryId ?
             pane.selected.members.find(item => item.assetId === assetId) : null
-        title: "本库成员标签"
+        title: batch ? "批量标签" : "本库成员标签"
         modal: true
         anchors.centerIn: Overlay.overlay
         width: Math.min(parent.width - 32, 520)
-        height: Math.min(parent.height - 32, 380)
+        height: Math.min(parent.height - 32, batch ? 220 : 380)
         onOpened: tagInput.forceActiveFocus()
         contentItem: ColumnLayout {
             Label {
                 Layout.fillWidth: true
-                text: tagEditor.member ? tagEditor.member.path : "成员已移出资料库"
+                text: tagEditor.batch ? "对选中的 " + tagEditor.batchIds.length + " 项资料操作" :
+                    tagEditor.member ? tagEditor.member.path : "成员已移出资料库"
                 textFormat: Text.PlainText
                 elide: Text.ElideMiddle
             }
@@ -611,12 +702,20 @@ SurfaceDialog {
                     id: addTag
                     objectName: "libraryAddTag"
                     text: "添加标签"
-                    enabled: !!tagEditor.member && !!tagInput.text.trim()
+                    enabled: (tagEditor.batch || !!tagEditor.member) && !!tagInput.text.trim()
                     onClicked: pane.changeTag(tagInput.text, true)
+                }
+                GlowButton {
+                    objectName: "libraryBatchRemoveTag"
+                    text: "移除标签"
+                    visible: tagEditor.batch
+                    enabled: !!tagInput.text.trim()
+                    onClicked: pane.changeTag(tagInput.text, false)
                 }
             }
             ListView {
                 id: tagList
+                visible: !tagEditor.batch
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
@@ -640,7 +739,178 @@ SurfaceDialog {
     FileDialog {
         id: picker
         fileMode: FileDialog.OpenFiles
-        onAccepted: pane.add(Array.from(selectedFiles, url => pane.controller.localPath(url)), "", "")
+        onAccepted: pane.previewImport(Array.from(selectedFiles, url => pane.controller.localPath(url)), "")
+    }
+    FileDialog {
+        id: workflowPicker
+        property var scope: null
+        title: "选择已保存的工作流"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["工作流 JSON (*.json)"]
+        onAccepted: {
+            pane.previewSavedWorkflow(selectedFile, scope)
+            scope = null
+        }
+        onRejected: scope = null
+    }
+    SurfaceDialog {
+        id: intakePreview
+        objectName: "libraryIntakePreview"
+        property string libraryId: ""
+        property string libraryName: ""
+        property string taskId: ""
+        property var paths: []
+        property var rows: []
+        property var picked: []
+        property bool pending: false
+        property bool ready: false
+        property bool needsRefresh: false
+        property string notice: ""
+        readonly property var addPaths: rows.filter(row => row.status === "add").map(row => row.path)
+        readonly property int unavailable: rows.filter(row => row.status === "unavailable").length
+        readonly property var labels: ({
+            add: "将新增", existing: "已引用", duplicate: "批次内重复", unavailable: "不可用"
+        })
+
+        title: "预演加入资料库"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(parent.width - 32, 790)
+        height: Math.min(parent.height - 32, 510)
+        onClosed: {
+            pending = false
+            ready = false
+            paths = []
+            rows = []
+            picked = []
+        }
+        function scan() {
+            ready = false
+            needsRefresh = false
+            rows = []
+            picked = []
+            notice = pane.controller.previewLibraryImport(libraryId, paths, taskId)
+            pending = !notice
+        }
+        function commit() {
+            const selection = rows.filter(row => row.status === "add" && picked.includes(row.path))
+            const error = pane.controller.confirmLibraryImport(libraryId, selection, taskId)
+            if (error) {
+                notice = error
+                needsRefresh = true
+                return false
+            }
+            if (taskId && taskId === pane.resultTask) {
+                pane.resultPaths = rows.filter(row => row.status === "unavailable" ||
+                    (row.status === "add" && !picked.includes(row.path))).map(row => row.path)
+                if (!pane.resultPaths.length) pane.resultTask = ""
+                pane.resetFilters()
+            }
+            close()
+            pane.message = "已加入 " + selection.length + " 项资料"
+            return pane.refresh()
+        }
+        Connections {
+            target: pane.controller
+            function onLibraryImportPreviewed(id, result) {
+                if (!intakePreview.visible || !intakePreview.pending || id !== intakePreview.libraryId) return
+                intakePreview.pending = false
+                intakePreview.notice = result.error || ""
+                intakePreview.ready = !intakePreview.notice
+                intakePreview.rows = result.rows || []
+                intakePreview.picked = intakePreview.addPaths.slice()
+            }
+        }
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                text: intakePreview.libraryName
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                font.bold: true
+            }
+            BusyIndicator { Layout.alignment: Qt.AlignHCenter; visible: intakePreview.pending; running: visible }
+            Label {
+                Layout.fillWidth: true
+                visible: intakePreview.pending || intakePreview.ready
+                text: intakePreview.pending ? "正在校验来源…" : intakePreview.addPaths.length + " 项将新增 · " +
+                    (intakePreview.rows.length - intakePreview.addPaths.length - intakePreview.unavailable) +
+                    " 项已有或重复 · " + intakePreview.unavailable + " 项不可用"
+                wrapMode: Text.Wrap
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: intakePreview.rows
+                delegate: RowLayout {
+                    id: candidate
+                    required property var modelData
+                    width: ListView.view.width - 10
+                    CheckBox {
+                        enabled: candidate.modelData.status === "add" && !intakePreview.needsRefresh
+                        checked: enabled && intakePreview.picked.includes(candidate.modelData.path)
+                        Accessible.name: "选择 " + candidate.modelData.path
+                        onToggled: intakePreview.picked = checked ? intakePreview.picked.concat([candidate.modelData.path]) :
+                            intakePreview.picked.filter(path => path !== candidate.modelData.path)
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            text: candidate.modelData.path
+                            textFormat: Text.PlainText
+                            wrapMode: Text.WrapAnywhere
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: !!text
+                            text: candidate.modelData.reason || (candidate.modelData.resolvedPath &&
+                                candidate.modelData.resolvedPath !== candidate.modelData.path ?
+                                "当前位置  " + candidate.modelData.resolvedPath : "")
+                            textFormat: Text.PlainText
+                            color: Theme.secondary
+                            wrapMode: Text.WrapAnywhere
+                        }
+                    }
+                    Label {
+                        text: intakePreview.labels[candidate.modelData.status]
+                        color: Theme.secondary
+                    }
+                }
+                ScrollBar.vertical: ScrollBar {}
+            }
+            Label {
+                Layout.fillWidth: true
+                text: intakePreview.notice
+                visible: !!text
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+            }
+        }
+        footer: RowLayout {
+            GlowButton { text: "重新预演"; enabled: !intakePreview.pending; onClicked: intakePreview.scan() }
+            GlowButton {
+                text: intakePreview.picked.length ? "清空选择" : "选中可加入项"
+                enabled: intakePreview.addPaths.length > 0 && !intakePreview.needsRefresh
+                onClicked: intakePreview.picked = intakePreview.picked.length ? [] : intakePreview.addPaths.slice()
+            }
+            Item { Layout.fillWidth: true }
+            GlowButton { text: "关闭"; onClicked: intakePreview.close() }
+            GlowButton {
+                objectName: "confirmLibraryIntake"
+                text: "确认加入" + (intakePreview.picked.length ? " (" + intakePreview.picked.length + ")" : "")
+                enabled: intakePreview.ready && !intakePreview.needsRefresh && intakePreview.picked.length > 0
+                highlighted: true
+                onClicked: intakePreview.commit()
+            }
+        }
+    }
+    LibraryReferenceCheck {
+        id: referenceCheck
+        objectName: "libraryReferenceCheck"
+        controller: pane.controller
+        onReferencesChanged: pane.refresh()
     }
     Dialog {
         id: confirm
@@ -702,6 +972,13 @@ SurfaceDialog {
                         elide: Text.ElideRight
                     }
                     GlowButton { text: "添加文件"; compact: true; enabled: !!pane.selected; onClicked: picker.open() }
+                    GlowButton {
+                        objectName: "openLibraryReferenceCheck"
+                        text: "检查引用"
+                        compact: true
+                        enabled: !!pane.selected && pane.selected.members.length > 0
+                        onClicked: referenceCheck.show(pane.selectedId, pane.selected.name)
+                    }
                 }
                 RowLayout {
                     visible: !!pane.sourcePath
@@ -712,6 +989,21 @@ SurfaceDialog {
                         enabled: !!pane.selected
                         compact: true
                         onClicked: pane.add([pane.sourcePath], pane.sourceProject, pane.sourceTask)
+                    }
+                }
+                RowLayout {
+                    visible: !!pane.resultTask
+                    Label {
+                        Layout.fillWidth: true
+                        text: "待加入 " + pane.resultPaths.length + " 项任务产物"
+                        elide: Text.ElideRight
+                    }
+                    GlowButton {
+                        objectName: "addLibraryTaskResults"
+                        text: "预演加入所选资料库"
+                        enabled: !!pane.selected
+                        compact: true
+                        onClicked: pane.addTaskResults()
                     }
                 }
                 RowLayout {
@@ -739,6 +1031,41 @@ SurfaceDialog {
                     text: "没有符合筛选条件的成员"
                     color: Theme.secondary
                 }
+                RowLayout {
+                    visible: pane.shownMembers.length > 0
+                    GlowButton {
+                        text: pane.selectedMembers.length === pane.shownMembers.length ? "清空选择" : "选中当前列表"
+                        compact: true
+                        onClicked: pane.toggleVisibleSelection()
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: pane.selectedMembers.length ? "已选 " + pane.selectedMembers.length + " 项" : ""
+                    }
+                    GlowButton {
+                        objectName: "loadSelectedLibraryMembers"
+                        text: "载入所选"
+                        compact: true
+                        enabled: pane.selectedMembers.length > 0
+                        onClicked: pane.useSelectedMembers()
+                    }
+                    GlowButton {
+                        text: "工作流预演"
+                        compact: true
+                        enabled: pane.selectedMembers.length > 0 && !pane.controller.inspecting
+                        onClicked: {
+                            workflowPicker.scope = pane.selectedScope()
+                            workflowPicker.open()
+                        }
+                    }
+                    GlowButton {
+                        objectName: "libraryBatchTags"
+                        text: "批量标签"
+                        compact: true
+                        enabled: pane.selectedMembers.length > 0
+                        onClicked: pane.editTags("")
+                    }
+                }
                 ListView {
                     id: memberList
                     Layout.fillWidth: true
@@ -751,6 +1078,11 @@ SurfaceDialog {
                         id: member
                         required property var modelData
                         width: memberList.width - 10
+                        CheckBox {
+                            checked: pane.selectedMembers.includes(member.modelData.assetId)
+                            onToggled: pane.selectMember(member.modelData.assetId, checked)
+                            Accessible.name: "选择 " + member.modelData.path
+                        }
                         ColumnLayout {
                             Layout.fillWidth: true
                             Label {

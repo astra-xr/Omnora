@@ -6,13 +6,20 @@ SurfaceDialog {
     id: dialog
     required property var controller
     property int jobIndex: -1
+    property string taskId: ""
     property string directory: ""
     property var items: []
     property var selected: []
+    readonly property var selectedFiles: items
+        .filter(item => item.available && !item.folder && selected.includes(item.path))
+        .map(item => item.path)
+    readonly property var scanPdfs: items.some(item => item.scanIndex) ?
+        items.filter(item => item.available && item.pdf).map(item => item.path) : []
     property string notice: ""
     property var retryItem: null
     property var retryPaths: []
     signal resultFilesChosen(var paths)
+    signal libraryRequested(string taskId, var paths)
     signal scanSearchRequested(string path)
     signal privacyReportRequested(int job, string path)
     required property string outputPath
@@ -25,6 +32,7 @@ SurfaceDialog {
 
     function showJob(index, folder) {
         jobIndex = index
+        taskId = controller.jobs[index]?.taskId || ""
         directory = folder
         items = Array.from(controller.resultItems(index))
         selected = []
@@ -34,6 +42,18 @@ SurfaceDialog {
 
     function choose(path, checked) {
         selected = checked ? selected.concat([path]) : selected.filter(item => item !== path)
+    }
+
+    function selectScanPdfs() {
+        selected = scanPdfs.slice()
+    }
+
+    function openLibrary() {
+        if (!taskId || !selectedFiles.length)
+            return false
+        close()
+        libraryRequested(taskId, selectedFiles)
+        return true
     }
 
     function useSelected() {
@@ -91,10 +111,26 @@ SurfaceDialog {
 
     contentItem: ColumnLayout {
         spacing: 8
-        Label {
+        RowLayout {
             Layout.fillWidth: true
-            text: dialog.items.length ? "输出 " + dialog.items.length + " 项" : "这条记录仅保留了输出目录"
-            font.bold: true
+            Label {
+                Layout.fillWidth: true
+                text: dialog.items.length ? "输出 " + dialog.items.length + " 项" : "这条记录仅保留了输出目录"
+                font.bold: true
+            }
+            GlowButton {
+                objectName: "selectScanPdfs"
+                text: "选中扫描 PDF"
+                compact: true
+                visible: dialog.scanPdfs.length > 0
+                onClicked: dialog.selectScanPdfs()
+            }
+            GlowButton {
+                text: "清空选择"
+                compact: true
+                enabled: dialog.selected.length > 0
+                onClicked: dialog.selected = []
+            }
         }
         ListView {
             Layout.fillWidth: true
@@ -189,6 +225,12 @@ SurfaceDialog {
             GlowButton { text: "打开输出目录"; onClicked: dialog.controller.openFolder(dialog.directory) }
             Item { Layout.fillWidth: true }
             GlowButton { text: "关闭"; onClicked: dialog.close() }
+            GlowButton {
+                text: "加入资料库" + (dialog.selectedFiles.length ? " (" + dialog.selectedFiles.length + ")" : "")
+                objectName: "openLibraryForTaskResults"
+                enabled: !!dialog.taskId && dialog.selectedFiles.length > 0 && dialog.selectedFiles.length <= 200
+                onClicked: dialog.openLibrary()
+            }
             GlowButton {
                 text: "用作当前输入" + (dialog.selected.length ? " (" + dialog.selected.length + ")" : "")
                 highlighted: true

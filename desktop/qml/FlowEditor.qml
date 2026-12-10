@@ -21,8 +21,6 @@ SurfaceDialog {
     property string wireSource: ""
     property point wireEnd: Qt.point(0, 0)
     property var moving: null
-    property var previewRows: []
-    property string previewMessage: ""
     property bool showNodeProperties: true
     readonly property var selected: nodes.find(node => node.id === chosenId) || null
     readonly property var tools: Array.from(controller.tools).filter(item => item.id !== "folder.batch"
@@ -311,61 +309,7 @@ SurfaceDialog {
         }
     }
 
-    Connections {
-        target: editor.controller
-        function onFlowPreviewReady(result, error) {
-            if (!previewBox.visible) return
-            editor.previewRows = result.nodes || []
-            editor.previewMessage = error || ("检查了 " + result.inputs + " 个输入文件。转换后的数量和属性以实际运行为准。")
-        }
-    }
-    SurfaceDialog {
-        id: previewBox
-        title: "运行前预演"
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(720, parent.width - 42)
-        height: Math.min(500, parent.height - 42)
-        modal: true
-        contentItem: ColumnLayout {
-            Label {
-                Layout.fillWidth: true; text: editor.previewMessage
-                wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText
-            }
-            ListView {
-                id: previewList
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                spacing: 8
-                model: editor.previewRows
-                delegate: Column {
-                    id: row
-                    required property var modelData
-                    width: previewList.width - 10
-                    spacing: 3
-                    Label {
-                        text: row.modelData.id + " · 输入 " + row.modelData.incoming + (row.modelData.kind === "filter"
-                              ? " · 进入分支 " + row.modelData.matched : " · 预计处理 " + row.modelData.matched)
-                              + (row.modelData.pending ? " · " + row.modelData.pending + " 项为预估" : "")
-                        font.bold: true
-                    }
-                    Label {
-                        width: parent.width; text: (row.modelData.messages || []).join("\n")
-                        visible: !!text; wrapMode: Text.WrapAnywhere; color: Theme.warning; textFormat: Text.PlainText
-                    }
-                    Label {
-                        width: parent.width; text: (row.modelData.files || []).map(file => file.split(/[/\\]/).pop()).join("、")
-                        visible: !!text; wrapMode: Text.WrapAnywhere; color: Theme.secondary; textFormat: Text.PlainText
-                    }
-                }
-                ScrollBar.vertical: ScrollBar {}
-            }
-        }
-        footer: RowLayout {
-            Item { Layout.fillWidth: true }
-            GlowButton { text: "关闭"; Layout.margins: 6; onClicked: previewBox.close() }
-        }
-    }
+    FlowPreview { id: previewBox; controller: editor.controller }
 
     FileDialog {
         id: pickFiles
@@ -447,10 +391,7 @@ SurfaceDialog {
                         editor.notice = "每条分支都要连接到工具节点"
                         return
                     }
-                    editor.previewRows = []
-                    editor.previewMessage = "正在检查工作流…"
-                    previewBox.open()
-                    editor.controller.previewGraph(editor.model(), editor.files)
+                    previewBox.showPlan(editor.model(), editor.files)
                 }
             }
         }

@@ -7,6 +7,7 @@ import QtQuick.Dialogs
 SurfaceDialog {
     id: pane
     required property var controller
+    required property var libraryView
     signal inputsActivated(var paths)
     signal previewRequested(string path)
     signal pdfPageRequested(string path, int page)
@@ -152,16 +153,6 @@ SurfaceDialog {
 
     function openLibraries(project, task, path) {
         libraryView.show(project, task, path)
-    }
-
-    LibraryWorkbench {
-        id: libraryView
-        objectName: "libraryWorkbench"
-        controller: pane.controller
-        onInputsChosen: paths => { pane.close(); pane.inputsActivated(paths) }
-        onPreviewRequested: path => pane.previewRequested(path)
-        onPdfPageRequested: (path, page) => { pane.close(); pane.pdfPageRequested(path, page) }
-        onAudioRangeRequested: (path, start, end, track) => { pane.close(); pane.audioRangeRequested(path, start, end, track) }
     }
 
     function openSearchHit(hit) {

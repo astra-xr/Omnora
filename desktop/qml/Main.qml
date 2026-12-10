@@ -738,6 +738,7 @@ ApplicationWindow {
         id: projectWorkbench
         objectName: "projectWorkbench"
         controller: backend
+        libraryView: localLibrary
         onInputsActivated: paths => root.inputs = paths
         onPdfPageRequested: (path, page) => {
             pdfReader.open()
@@ -752,6 +753,19 @@ ApplicationWindow {
             studioPreview.show({id: "file.inspect_asset", label: "项目文件预览"}, [path], {}, output.text)
         }
     }
+    LibraryWorkbench {
+        id: localLibrary
+        objectName: "libraryWorkbench"
+        controller: backend
+        onInputsChosen: paths => { projectWorkbench.close(); projectWorkbench.inputsActivated(paths) }
+        onWorkflowRequested: (scope, workflowFile) => libraryFlowPreview.showLibraryPlan(scope, workflowFile, output.text)
+        onPreviewRequested: path => projectWorkbench.previewRequested(path)
+        onPdfPageRequested: (path, page) => { projectWorkbench.close(); projectWorkbench.pdfPageRequested(path, page) }
+        onAudioRangeRequested: (path, start, end, track) => {
+            projectWorkbench.close()
+            projectWorkbench.audioRangeRequested(path, start, end, track)
+        }
+    }
     Favorites { id: favorites; objectName: "favoriteEditor"; controller: backend; defaults: root.defaultFavorites }
     TaskResults {
         id: taskResults
@@ -759,6 +773,7 @@ ApplicationWindow {
         controller: backend
         outputPath: output.text
         onResultFilesChosen: function(paths) { root.inputs = paths; root.showCategory("常用") }
+        onLibraryRequested: (taskId, paths) => localLibrary.showTaskResults(taskId, paths)
         onScanSearchRequested: path => studioPreview.show({id: "file.index_search", label: "搜索扫描资料"},
             [path], {query: "", scope: "content", suffix: "pdf", limit: 100}, output.text)
         onPrivacyReportRequested: (index, path) => imagePrivacy.showReport(index, path)
@@ -850,6 +865,12 @@ ApplicationWindow {
     }
 
     FlowEditor { id: flowEditor; controller: backend }
+    FlowPreview {
+        id: libraryFlowPreview
+        objectName: "libraryFlowPreview"
+        controller: backend
+        onSubmitted: { localLibrary.close(); projectWorkbench.close(); root.showTasks() }
+    }
     ExtensionManager {
         id: extensionManager
         objectName: "extensionManager"
@@ -970,7 +991,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: brand.implicitWidth + 20
-                enabled: !projectWorkbench.visible && !toolWorkspace.visible && !imageWorkbench.visible &&
+                enabled: !projectWorkbench.visible && !localLibrary.visible && !toolWorkspace.visible && !imageWorkbench.visible &&
                          !pdfReader.visible && !pdfWorkbench.visible && !presetManager.visible && !renamePreview.visible &&
                          !studioPreview.visible && !favorites.visible && !taskResults.visible && !taskHistory.visible &&
                          !commandPalette.visible && !clearHistoryPrompt.visible && !flowEditor.visible &&

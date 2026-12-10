@@ -213,6 +213,8 @@ def preview_workflow(request, available):
             set(node['extensions']) if node.get('extensions') and node.get('match') == 'include' else set())
         results.append(dict(id=node['id'], kind=node['kind'], incoming=len(incoming),
                             matched=len(next_items), pending=sum(item.uncertain for item in next_items),
+                            input_files=[output_path(item.source) for item in incoming[:12]],
+                            incoming_estimates=sum(item.uncertain for item in incoming),
                             files=[output_path(item.source) for item in next_items[:12]], messages=messages,
                             formats=predicted))
     return dict(inputs=len(files), nodes=results)

@@ -13,6 +13,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <algorithm>
+#include <filesystem>
 #include <iterator>
 
 namespace {
@@ -159,6 +160,32 @@ bool matchesOutput(const QString &path, const QVariantMap &output)
     const QFileInfo file(path);
     return file.isFile() && output.contains("modifiedMs") && file.size() == output.value("bytes").toLongLong() &&
            file.lastModified().toMSecsSinceEpoch() == output.value("modifiedMs").toLongLong();
+}
+
+QString referenceIssue(const QVariantMap &reference)
+{
+    const auto path = reference.value("path").toString();
+#ifdef Q_OS_WIN
+    if (comparableTaskPath(path).startsWith("//")) return QStringLiteral("remote");
+    const std::filesystem::path native(QDir::toNativeSeparators(path).toStdWString());
+#else
+    const std::filesystem::path native(QFile::encodeName(path).constData());
+#endif
+    std::error_code error;
+    const auto state = std::filesystem::status(native, error);
+    if (error == std::errc::permission_denied) return QStringLiteral("denied");
+    if (state.type() == std::filesystem::file_type::not_found) return QStringLiteral("missing");
+    if (error) return QStringLiteral("unavailable");
+    if (!usableReference(path)) return QStringLiteral("unsafe");
+    if (reference.value("kind") == "artifact" && !matchesOutput(path, reference)) return QStringLiteral("changed");
+    if (std::filesystem::is_directory(state)) {
+        const std::filesystem::directory_iterator entries(native, error);
+        if (error == std::errc::permission_denied) return QStringLiteral("denied");
+        return error ? QStringLiteral("unavailable") : QString{};
+    }
+    QFile file(path);
+    if (file.open(QIODevice::ReadOnly)) return {};
+    return file.error() == QFileDevice::PermissionsError ? QStringLiteral("denied") : QStringLiteral("unavailable");
 }
 
 void pruneLibraryAssets(const QVariantList &libraries, QVariantMap &assets)
@@ -548,46 +575,49 @@ QString ProjectCatalog::relocateInput(const QString &id, const QString &previous
         !sameInputPath(replacement, comparableTaskPath(target.canonicalFilePath())))
         return QStringLiteral("替换位置需要普通文件或文件夹，且不能经过链接或重解析点");
 
-    return edit([&](State &state) -> QString {
-        auto &next = state.projects;
-        const auto entry = findEntry(next, "id", id);
-        if (entry == next.end())
-            return QStringLiteral("项目不存在或已移除");
-        auto row = entry->toMap();
-        auto inputs = row.value("inputs").toList();
-        const auto position = std::find(inputs.begin(), inputs.end(), QVariant(previous));
-        if (position == inputs.end())
-            return QStringLiteral("原引用已变更，请重新打开项目");
-        for (auto it = inputs.cbegin(); it != inputs.cend(); ++it) {
-            if (it != position && sameInputPath(it->toString(), replacement))
-                return QStringLiteral("新位置已在项目输入中");
-        }
-        auto assets = inputAssets(row, inputs);
-        const auto index = position - inputs.begin();
-        auto asset = assets.at(index).toMap();
-        asset["path"] = replacement;
-        const auto shared = state.assets.find(asset.value("assetId").toString());
-        if (shared != state.assets.end()) {
-            auto reference = shared->toMap();
-            reference["path"] = replacement;
-            *shared = reference;
-        }
-        for (auto it = state.assets.begin(); it != state.assets.end(); ++it) {
-            auto reference = it->toMap();
-            auto origin = reference.value("searchOrigin").toMap();
-            if (origin.value("sourceAssetId") != asset.value("assetId")) continue;
-            const auto relative = origin.value("sourceRelative").toString();
-            origin["path"] = relative.isEmpty() ? replacement : QDir(replacement).filePath(relative);
-            reference["searchOrigin"] = origin;
-            *it = reference;
-        }
-        assets[index] = asset;
-        *position = replacement;
-        row["inputs"] = inputs;
-        row["inputAssets"] = assets;
-        *entry = row;
-        return {};
-    }, &projects);
+    return edit([&](State &state) { return relocateInput(state, id, previous, replacement); }, &projects);
+}
+
+QString ProjectCatalog::relocateInput(State &state, const QString &id, const QString &previous, const QString &replacement,
+                                     bool apply)
+{
+    const auto entry = findEntry(state.projects, "id", id);
+    if (entry == state.projects.end()) return QStringLiteral("项目不存在或已移除");
+    auto row = entry->toMap();
+    auto inputs = row.value("inputs").toList();
+    const auto position = std::find(inputs.begin(), inputs.end(), QVariant(previous));
+    if (position == inputs.end()) return QStringLiteral("原引用已变更，请重新打开项目");
+    for (auto it = inputs.cbegin(); it != inputs.cend(); ++it) {
+        if (it != position && sameInputPath(it->toString(), replacement))
+            return QStringLiteral("新位置已在项目输入中");
+    }
+    if (!apply) return {};
+    auto assets = inputAssets(row, inputs);
+    const auto index = position - inputs.begin();
+    auto asset = assets.at(index).toMap();
+    const auto key = asset.value("assetId").toString();
+    asset["path"] = replacement;
+    const auto shared = state.assets.find(key);
+    if (shared != state.assets.end()) {
+        auto reference = shared->toMap();
+        reference["path"] = replacement;
+        *shared = reference;
+    }
+    for (auto it = state.assets.begin(); it != state.assets.end(); ++it) {
+        auto reference = it->toMap();
+        auto origin = reference.value("searchOrigin").toMap();
+        if (origin.value("sourceAssetId") != key) continue;
+        const auto relative = origin.value("sourceRelative").toString();
+        origin["path"] = relative.isEmpty() ? replacement : QDir(replacement).filePath(relative);
+        reference["searchOrigin"] = origin;
+        *it = reference;
+    }
+    assets[index] = asset;
+    *position = replacement;
+    row["inputs"] = inputs;
+    row["inputAssets"] = assets;
+    *entry = row;
+    return {};
 }
 
 QString ProjectCatalog::record(const QVariantMap &task, const std::optional<QStringList> &submittedInputs,
@@ -745,87 +775,391 @@ QString ProjectCatalog::configureLibraryIndex(const QString &id, bool enabled, b
 QString ProjectCatalog::addLibraryMembers(const QString &id, const QStringList &paths, const QString &projectId,
                                          const QString &taskId) const
 {
-    if (paths.isEmpty() || paths.size() > 200) return QStringLiteral("每次请选择 1–200 项资料");
+    return addLibraryReferences(id, paths, projectId, taskId);
+}
+
+QString ProjectCatalog::addLibraryTaskResults(const QString &id, const QStringList &paths, const QVariantMap &task) const
+{
+    const auto taskId = task.value("taskId").toString();
+    if (taskId.isEmpty() || task.value("state") != QStringLiteral("完成"))
+        return QStringLiteral("已完成的来源任务不可用");
+    return addLibraryReferences(id, paths, task.value("projectId").toString(), taskId, task);
+}
+
+QString ProjectCatalog::addLibraryReferences(const QString &id, const QStringList &paths, const QString &projectId,
+                                            const QString &taskId, const QVariantMap &task) const
+{
     return edit([&](State &state) -> QString {
-        const auto lib = findEntry(state.libraries, "id", id);
-        if (lib == state.libraries.end()) return QStringLiteral("资料库已移除");
-        QSet<QString> wanted;
-        for (const auto &path : paths) wanted.insert(pathKey(path));
-        QHash<QString, QVariantMap> sources;
-        if (const auto error = librarySources(state.projects, projectId, taskId, wanted, sources); !error.isEmpty())
-            return error;
-        auto members = lib->toMap().value("members").toStringList();
-        for (const auto &raw : paths) {
-            const auto path = QDir::cleanPath(comparableTaskPath(raw));
-            if (path.size() > 32767 || !usableReference(path))
-                return QStringLiteral("无法引用缺失的文件、链接或无效路径：%1").arg(path);
-            const auto direct = assetId("library-file", {}, path);
-            QString key = direct;
-            QVariantMap asset{{"path", path}, {"originalPath", path}, {"kind", "file"}};
-            const auto source = sources.value(pathKey(path));
-            if (source.isEmpty()) {
-                if (!projectId.isEmpty()) return QStringLiteral("项目引用已变更，请重新打开项目");
-                QString existing;
-                for (auto it = state.assets.cbegin(); it != state.assets.cend(); ++it) {
-                    const auto known = it->toMap();
-                    if (known.value("kind") != "artifact" && sameInputPath(known.value("path").toString(), path)) {
-                        if (!existing.isEmpty()) { existing.clear(); break; }
-                        existing = it.key();
-                    }
-                }
-                if (!sources.contains(pathKey(path)) && !existing.isEmpty()) key = existing;
-            } else {
-                key = source.value("assetId").toString();
-                asset["projectId"] = source.value("projectId");
-                asset["kind"] = source.value("kind");
-                if (!taskId.isEmpty()) {
-                    if (!matchesOutput(path, source)) return QStringLiteral("产物已变化或缺少生成记录，请从文件选择器引用当前文件");
-                    asset["taskId"] = taskId;
-                    asset["bytes"] = source.value("bytes");
-                    asset["modifiedMs"] = source.value("modifiedMs");
-                    if (source.contains("searchOrigin")) asset["searchOrigin"] = source.value("searchOrigin");
-                }
-                // A manually chosen file can later acquire its existing project asset identity.
-                if (taskId.isEmpty() && state.assets.value(direct).toMap().value("kind") == "file") {
-                    for (auto &item : state.libraries) {
-                        auto row = item.toMap();
-                        auto ids = row.value("members").toStringList();
-                        if (!replaceMemberId(ids, direct, key)) continue;
-                        row["members"] = ids;
-                        auto tagMap = row.value("memberTags").toMap();
-                        if (tagMap.contains(direct)) {
-                            auto labels = tagMap.value(key).toStringList();
-                            labels.append(tagMap.take(direct).toStringList());
-                            labels.removeDuplicates();
-                            tagMap[key] = labels;
-                            storeMemberTags(row, tagMap);
-                        }
-                        item = row;
-                    }
-                    replaceMemberId(members, direct, key);
-                    state.assets.remove(direct);
-                }
-            }
-            if (!state.assets.contains(key)) state.assets.insert(key, asset);
-            if (!members.contains(key)) members.append(key);
+        const auto report = stageLibraryImport(state, id, paths, projectId, taskId, task, false);
+        if (const auto error = report.value("error").toString(); !error.isEmpty()) return error;
+        for (const auto &entry : report.value("rows").toList()) {
+            const auto reason = entry.toMap().value("reason").toString();
+            if (!reason.isEmpty()) return reason;
         }
-        if (members.size() > 200) return QStringLiteral("每个资料库最多引用 200 项资料");
-        auto row = lib->toMap();
-        row["members"] = members;
-        *lib = row;
         return {};
     });
 }
 
+QVariantMap ProjectCatalog::previewLibraryImport(const QString &id, const QStringList &paths, const QVariantMap &task) const
+{
+    State state;
+    if (const auto error = readState(state); !error.isEmpty()) return {{"error", error}};
+    return stageLibraryImport(state, id, paths, task.value("projectId").toString(),
+                              task.value("taskId").toString(), task, true);
+}
+
+QString ProjectCatalog::confirmLibraryImport(const QString &id, const QVariantList &selection, const QVariantMap &task) const
+{
+    if (selection.isEmpty() || selection.size() > 200) return QStringLiteral("每次请选择 1–200 项资料");
+    QStringList paths;
+    for (const auto &entry : selection) paths.append(entry.toMap().value("path").toString());
+    return edit([&](State &state) -> QString {
+        const auto report = stageLibraryImport(state, id, paths, task.value("projectId").toString(),
+                                               task.value("taskId").toString(), task, true);
+        if (const auto error = report.value("error").toString(); !error.isEmpty()) return error;
+        const auto current = report.value("rows").toList();
+        for (qsizetype i = 0; i < selection.size(); ++i) {
+            const auto row = current.at(i).toMap();
+            const auto expected = selection.at(i).toMap();
+            if (row.value("status") != "add" || row.value("assetId") != expected.value("assetId") ||
+                row.value("resolvedPath") != expected.value("resolvedPath") || row.value("stamp") != expected.value("stamp"))
+                return QStringLiteral("所选条目或来源已变化，请重新预演");
+        }
+        return {};
+    });
+}
+
+QVariantMap ProjectCatalog::stageLibraryImport(State &state, const QString &id, const QStringList &paths,
+                                               const QString &projectId, const QString &taskId,
+                                               const QVariantMap &task, bool review)
+{
+    if (paths.isEmpty() || paths.size() > 200) return {{"error", QStringLiteral("每次请选择 1–200 项资料")}};
+    const auto lib = findEntry(state.libraries, "id", id);
+    if (lib == state.libraries.end()) return {{"error", QStringLiteral("资料库已移除")}};
+    if (!task.isEmpty() && (taskId.isEmpty() || task.value("state") != QStringLiteral("完成")))
+        return {{"error", QStringLiteral("已完成的来源任务不可用")}};
+
+    QSet<QString> wanted;
+    for (const auto &path : paths) wanted.insert(pathKey(path));
+    QHash<QString, QVariantMap> sources;
+    if (task.isEmpty() || !projectId.isEmpty()) {
+        const auto error = librarySources(state.projects, projectId, taskId, wanted, sources);
+        if (task.isEmpty() && !error.isEmpty()) return {{"error", error}};
+    }
+    QSet<QString> confirmed;
+    if (!task.isEmpty()) {
+        const QFileInfo directory(task.value("directory").toString());
+        for (const auto &entry : task.value("outputs").toList()) {
+            auto ref = entry.toMap();
+            const auto path = ref.value("path").toString();
+            const auto key = pathKey(path);
+            if (!wanted.contains(key) || !isTaskOutput(directory, QFileInfo(path)) || !matchesOutput(path, ref))
+                continue;
+            confirmed.insert(key);
+            if (sources.value(key).isEmpty()) {
+                ref["assetId"] = assetId("artifact", taskId, path);
+                ref["kind"] = "artifact";
+                ref["projectId"] = projectId;
+                sources.insert(key, ref);
+            }
+        }
+    }
+
+    auto members = lib->toMap().value("members").toStringList();
+    QVariantList rows;
+    QSet<QString> seen;
+    for (const auto &raw : paths) {
+        const auto path = QDir::cleanPath(comparableTaskPath(raw));
+        const auto location = pathKey(path);
+        QVariantMap row{{"path", path}, {"status", "unavailable"}};
+        QString reason;
+        if (seen.contains(location)) {
+            row["status"] = "duplicate";
+            rows.append(row);
+            continue;
+        }
+        seen.insert(location);
+        if (!task.isEmpty() && !confirmed.contains(location))
+            reason = QStringLiteral("选中的产物缺失、已变化或缺少生成记录，请重新打开任务结果");
+        else if (path.size() > 32767 || !usableReference(path) ||
+                 (review && !referenceIssue({{"path", path}}).isEmpty()))
+            reason = QStringLiteral("路径缺失、不可读取或经过链接");
+        const auto source = sources.value(location);
+        if (reason.isEmpty() && source.isEmpty() && !projectId.isEmpty())
+            reason = QStringLiteral("项目引用已变更，请重新打开项目");
+        if (reason.isEmpty() && !taskId.isEmpty() && !matchesOutput(path, source))
+            reason = QStringLiteral("产物已变化或缺少生成记录，请从文件选择器引用当前文件");
+        if (!reason.isEmpty()) {
+            row["reason"] = review ? reason : QStringLiteral("%1：%2").arg(reason, path);
+            rows.append(row);
+            continue;
+        }
+
+        const auto direct = assetId("library-file", {}, path);
+        auto key = direct;
+        QVariantMap asset{{"path", path}, {"originalPath", path}, {"kind", "file"}};
+        if (!source.isEmpty()) {
+            key = source.value("assetId").toString();
+            asset["projectId"] = source.value("projectId");
+            asset["kind"] = source.value("kind");
+            if (!taskId.isEmpty()) {
+                asset["taskId"] = taskId;
+                asset["bytes"] = source.value("bytes");
+                asset["modifiedMs"] = source.value("modifiedMs");
+                if (source.contains("searchOrigin")) asset["searchOrigin"] = source.value("searchOrigin");
+            }
+        } else if (!sources.contains(location)) {
+            QString existing;
+            for (auto it = state.assets.cbegin(); it != state.assets.cend(); ++it) {
+                const auto known = it->toMap();
+                if (known.value("kind") != "artifact" && sameInputPath(known.value("path").toString(), path)) {
+                    if (!existing.isEmpty()) { existing.clear(); break; }
+                    existing = it.key();
+                }
+            }
+            if (!existing.isEmpty()) key = existing;
+        }
+
+        const bool promote = !source.isEmpty() && taskId.isEmpty() &&
+            state.assets.value(direct).toMap().value("kind") == "file";
+        const bool existing = members.contains(key) || (promote && members.contains(direct));
+        const auto stored = state.assets.value(key, asset).toMap();
+        row["resolvedPath"] = stored.value("path");
+        if (existing) {
+            row["status"] = "existing";
+            if (review) {
+                rows.append(row);
+                continue;
+            }
+        } else if (members.size() >= 200) {
+            row["reason"] = QStringLiteral("资料库已达到 200 项上限");
+            rows.append(row);
+            continue;
+        }
+        if (review && !referenceIssue(stored).isEmpty()) {
+            row["reason"] = QStringLiteral("共享引用的当前位置不可使用");
+            rows.append(row);
+            continue;
+        }
+
+        if (promote) {
+            // A manually chosen file can later acquire its existing project asset identity.
+            for (auto &item : state.libraries) {
+                auto library = item.toMap();
+                auto ids = library.value("members").toStringList();
+                if (!replaceMemberId(ids, direct, key)) continue;
+                library["members"] = ids;
+                auto tagMap = library.value("memberTags").toMap();
+                if (tagMap.contains(direct)) {
+                    auto labels = tagMap.value(key).toStringList();
+                    labels.append(tagMap.take(direct).toStringList());
+                    labels.removeDuplicates();
+                    tagMap[key] = labels;
+                    storeMemberTags(library, tagMap);
+                }
+                item = library;
+            }
+            replaceMemberId(members, direct, key);
+            state.assets.remove(direct);
+        }
+        if (!state.assets.contains(key)) state.assets.insert(key, asset);
+        if (!members.contains(key)) members.append(key);
+        if (!existing) {
+            const QFileInfo file(path), resolved(stored.value("path").toString());
+            row["status"] = "add";
+            row["assetId"] = key;
+            row["stamp"] = QStringLiteral("%1/%2/%3/%4").arg(file.isDir() ? -1 : file.size())
+                .arg(file.lastModified().toMSecsSinceEpoch()).arg(resolved.isDir() ? -1 : resolved.size())
+                .arg(resolved.lastModified().toMSecsSinceEpoch());
+        }
+        rows.append(row);
+    }
+    auto library = lib->toMap();
+    library["members"] = members;
+    *lib = library;
+    return {{"rows", rows}};
+}
+
 QString ProjectCatalog::removeLibraryMember(const QString &id, const QString &asset) const
 {
+    return removeLibraryReferences(id, {asset});
+}
+
+QVariantMap ProjectCatalog::libraryReferenceIssues(const QString &id) const
+{
+    State state;
+    if (const auto error = readState(state); !error.isEmpty()) return {{"error", error}};
+    const auto lib = findEntry(state.libraries, "id", id);
+    if (lib == state.libraries.end()) return {{"error", QStringLiteral("资料库已移除")}};
+    const auto members = lib->toMap().value("members").toStringList();
+    QVariantList issues;
+    for (const auto &asset : members) {
+        const auto reference = state.assets.value(asset).toMap();
+        const auto issue = referenceIssue(reference);
+        if (!issue.isEmpty())
+            issues.append(QVariantMap{{"assetId", asset}, {"path", reference.value("path")},
+                                      {"kind", reference.value("kind")}, {"issue", issue}});
+    }
+    return {{"checked", members.size()}, {"issues", issues}};
+}
+
+QString ProjectCatalog::relinkLibraryReference(const QString &id, const QString &asset, const QString &previous,
+                                             QString replacement, QVariantList &projects) const
+{
+    replacement = QDir::cleanPath(comparableTaskPath(replacement));
+    if (!QDir::isAbsolutePath(replacement) || replacement.size() > 32767)
+        return QStringLiteral("请选择本地文件或文件夹");
+    return edit([&](State &state) -> QString {
+        const auto lib = findEntry(state.libraries, "id", id);
+        const auto ref = state.assets.find(asset);
+        if (lib == state.libraries.end() || !lib->toMap().value("members").toStringList().contains(asset) ||
+            ref == state.assets.end() || ref->toMap().value("path") != previous)
+            return QStringLiteral("资料库引用已变更，请重新检查");
+        const auto reference = ref->toMap();
+        if (referenceIssue(reference).isEmpty()) return QStringLiteral("原引用已恢复，请重新检查");
+        auto candidate = reference;
+        candidate["path"] = replacement;
+        const auto issue = referenceIssue(candidate);
+        if (issue == "changed") return QStringLiteral("选定文件的大小或修改时间与原产物记录不符");
+        if (!issue.isEmpty()) return QStringLiteral("请选择可读取、不经过链接的本地文件或文件夹");
+        return relinkLibraryAsset(state, asset, replacement, true);
+    }, &projects);
+}
+
+QString ProjectCatalog::relinkLibraryAsset(State &state, const QString &asset, const QString &replacement, bool apply)
+{
+    const auto location = pathKey(replacement);
+    for (const auto &entry : state.libraries) {
+        const auto members = entry.toMap().value("members").toStringList();
+        if (!members.contains(asset)) continue;
+        for (const auto &other : members) {
+            if (other != asset && pathKey(state.assets.value(other).toMap().value("path").toString()) == location)
+                return QStringLiteral("有资料库已引用这个位置");
+        }
+    }
+    auto ref = state.assets.find(asset);
+    auto reference = ref->toMap();
+    if (reference.value("kind") == "projectInput")
+        return relocateInput(state, reference.value("projectId").toString(), reference.value("path").toString(),
+                             replacement, apply);
+    if (apply) {
+        reference["path"] = replacement;
+        *ref = reference;
+    }
+    return {};
+}
+
+namespace {
+QString validateRelocationRoots(QString &oldRoot, QString &newRoot)
+{
+    oldRoot = QDir::cleanPath(comparableTaskPath(oldRoot.trimmed()));
+    newRoot = QDir::cleanPath(comparableTaskPath(newRoot));
+    if (!QDir::isAbsolutePath(oldRoot) || !QDir::isAbsolutePath(newRoot) ||
+        oldRoot.size() > 32767 || newRoot.size() > 32767 ||
+        oldRoot.startsWith("//") || newRoot.startsWith("//"))
+        return QStringLiteral("请输入旧目录的本地绝对路径，并选择本地新目录");
+    if (pathKey(oldRoot) == pathKey(newRoot))
+        return QStringLiteral("新旧目录需要不同");
+    if (!referenceIssue({{"path", newRoot}}).isEmpty() || !QFileInfo(newRoot).isDir())
+        return QStringLiteral("新目录需要可读取，且不能经过链接");
+    return {};
+}
+}
+
+QVariantMap ProjectCatalog::relocationCandidate(State &state, const QString &asset,
+                                                const QString &oldRoot, const QString &newRoot)
+{
+    auto ref = state.assets.value(asset).toMap();
+    const auto path = ref.value("path").toString();
+    const auto relative = QDir(oldRoot).relativeFilePath(comparableTaskPath(path));
+    if (relative == ".." || relative.startsWith("../") || QDir::isAbsolutePath(relative) ||
+        referenceIssue(ref).isEmpty())
+        return {};
+    const auto replacement = QDir::cleanPath(QDir(newRoot).filePath(relative));
+    ref["path"] = replacement;
+    const auto issue = referenceIssue(ref);
+    const auto error = issue.isEmpty() ? relinkLibraryAsset(state, asset, replacement, false) : QString{};
+    const QFileInfo target(replacement);
+    const bool ready = issue.isEmpty() && error.isEmpty();
+    return {{"assetId", asset}, {"path", path}, {"replacement", replacement}, {"issue", issue},
+            {"error", error}, {"ready", ready},
+            {"stamp", ready ? QStringLiteral("%1/%2").arg(target.isDir() ? -1 : target.size())
+                .arg(target.lastModified().toMSecsSinceEpoch()) : QString{}}};
+}
+
+QVariantMap ProjectCatalog::previewLibraryRelocation(const QString &id, QString oldRoot, QString newRoot) const
+{
+    if (const auto error = validateRelocationRoots(oldRoot, newRoot); !error.isEmpty()) return {{"error", error}};
+    State state;
+    if (const auto error = readState(state); !error.isEmpty()) return {{"error", error}};
+    const auto library = findEntry(state.libraries, "id", id);
+    if (library == state.libraries.end()) return {{"error", QStringLiteral("资料库已移除")}};
+    QVariantList rows;
+    QSet<QString> targets;
+    for (const auto &asset : library->toMap().value("members").toStringList()) {
+        auto row = relocationCandidate(state, asset, oldRoot, newRoot);
+        if (row.isEmpty()) continue;
+        if (row.value("ready").toBool()) {
+            const auto key = pathKey(row.value("replacement").toString());
+            if (targets.contains(key)) {
+                row["ready"] = false;
+                row["error"] = QStringLiteral("多个引用指向同一候选位置");
+            }
+            targets.insert(key);
+        }
+        rows.append(row);
+    }
+    return {{"rows", rows}};
+}
+
+QString ProjectCatalog::relocateLibraryReferences(const QString &id, QString oldRoot, QString newRoot,
+                                                  const QVariantMap &selection, QVariantList &projects) const
+{
+    if (selection.isEmpty() || selection.size() > 200) return QStringLiteral("每次请选择 1–200 项资料");
+    return edit([&](State &state) -> QString {
+        if (const auto error = validateRelocationRoots(oldRoot, newRoot); !error.isEmpty()) return error;
+        const auto library = findEntry(state.libraries, "id", id);
+        if (library == state.libraries.end()) return QStringLiteral("资料库已移除");
+        const auto members = library->toMap().value("members").toStringList();
+        for (auto it = selection.cbegin(); it != selection.cend(); ++it) {
+            const auto asset = it.key();
+            if (!members.contains(asset)) return QStringLiteral("有引用已从资料库移除，请重新预演");
+            const auto candidate = relocationCandidate(state, asset, oldRoot, newRoot);
+            const auto expected = it->toMap();
+            if (!candidate.value("ready").toBool() || candidate.value("path") != expected.value("path") ||
+                candidate.value("replacement") != expected.value("replacement") ||
+                candidate.value("stamp") != expected.value("stamp"))
+                return QStringLiteral("有引用或候选位置已变化，请重新预演");
+            if (const auto error = relinkLibraryAsset(state, asset, candidate.value("replacement").toString(), true);
+                !error.isEmpty()) return error;
+        }
+        return {};
+    }, &projects);
+}
+
+QString ProjectCatalog::removeCheckedLibraryMembers(const QString &id, const QVariantMap &paths) const
+{
+    return removeLibraryReferences(id, paths.keys(), paths);
+}
+
+QString ProjectCatalog::removeLibraryReferences(const QString &id, const QStringList &assets,
+                                                const QVariantMap &checked) const
+{
+    if (assets.isEmpty() || assets.size() > 200) return QStringLiteral("每次请选择 1–200 项资料");
     std::unique_ptr<QLockFile> lock;
     return edit([&](State &state) -> QString {
         const auto lib = findEntry(state.libraries, "id", id);
         if (lib == state.libraries.end()) return QStringLiteral("资料库已移除");
         auto row = lib->toMap();
         auto members = row.value("members").toStringList();
-        if (!members.removeAll(asset)) return QStringLiteral("成员已从资料库移除");
+        for (const auto &asset : assets) {
+            if (!members.removeAll(asset)) return QStringLiteral("成员已从资料库移除，请重新检查");
+            if (!checked.isEmpty()) {
+                const auto reference = state.assets.value(asset).toMap();
+                if (reference.value("path") != checked.value(asset) || referenceIssue(reference).isEmpty())
+                    return QStringLiteral("有引用已恢复或变更，请重新检查");
+            }
+        }
         if (row.value("indexEnabled").toBool()) {
             lock = lockLibraryIndex(id);
             if (!lock) return QStringLiteral("资料库索引正在使用，请稍后重试");
@@ -833,7 +1167,7 @@ QString ProjectCatalog::removeLibraryMember(const QString &id, const QString &as
         }
         row["members"] = members;
         auto tags = row.value("memberTags").toMap();
-        tags.remove(asset);
+        for (const auto &asset : assets) tags.remove(asset);
         storeMemberTags(row, tags);
         *lib = row;
         pruneLibraryAssets(state.libraries, state.assets);
@@ -841,22 +1175,26 @@ QString ProjectCatalog::removeLibraryMember(const QString &id, const QString &as
     });
 }
 
-QString ProjectCatalog::changeMemberTag(const QString &id, const QString &asset, const QString &label, bool add) const
+QString ProjectCatalog::changeMemberTags(const QString &id, const QStringList &assets, const QString &label, bool add) const
 {
+    if (assets.isEmpty() || assets.size() > 200) return QStringLiteral("每次请选择 1–200 项资料");
     const auto name = label.trimmed().normalized(QString::NormalizationForm_C);
     if (!validTag(name)) return QStringLiteral("标签需要 1–40 个字符，请使用单行文字");
     return edit([&](State &state) -> QString {
         const auto lib = findEntry(state.libraries, "id", id);
         if (lib == state.libraries.end()) return QStringLiteral("资料库已移除");
         auto row = lib->toMap();
-        if (!row.value("members").toStringList().contains(asset)) return QStringLiteral("成员已从资料库移除");
+        const auto members = row.value("members").toStringList();
         auto tagMap = row.value("memberTags").toMap();
-        auto labels = tagMap.value(asset).toStringList();
-        if (add) {
-            if (!labels.contains(name)) labels.append(name);
-        } else labels.removeAll(name);
-        if (labels.isEmpty()) tagMap.remove(asset);
-        else tagMap[asset] = labels;
+        for (const auto &asset : assets) {
+            if (!members.contains(asset)) return QStringLiteral("有成员已从资料库移除，请重新选择");
+            auto labels = tagMap.value(asset).toStringList();
+            if (add) {
+                if (!labels.contains(name)) labels.append(name);
+            } else labels.removeAll(name);
+            if (labels.isEmpty()) tagMap.remove(asset);
+            else tagMap[asset] = labels;
+        }
         storeMemberTags(row, tagMap);
         *lib = row;
         return {};
@@ -990,8 +1328,17 @@ QVariantMap ProjectCatalog::librarySearchScope(const QString &id, const QVariant
     return resolveLibraryInputs(id, {}, filter, shown, true);
 }
 
+QVariantMap ProjectCatalog::selectedLibraryInputs(const QString &id, const QVariantMap &filter, const QStringList &shown,
+                                                 const QVariantMap &selection) const
+{
+    if (selection.isEmpty() || selection.size() > 200)
+        return {{"error", QStringLiteral("请选择 1–200 项资料")}};
+    return resolveLibraryInputs(id, {}, filter, shown, false, &selection);
+}
+
 QVariantMap ProjectCatalog::resolveLibraryInputs(const QString &id, const QString &asset, const QVariantMap &filter,
-                                                const std::optional<QStringList> &shown, bool skipUnavailable) const
+                                                const std::optional<QStringList> &shown, bool skipUnavailable,
+                                                const QVariantMap *selection) const
 {
     State state;
     if (const auto error = readState(state); !error.isEmpty()) return {{"error", error}};
@@ -1008,8 +1355,16 @@ QVariantMap ProjectCatalog::resolveLibraryInputs(const QString &id, const QStrin
             return !matchesMemberFilter(state.assets.value(key).toMap().value("kind").toString(),
                                         tags.value(key).toStringList(), filter);
         });
+        if (selection) {
+            for (auto it = selection->cbegin(); it != selection->cend(); ++it) {
+                if (!ids.contains(it.key()))
+                    return {{"error", QStringLiteral("所选成员已离开当前资料库或筛选范围，请重新勾选。\n%1")
+                        .arg(it.value().toString())}};
+            }
+        }
         if (ids != *shown) return {{"error", QStringLiteral("资料库成员或筛选结果已变化，请刷新列表后重试")}};
     }
+    if (selection) ids.removeIf([&](const QString &key) { return !selection->contains(key); });
     QStringList paths;
     QSet<QString> seen;
     QVariantList issues;
@@ -1018,7 +1373,23 @@ QVariantMap ProjectCatalog::resolveLibraryInputs(const QString &id, const QStrin
     for (const auto &key : ids) {
         const auto ref = state.assets.value(key).toMap();
         const auto path = ref.value("path").toString();
-        if (!usableReference(path) || (ref.value("kind") == "artifact" && !matchesOutput(path, ref))) {
+        if (selection) {
+            const auto previous = selection->value(key).toString();
+            if (previous != path)
+                return {{"error", QStringLiteral("所选引用的位置已变化，请核对新位置后重新勾选。\n%1\n→ %2")
+                    .arg(previous, path)}};
+            static const QHash<QString, QString> reasons{
+                {"missing", QStringLiteral("所选文件或文件夹已移走或删除")},
+                {"changed", QStringLiteral("所选任务产物已变化")},
+                {"denied", QStringLiteral("所选路径访问被拒绝")},
+                {"unsafe", QStringLiteral("所选路径经过链接或类型不受支持")},
+                {"remote", QStringLiteral("所选路径位于网络位置")}
+            };
+            const auto issue = referenceIssue(ref);
+            if (!issue.isEmpty())
+                return {{"error", QStringLiteral("%1，请重新勾选。\n%2")
+                    .arg(reasons.value(issue, QStringLiteral("所选路径暂时无法读取")), path)}};
+        } else if (!usableReference(path) || (ref.value("kind") == "artifact" && !matchesOutput(path, ref))) {
             const auto reason = QStringLiteral("引用已失效或产物已变化");
             if (!skipUnavailable) return {{"error", reason + QStringLiteral("：") + path}};
             ++skipped;

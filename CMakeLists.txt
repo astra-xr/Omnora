@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 3.0.1 LANGUAGES CXX)
+project(Omnora VERSION 3.0.2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -90,7 +90,7 @@ qt_add_resources(Omnora "flow_templates" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE
 set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml CommandPalette.qml ToolSearch.js TaskList.qml AppearanceSettings.qml FileDrop.qml
     GlowButton.qml PdfWorkbench.qml EngineSettings.qml TaskResults.qml TaskHistory.qml RenamePreview.qml StudioPreview.qml
     Favorites.qml ImageWorkbench.qml ImageComparePane.qml PdfReader.qml PdfReadingPage.qml ToolWorkspace.qml MediaStudio.qml
-    DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowRules.qml
+    DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml LibraryReferenceCheck.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowPreview.qml FlowRules.qml
     ExtensionManager.qml NativeExtensionManager.qml NativePluginCatalog.qml ImagePrivacy.qml)
 set_source_files_properties(desktop/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 foreach(qml IN LISTS omnora_qml)

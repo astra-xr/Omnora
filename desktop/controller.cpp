@@ -1,4 +1,5 @@
 #include "controller.h"
+#include <QThread>
 #include "committedoutput.h"
 #include "outputpath.h"
 #include "workerprotocol.h"
@@ -30,6 +31,72 @@
 #include <utility>
 
 namespace {
+QString writeNewJsonReport(const QFileInfo &target, const QByteArray &data, const QString &failure) {
+ if (!target.isAbsolute() || target.suffix().compare("json", Qt::CaseInsensitive) != 0)
+  return QStringLiteral("请选择本地 JSON 文件位置");
+ if (target.exists() || target.isSymLink() || target.isJunction())
+  return QStringLiteral("目标已存在，请选择新文件名");
+ QTemporaryFile temporary(target.dir().filePath(".omnora-report-XXXXXX"));
+ if (!temporary.open() || temporary.write(data) != data.size() || !temporary.flush() ||
+     !temporary.rename(target.absoluteFilePath()))
+  return failure;
+ temporary.setAutoRemove(false);
+ return {};
+}
+
+QByteArray libraryMaintenanceReport(const QVariantMap &snapshot, bool includePaths) {
+ const auto mode = snapshot.value("mode").toString();
+ const bool check = mode == "reference_check";
+ const bool committed = mode == "relocation_commit";
+ if (!check && !committed && mode != "relocation_preview") return {};
+ const auto rows = snapshot.value("rows").toList();
+ const auto selected = snapshot.value("selected").toStringList();
+ const int checked = snapshot.value("checked").toInt();
+ if (rows.size() > 200 || selected.size() > rows.size() ||
+     (check && (checked < rows.size() || checked > 200)) || (committed && selected.isEmpty()))
+  return {};
+
+ static const QSet<QString> knownIssues{"missing", "denied", "changed", "unsafe", "unavailable", "remote"};
+ QJsonArray entries;
+ QJsonObject reasons;
+ int eligible = 0;
+ int chosen = 0;
+ for (const auto &value : rows) {
+  const auto row = value.toMap();
+  const bool ready = !check && row.value("ready").toBool();
+  const bool picked = ready && selected.contains(row.value("assetId").toString());
+  eligible += ready;
+  chosen += picked;
+  QString outcome = check ? "issue" : "blocked";
+  if (ready) outcome = picked ? (committed ? "applied" : "selected") : "available";
+  QJsonObject entry{{"number", int(entries.size()) + 1}, {"outcome", outcome}};
+  if (!ready) {
+   auto issue = row.value("issue").toString();
+   if (!knownIssues.contains(issue))
+    issue = !check && !row.value("error").toString().isEmpty() ? "reference_conflict" : "other";
+   entry.insert("issue", issue);
+   reasons[issue] = reasons.value(issue).toInt() + 1;
+  }
+  if (includePaths) {
+   entry.insert("path", row.value("path").toString());
+   if (!check) entry.insert("candidate_path", row.value("replacement").toString());
+  }
+  entries.append(entry);
+ }
+ if (chosen != selected.size()) return {};
+
+ const int count = int(entries.size());
+ const QJsonObject counts = check ?
+     QJsonObject{{"checked", checked}, {"healthy", checked - count}, {"issues", count}} :
+     QJsonObject{{"candidates", count}, {"eligible", eligible}, {"blocked", count - eligible},
+                 {"selected", chosen}, {"applied", committed ? chosen : 0}};
+ return QJsonDocument(QJsonObject{{"schema_version", 1}, {"report", mode},
+     {"application_version", QCoreApplication::applicationVersion()},
+     {"exported_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+     {"paths_included", includePaths}, {"counts", counts}, {"issue_counts", reasons}, {"entries", entries}})
+     .toJson(QJsonDocument::Indented);
+}
+
 bool canOpenResult(const QFileInfo &file) {
  const auto suffix = file.suffix().toLower();
  static const QStringList formats = {"pdf", "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif",
@@ -361,6 +428,7 @@ QVariantList Controller::resultItems(int index) const {
   item.insert("available", available);
   item.insert("canOpen", available && canOpenResult(file));
   item.insert("sizeChanged", available && file.isFile() && recordedSize >= 0 && recordedSize != file.size());
+  item.insert("pdf", file.isFile() && file.suffix().compare("pdf", Qt::CaseInsensitive) == 0);
   items.append(item);
  }
  return items;
@@ -375,6 +443,19 @@ QVariantList Controller::useResults(int index, const QVariantList &paths) const 
    selected.append(item.value("path"));
  }
  return selected;
+}
+
+QVariantMap Controller::libraryImportTask(const QString &taskId) const {
+ const auto job = std::find_if(m_jobs.cbegin(), m_jobs.cend(), [&](const auto &item) {
+  return item.toMap().value("taskId").toString() == taskId;
+ });
+ return job == m_jobs.cend() ? QVariantMap{} : job->toMap();
+}
+
+QString Controller::addTaskResultsToLibrary(const QString &libraryId, const QString &taskId, const QStringList &paths) const {
+ const auto task = libraryImportTask(taskId);
+ if (task.isEmpty()) return QStringLiteral("来源任务已从历史移除");
+ return projectCatalog.addLibraryTaskResults(libraryId, paths, task);
 }
 
 bool Controller::openResult(int index, const QString &path) {
@@ -534,6 +615,61 @@ QVariantMap Controller::relocateProjectInput(const QString &id, const QString &p
  const auto error = projectCatalog.relocateInput(id, previous, path, m_projects);
  if (error.isEmpty()) emit projectsChanged();
  return {{"path", path}, {"error", error}};
+}
+
+QString Controller::checkLibraryReferences(const QString &id) {
+ return runLibraryCheck(id, &Controller::libraryReferencesChecked,
+     [catalog = projectCatalog, id] { return catalog.libraryReferenceIssues(id); });
+}
+
+QString Controller::previewLibraryImport(const QString &id, const QStringList &paths, const QString &taskId) {
+ const auto task = taskId.isEmpty() ? QVariantMap{} : libraryImportTask(taskId);
+ if (!taskId.isEmpty() && task.isEmpty()) return QStringLiteral("来源任务已从历史移除");
+ return runLibraryCheck(id, &Controller::libraryImportPreviewed, [catalog = projectCatalog, id, paths, task] {
+  return catalog.previewLibraryImport(id, paths, task);
+ });
+}
+
+QString Controller::confirmLibraryImport(const QString &id, const QVariantList &selection, const QString &taskId) {
+ const auto task = taskId.isEmpty() ? QVariantMap{} : libraryImportTask(taskId);
+ if (!taskId.isEmpty() && task.isEmpty()) return QStringLiteral("来源任务已从历史移除");
+ return projectCatalog.confirmLibraryImport(id, selection, task);
+}
+
+QString Controller::previewLibraryRelocation(const QString &id, const QString &oldRoot, const QUrl &newRoot) {
+ return runLibraryCheck(id, &Controller::libraryRelocationPreviewed,
+     [catalog = projectCatalog, id, oldRoot, path = localPath(newRoot)] {
+  return catalog.previewLibraryRelocation(id, oldRoot, path);
+ });
+}
+
+QString Controller::relocateLibraryReferences(const QString &id, const QString &oldRoot, const QUrl &newRoot,
+                                              const QVariantMap &selection) {
+ const auto error = projectCatalog.relocateLibraryReferences(id, oldRoot, localPath(newRoot), selection, m_projects);
+ if (error.isEmpty()) emit projectsChanged();
+ return error;
+}
+
+QString Controller::runLibraryCheck(const QString &id, void (Controller::*complete)(const QString &, const QVariantMap &),
+                                    std::function<QVariantMap()> work) {
+ if (m_checkingLibraryReferences) return QStringLiteral("正在检查资料库引用，请稍后重试");
+ m_checkingLibraryReferences = true;
+ const auto result = std::make_shared<QVariantMap>();
+ auto *check = QThread::create([work = std::move(work), result] { *result = work(); });
+ connect(check, &QThread::finished, this, [this, id, complete, result] {
+  m_checkingLibraryReferences = false;
+  (this->*complete)(id, *result);
+ });
+ connect(check, &QThread::finished, check, &QObject::deleteLater);
+ check->start();
+ return {};
+}
+
+QString Controller::relinkLibraryReference(const QString &id, const QString &asset, const QString &previous,
+                                           const QUrl &replacement) {
+ const auto error = projectCatalog.relinkLibraryReference(id, asset, previous, localPath(replacement), m_projects);
+ if (error.isEmpty()) emit projectsChanged();
+ return error;
 }
 
 QVariantMap Controller::projectTaskTrace(const QString &id, const QString &taskId) const {
@@ -1467,17 +1603,20 @@ QString Controller::taskDiagnostic(const QString &taskId) {
 QString Controller::exportTaskDiagnostic(const QString &taskId, const QUrl &destination) {
  const auto report = taskDiagnostic(taskId).toUtf8();
  if (report.isEmpty()) return QStringLiteral("当前任务没有可导出的诊断");
- const QFileInfo target(localPath(destination));
- if (!target.isAbsolute() || target.suffix().compare("json", Qt::CaseInsensitive) != 0)
+ return writeNewJsonReport(QFileInfo(localPath(destination)), report,
+     QStringLiteral("无法保存任务诊断，请检查权限或选择新文件名"));
+}
+
+QString Controller::exportLibraryMaintenanceReport(const QVariantMap &snapshot, const QUrl &destination,
+                                                    bool includePaths) const {
+ const auto report = libraryMaintenanceReport(snapshot, includePaths);
+ if (report.isEmpty()) return QStringLiteral("当前没有可保存的报告");
+ if (report.size() > 16 * 1024 * 1024) return QStringLiteral("报告过大，请保存不含路径的摘要");
+ const auto path = localPath(destination);
+ if (comparableTaskPath(path).startsWith("//"))
   return QStringLiteral("请选择本地 JSON 文件位置");
- if (target.exists() || target.isSymLink() || target.isJunction())
-  return QStringLiteral("目标已存在，请选择新文件名");
- QTemporaryFile temporary(target.dir().filePath(".omnora-diagnostic-XXXXXX"));
- if (!temporary.open() || temporary.write(report) != report.size() || !temporary.flush() ||
-     !temporary.rename(target.absoluteFilePath()))
-  return QStringLiteral("无法保存任务诊断，请检查权限或选择新文件名");
- temporary.setAutoRemove(false);
- return {};
+ return writeNewJsonReport(QFileInfo(path), report,
+     QStringLiteral("无法保存资料库报告，请检查权限或选择新文件名"));
 }
 void Controller::clearHistory(){
  if(busy())return;

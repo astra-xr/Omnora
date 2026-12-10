@@ -54,6 +54,18 @@ public:
  QString activeProject() const { return m_activeProject; }
  Q_INVOKABLE QString reloadProjects();
  Q_INVOKABLE QVariantMap libraryView() const { return projectCatalog.libraryView(); }
+ Q_INVOKABLE QString checkLibraryReferences(const QString &id);
+ Q_INVOKABLE QString previewLibraryImport(const QString &id, const QStringList &paths, const QString &taskId);
+ Q_INVOKABLE QString confirmLibraryImport(const QString &id, const QVariantList &selection, const QString &taskId);
+ Q_INVOKABLE QString previewLibraryRelocation(const QString &id, const QString &oldRoot, const QUrl &newRoot);
+ Q_INVOKABLE QString exportLibraryMaintenanceReport(const QVariantMap &snapshot, const QUrl &destination,
+                                                      bool includePaths) const;
+ Q_INVOKABLE QString relocateLibraryReferences(const QString &id, const QString &oldRoot, const QUrl &newRoot,
+                                               const QVariantMap &selection);
+ Q_INVOKABLE QString relinkLibraryReference(const QString &id, const QString &asset, const QString &previous, const QUrl &replacement);
+ Q_INVOKABLE QString removeCheckedLibraryMembers(const QString &id, const QVariantMap &paths) {
+  return projectCatalog.removeCheckedLibraryMembers(id, paths);
+ }
  Q_INVOKABLE QVariantMap extensions() const { return extensionStore.view(); }
  Q_INVOKABLE QString installExtension(const QUrl &source) const { return extensionStore.install(source.toLocalFile()); }
  Q_INVOKABLE QString enableExtension(const QString &id, bool enable) const { return extensionStore.setEnabled(id, enable); }
@@ -72,13 +84,20 @@ public:
  Q_INVOKABLE QString removeLibraryMember(const QString &id, const QString &asset) { return projectCatalog.removeLibraryMember(id, asset); }
  Q_INVOKABLE QVariantMap libraryInputs(const QString &id, const QString &asset) const { return projectCatalog.libraryInputs(id, asset); }
  Q_INVOKABLE QString changeMemberTag(const QString &id, const QString &asset, const QString &label, bool add) {
-  return projectCatalog.changeMemberTag(id, asset, label, add);
+  return projectCatalog.changeMemberTags(id, {asset}, label, add);
+ }
+ Q_INVOKABLE QString changeMemberTags(const QString &id, const QStringList &assets, const QString &label, bool add) {
+  return projectCatalog.changeMemberTags(id, assets, label, add);
  }
  Q_INVOKABLE QVariantList filterLibraryMembers(const QVariantList &members, const QVariantMap &filter) const {
   return ProjectCatalog::filterMembers(members, filter);
  }
  Q_INVOKABLE QVariantMap filteredLibraryInputs(const QString &id, const QVariantMap &filter, const QStringList &shown) const {
   return projectCatalog.libraryInputs(id, {}, filter, shown);
+ }
+ Q_INVOKABLE QVariantMap selectedLibraryInputs(const QString &id, const QVariantMap &filter, const QStringList &shown,
+                                               const QVariantMap &selection) const {
+  return projectCatalog.selectedLibraryInputs(id, filter, shown, selection);
  }
  Q_INVOKABLE QVariantMap saveProject(QString id, const QString &name, const QVariantList &inputs);
  Q_INVOKABLE QVariantMap relocateProjectInput(const QString &id, const QString &previous, const QUrl &replacement);
@@ -118,6 +137,7 @@ public:
  Q_INVOKABLE QString saveWorkflowPreset(QString name, const QVariantList &steps, const QVariantList &inputs);
  Q_INVOKABLE QVariantList resultItems(int index) const;
  Q_INVOKABLE QVariantList useResults(int index, const QVariantList &paths) const;
+ Q_INVOKABLE QString addTaskResultsToLibrary(const QString &libraryId, const QString &taskId, const QStringList &paths) const;
  Q_INVOKABLE bool openResult(int index, const QString &path);
  Q_INVOKABLE QVariantList taskEvents(const QString &taskId);
  Q_INVOKABLE QString taskDiagnostic(const QString &taskId);
@@ -163,6 +183,9 @@ public:
  Q_INVOKABLE void openFolder(QString path);
  Q_INVOKABLE void clearHistory();
 signals:
+ void libraryReferencesChecked(const QString &id, const QVariantMap &result);
+ void libraryImportPreviewed(const QString &id, const QVariantMap &result);
+ void libraryRelocationPreviewed(const QString &id, const QVariantMap &result);
  void toolsChanged(); void jobsChanged(); void statusChanged(); void systemThemeChanged();
  void historyWarningChanged();
  void taskEventsChanged(const QString &taskId);
@@ -212,6 +235,10 @@ private:
  QTimer triggerTimer;
  QString lastTriggerError;
  QVariantList m_projects;
+ bool m_checkingLibraryReferences = false;
+ QVariantMap libraryImportTask(const QString &taskId) const;
+ QString runLibraryCheck(const QString &id, void (Controller::*complete)(const QString &, const QVariantMap &),
+                         std::function<QVariantMap()> work);
  QString m_activeProject;
  void recordProjectTask(const QVariantMap &task, const std::optional<QStringList> &submittedInputs = std::nullopt);
  QString m_historyWarning;
