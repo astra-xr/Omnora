@@ -1,8 +1,20 @@
 # 万象 3.0.2 验收记录
 
+## GitHub 发布验收
+
+2026-12-10 发布 Windows x64 完整安装包，标签 `v3.0.2` 指向 `0347f68`。发布工作流完成 209 项后端回归，实测安装注册、开始菜单和桌面快捷方式、资源管理器「发送到」、启动、内置引擎和卸载。安装态逐工具实测 122 项通过、零失败，HEIC 导出因缺可选组件跳过。九组旧版升级与回滚全部通过，包含从 3.0.1 升级。常规 CI 通过。[正式发布](https://github.com/astra-xr/Omnora/releases/tag/v3.0.2) · [发布工作流](https://github.com/astra-xr/Omnora/actions/runs/48513325964) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/48513326145)
+
+完整安装包的 SHA-256 为 `df5337c71d31acf71a33d3d5df069fffdaea896d94b02d74b670a47bc58dabf5`。公开安装包下载地址返回 HTTP 200，公开校验文件与 Release 的安装包摘要一致。Release 同时提供 FFmpeg 与 Tesseract 对应源码及 Whisper 模型。[安装包及校验文件](https://github.com/astra-xr/Omnora/releases/tag/v3.0.2)
+
+初次运行期间发现升级脚本的版本白名单漏加 3.0.1。修正为校验版本号格式，并核对发布矩阵的九个版本后重新运行；最终发布来自修正后的提交。[初次运行](https://github.com/astra-xr/Omnora/actions/runs/48509165327)
+
+GitHub Pages 独立部署通过。首次实测发现 GitHub 公开接口偶尔超过原等待时间。延长后使用 Chrome 在桌面 1440px 和手机 390px 复验首页、下载页和图片资源，两个宽度均从真实 API 识别到 v3.0.2 的完整安装包及 SHA-256 校验文件。官网仍提供指向最新 Release 的回退入口。[官网下载与安装](https://astra-xr.github.io/Omnora/download/) · [Pages 部署](https://github.com/astra-xr/Omnora/actions/runs/48510692503)
+
 ## Windows 本地验证
 
 2026-12-08 的功能验证使用 Windows x64、MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。最终本地版本通过 `scripts/build-windows.ps1 -TestOnly` 的 209 项后端回归。用 CMake 构建 Release 并暂存，`--verify-install`、`--verify-runtime`、`--verify-ui`、`--verify-queue`、`--verify-tray`、`--verify-image-privacy` 和 `--verify-native-plugins` 均返回 0。本地启动器的安装、运行和界面三项复验通过。CLI 返回 3.0.2。
+
+2026-12-10 重新构建并启动发布候选。使用校验过的图像模型、语音模型和本机引擎，`python -m pytest -q -ra tests` 通过 209 项，`--verify-install`、`--verify-runtime` 和 `--verify-ui` 均返回 0。
 
 ## 资料库工作流预演
 
