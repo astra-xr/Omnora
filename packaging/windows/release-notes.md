@@ -12,4 +12,4 @@
 
 ### 验收范围
 
-本地 Windows 后端 209 项回归通过，暂存版七项桌面自检和本地覆盖后的三项启动自检通过。公开安装包由 GitHub Actions 构建，并经过安装、发送到快捷方式、卸载和升级回滚检查。干净 Windows 普通用户操作、实机休眠唤醒和完整「学习资料归档」留待现场验收。[测试记录](https://github.com/astra-xr/Omnora/blob/main/docs/maintenance/RELEASE-3.0.2.md) · [现场验收步骤](https://github.com/astra-xr/Omnora/blob/v3.0.2/docs/maintenance/NEXT.md)
+本地 Windows 后端 209 项回归通过，暂存版七项桌面自检和本地覆盖后的三项启动自检通过。公开安装包由 GitHub Actions 构建，并经过安装、发送到快捷方式、卸载和升级回滚检查。升级验证覆盖上一正式版 3.0.1。干净 Windows 普通用户操作、实机休眠唤醒和完整「学习资料归档」留待现场验收。[测试记录](https://github.com/astra-xr/Omnora/blob/main/docs/maintenance/RELEASE-3.0.2.md) · [现场验收步骤](https://github.com/astra-xr/Omnora/blob/v3.0.2/docs/maintenance/NEXT.md)
