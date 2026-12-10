@@ -24,7 +24,7 @@ async function resolveWindowsDownload() {
     const response = await fetch(latestRelease, {
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(4000)
+      signal: AbortSignal.timeout(10000)
     });
     if (!response.ok) return;
     const release = await response.json();
