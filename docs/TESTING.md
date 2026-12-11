@@ -1,5 +1,11 @@
 # 实际测试记录
 
+## 3.0.4 · GitHub 正式发布验收
+
+正式标签 `v3.0.4` 指向 `4ea8055`。GitHub Windows 发布后端 265 通过、0 失败、4 跳过，CTest 10 通过、0 失败。正式安装包逐工具实跑 139 通过、0 失败，HEIC 和 ONNX 分轨缺少可选组件。11 组公开旧版的升级和回滚全部通过，包含 3.0.3。常规 CI 四项全部通过。[发布工作流](https://github.com/astra-xr/Omnora/actions/runs/48828854475) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/48828854554)
+
+正式 Windows x64 完整安装包的 SHA-256 为 `c28927e5c456b346982117273ba091d554bbc8264684c3b8d51daa606fb481e4`。官网已部署 3.0.4 下载说明，Release 提供正式安装包、校验文件、对应引擎源码和 Whisper 小模型。[公开 Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.4) · [Pages 部署](https://github.com/astra-xr/Omnora/actions/runs/48822309671)
+
 ## 3.0.4 · 生命周期与性能 Windows 验收
 
 Windows x64、MSVC 与 Qt 6.8.3 的 Release 构建通过，`ctest --test-dir <构建目录> -C Release --output-on-failure` 10 通过、0 失败。后端命令 `scripts/build-windows.ps1 -TestOnly` 和直接的 `python -m pytest -q -ra tests` 复跑各为 267 通过、0 失败、2 项因符号链接权限跳过。Node 回归 6 通过。
