@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import tempfile
 import wave
@@ -14,11 +15,37 @@ import zipfile
 
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
 from pypdf import PdfReader, PdfWriter
+from pypdf.annotations import Text
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from openpyxl import load_workbook
 
 from formabox.__main__ import engine_availability
 from formabox.core import TOOLS, exe, register_tools
+
+
+def pgs_fixture():
+    width, height = 240, 66
+    image = Image.new('L', (width, height))
+    ImageDraw.Draw(image).text((5, 5), 'HELLO', font=ImageFont.load_default(36), fill=1)
+    pixels = image.tobytes()
+    raw = b''.join(
+        b''.join(b'\x01' if pixel else b'\x00\x01' for pixel in pixels[row:row + width]) + b'\x00\x00'
+        for row in range(0, len(pixels), width)
+    )
+
+    def segment(time, kind, value=b''):
+        return struct.pack('>2sIIBH', b'PG', time * 90, time * 90, kind, len(value)) + value
+
+    def composition(objects):
+        return struct.pack('>HHBHBBBB', 320, 180, 16, 0, 128 if objects else 0, 0, 0, objects)
+
+    placement = struct.pack('>HBBHH', 1, 0, 0, 20, 100)
+    image_data = struct.pack('>HBB', 1, 0, 192) + (len(raw) + 4).to_bytes(3, 'big')
+    image_data += struct.pack('>HH', width, height) + raw
+    return (segment(1000, 22, composition(1) + placement)
+            + segment(1000, 20, bytes([0, 0, 0, 16, 128, 128, 0, 1, 235, 128, 128, 255]))
+            + segment(1000, 21, image_data) + segment(1000, 128)
+            + segment(3000, 22, composition(0)) + segment(3000, 128))
 
 
 def read_json(path):
@@ -467,6 +494,67 @@ def run_suite(root):
                 os.environ['FORMABOX_MODEL_DIR'] = previous
     else:
         entries['audio.transcribe'] = {'status': 'blocked', 'details': '需要语音运行时及验收音频和模型'}
+
+    check('file.copy_tree', [plain], lambda p: (p[0] / plain.name).read_bytes() == plain.read_bytes())
+
+    def verify_handoff(paths):
+        with zipfile.ZipFile(paths[0]) as packed:
+            member = f'files/{plain.name}'
+            data = packed.read(member)
+            manifest = json.loads(packed.read('SHA256-MANIFEST.json'))
+            return data == plain.read_bytes() and manifest['files'] == [
+                {'path': member, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}]
+
+    check('file.zip_handoff', [plain], verify_handoff)
+    added = left / '新增.txt'
+    added.write_bytes(b'copy only')
+    plan = check('folder.sync_plan', [left, right], lambda p: read_json(p[0])['copy'] == [added.name])
+    check('folder.sync_apply', plan or [None], lambda p: (p[0] / added.name).read_bytes() == added.read_bytes()
+          and not (right / added.name).exists() and not read_json(p[1])['original_target_modified'])
+
+    csv_sample = samples / '导入检查.csv'
+    csv_sample.write_text('name,code\nfixture,0007\n', encoding='utf-8')
+    check('data.csv_quality', [csv_sample], lambda p: read_json(p[0])['leading_zero_cells'] == 1)
+    check('privacy.xlsx_text', [sheet_source], lambda p: workbook_rows(next(file for file in p if file.suffix == '.xlsx'))
+          == [('████', 'Omnora document')],
+          {'worksheet': 'Sheet', 'columns': 'A', 'terms': 'Sheet value', 'preview': False})
+
+    study = samples / '复习样本.pdf'
+    writer = PdfWriter()
+    for width, height in [(595, 842), (612, 792), (612, 792)]:
+        writer.add_blank_page(width, height)
+    writer.add_annotation(0, Text(rect=(100, 100, 130, 130), text='Smoke note'))
+    writer.add_outline_item('Intro', 0)
+    writer.add_outline_item('Answers', 2)
+    writer.write(study)
+    check('pdf.annotations_markdown', [study], lambda p: 'Smoke note' in p[0].read_text(encoding='utf-8'))
+    check('pdf.study_editions', [study], lambda p: [pdf_pages(file) for file in p] == [2, 1], {'answer_pages': '3'})
+    check('pdf.study_outline_suggest', [study], lambda p: read_json(p[0])['confirmed_groups'] == '1-2|3')
+    check('pdf.study_split_suggest', [study], lambda p: any(
+        'paper_size_change' in row['reasons'] for row in read_json(p[0])['boundaries']))
+    check('pdf.binding_check', [study], lambda p: [row['paper'] for row in read_json(p[0])['pages']]
+          == ['A4', 'Letter', 'Letter'])
+    check('pdf.scan_quality', [pdf], lambda p: all('blank_or_suspected_bright_exposure' in row['flags']
+          for row in read_json(p[0])['pages']) and len(read_json(p[0])['pages']) == 2)
+    check('image.print_proof', [image], lambda p: abs(float(PdfReader(p[0]).pages[0].trimbox.width) * 25.4 / 72 - 100) < .01)
+
+    english = samples / 'english.vtt'
+    english.write_text('WEBVTT\n\n00:00:01.500 --> 00:00:02.500\nSample line\n', encoding='utf-8')
+    check('subtitle.align_dual', [english, captions], lambda p: 'Sample line\n演示字幕' in p[0].read_text(encoding='utf-8'))
+    check('subtitle.audit_health', [captions], lambda p: read_json(p[0])['files'][0]['cues'] == 1)
+    check('audio.podcast_chapters', [silence_sample], lambda p: 'START=1000\nEND=2000' in p[1].read_text(encoding='utf-8'),
+          {'markers': '0 Intro; 1 Second'})
+    entries['audio.vocal_onnx'] = {'status': 'blocked', 'details': '需要另行提供兼容的 ONNX 分轨模型和运行时'}
+
+    pgs_movie = samples / 'PGS 样本.mkv'
+    if availability['ffmpeg']:
+        pgs_source = samples / 'track.sup'
+        pgs_source.write_bytes(pgs_fixture())
+        subprocess.run([exe('ffmpeg'), '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=320x180:d=4',
+                        '-copyts', '-i', str(pgs_source), '-map', '0:v', '-map', '1:s', '-c:v', 'ffv1',
+                        '-c:s', 'copy', str(pgs_movie)], check=True, capture_output=True)
+    check('subtitle.pgs_ocr', [pgs_movie], lambda p: 'HELLO' in p[0].read_text(encoding='utf-8')
+          and '00:00:01,000 --> 00:00:03,000' in p[0].read_text(encoding='utf-8'))
 
     assert set(entries) == TOOLS.keys(), f'未覆盖的工具: {TOOLS.keys() - entries.keys()}'
     assert plain.read_text(encoding='utf-8') == '中文\n中文\n\nabc\n' and image_info(image) == ('PNG', (320, 240))

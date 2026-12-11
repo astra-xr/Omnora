@@ -4,7 +4,7 @@
 
 [安装包第三方声明](../packaging/windows/THIRD-PARTY-NOTICES.txt) · [运行时依赖版本](../packaging/windows/runtime-requirements.txt)
 
-Windows 发布流程为完整安装包准备 FFmpeg、Tesseract 及中英语言数据、LibreOffice、whisper.cpp 和 OpenCV。Excel 导出使用 openpyxl，7z 处理使用 py7zr。OpenCV 用于人脸候选、二维码识别、主体抠图和超分，视频转码继续由独立的 FFmpeg 进程处理。HEIC 可在源码环境中选装 `pillow-heif`。
+Windows 发布流程为完整安装包准备 FFmpeg、Tesseract 及中英语言和 OSD 方向数据、LibreOffice、whisper.cpp 和 OpenCV。Excel 导出使用 openpyxl，7z 处理使用 py7zr。OpenCV 用于人脸候选、二维码识别、主体抠图和超分，视频转码继续由独立的 FFmpeg 进程处理。HEIC 可在源码环境中选装 `pillow-heif`。
 
 语音模型和 FSRCNN 超分模型可在第一次需要时授权下载，下载仅包含公开模型文件，模型通过 SHA-256 校验后保存在本机缓存。[FSRCNN 源码、模型及 Apache-2.0 许可证](https://github.com/Saafke/FSRCNN_Tensorflow/tree/6a4812c4ef1c4f5947d79beafa32a05a6eb4a94d)
 

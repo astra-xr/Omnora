@@ -7,7 +7,9 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, FloatObject, NameObject, NumberObject, RectangleObject
 
 from formabox import pdf_print_checks  # noqa: F401
-from formabox.core import execute
+from formabox.core import Context, execute
+from formabox.imageops import ocr_engine
+from formabox.protocol import MissingDependency
 
 
 def run(tool, inputs, out, **params):
@@ -110,15 +112,13 @@ def test_tiff_frames_and_mixed_image_order_retain_distinct_page_dimensions(tmp_p
 
 
 def test_optional_osd_detects_real_upside_down_text_and_leaves_blank_unknown(tmp_path):
-    import shutil
-    import subprocess
-
     import pytest
     from pypdf.generic import DictionaryObject
 
-    tess = shutil.which('tesseract')
-    if not tess or b'osd' not in subprocess.check_output([tess, '--list-langs'], timeout=10):
-        pytest.skip('Tesseract with the OSD language pack is required')
+    try:
+        ocr_engine(Context(tmp_path), 'osd')
+    except MissingDependency as exc:
+        pytest.skip(str(exc))
     source = tmp_path / 'rotated.pdf'
     writer = PdfWriter()
     page = writer.add_blank_page(595,842)

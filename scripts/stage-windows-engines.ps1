@@ -95,6 +95,7 @@ if (!(Test-Path -LiteralPath (Join-Path $tessLicenses 'tesseract.txt'))) { throw
 $models = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd'
 Save-GitBlob "$models/eng.traineddata" (Join-Path $tessData 'eng.traineddata') 'bbef4675053b5b468cdb477053e28b1c698ba08e'
 Save-GitBlob "$models/chi_sim.traineddata" (Join-Path $tessData 'chi_sim.traineddata') '388bac276d033d06e5ed5ba7a7ad14ae58f97dab'
+Save-GitBlob "$models/osd.traineddata" (Join-Path $tessData 'osd.traineddata') '527457ca8f8fe1fda7c2f88bce3c0e4be12be9d0'
 Save-GitBlob "$models/LICENSE" (Join-Path $tessData 'LICENSE') 'd645695673349e3947e8e5ae42332d0ac3164cd7'
 
 $ports = @(Get-Content -LiteralPath (Join-Path $vcpkg 'installed/vcpkg/status') |
@@ -173,7 +174,7 @@ FFmpeg-Windows-Build-Sources.tar.gz and FFmpeg-Windows-Dependency-Sources.tar.
 Tesseract is built from vcpkg for x64-windows-static, under Apache-2.0.
 See tesseract/licenses for Tesseract and linked-library license texts.
 The exact build inputs are in the same Release under Tesseract-Windows-Build-Sources.tar.gz.
-English and Simplified Chinese trained data are from tesseract-ocr/tessdata_fast, under Apache-2.0.
+English, Simplified Chinese, and orientation detection data are from tesseract-ocr/tessdata_fast, under Apache-2.0.
 
 LibreOffice 26.8.3.1 is from The Document Foundation's original Windows MSI.
 See libreoffice/LICENSE.html and the upstream notices in the LibreOffice directory.

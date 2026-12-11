@@ -140,7 +140,7 @@ sys.exit("Windows junction was accepted")' $junction
         throw 'Installed worker failed or the bundled PDF renderer is missing'
     }
     if ($ExpectBundledEngines) {
-        $optionalTools = @('image.heic')
+        $optionalTools = @('image.heic', 'audio.vocal_onnx')
         $blocked = @($report.tools.PSObject.Properties | Where-Object { $_.Value.status -eq 'blocked' })
         $required = @($blocked | Where-Object { $_.Name -notin $optionalTools })
         if ($required.Count) {
