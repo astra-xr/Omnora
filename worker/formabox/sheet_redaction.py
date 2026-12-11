@@ -12,6 +12,39 @@ from .advanced_documents import SENSITIVE_NUMBERS
 from .core import truth
 
 
+def _redact_text(value, patterns, literals):
+    # All matches use the original text. One endpoint per start bounds
+    # memory by the cell length even when many short terms overlap.
+    ends = [0] * len(value)
+    for pattern in patterns:
+        for match in pattern.finditer(value):
+            start, end = match.span()
+            if end > start:
+                ends[start] = max(ends[start], end)
+    for term in literals:
+        start = value.find(term)
+        while start != -1:
+            ends[start] = max(ends[start], start + len(term))
+            start = value.find(term, start + 1)
+    spans = []
+    for start, end in enumerate(ends):
+        if not end:
+            continue
+        if spans and start < spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+        else:
+            spans.append((start, end))
+    if not spans:
+        return value
+    chunks = []
+    previous_end = 0
+    for start, end in spans:
+        chunks.extend((value[previous_end:start], '████'))
+        previous_end = end
+    chunks.append(value[previous_end:])
+    return ''.join(chunks)
+
+
 @tool('privacy.xlsx_text', '隐私', 'XLSX 单表正文脱敏', [
     param('worksheet', '工作表完整名称', ''),
     param('columns', '列字母，用逗号分隔，例如 A,C,AA', ''),
@@ -36,9 +69,7 @@ def redact_workbook_text(ctx, inputs, params):
     if len(literals) > 40:
         raise ValueError('最多输入 40 个遮盖词')
     patterns = [pattern for _, pattern in SENSITIVE_NUMBERS] if truth(params['numbers']) else []
-    if literals:
-        patterns.append(re.compile('|'.join(map(re.escape, literals))))
-    if not patterns:
+    if not patterns and not literals:
         raise ValueError('请填写遮盖词或启用号码匹配')
     from zipfile import ZipFile
     with path.open('rb') as stream:
@@ -82,9 +113,7 @@ def redact_workbook_text(ctx, inputs, params):
                     continue
                 if not isinstance(value, str) or cell.data_type in {'e', 'f'}:
                     continue
-                replacement = value
-                for pattern in patterns:
-                    replacement = pattern.sub('████', replacement)
+                replacement = _redact_text(value, patterns, literals)
                 if value == replacement:
                     continue
                 changes += 1

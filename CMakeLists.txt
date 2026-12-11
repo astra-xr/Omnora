@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 3.0.3 LANGUAGES CXX)
+project(Omnora VERSION 3.0.4 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -57,6 +57,8 @@ if(WIN32)
 endif()
 qt_add_executable(Omnora WIN32
     desktop/main.cpp
+    desktop/desktopselftest.h desktop/desktopselftest_helpers.h
+    desktop/desktopselftest_ui.cpp desktop/desktopselftest_runtime.cpp desktop/desktopselftest_library.cpp
     desktop/controller.cpp desktop/controller.h
     desktop/clipboardinput.cpp
     desktop/committedoutput.cpp desktop/committedoutput.h
@@ -65,7 +67,18 @@ qt_add_executable(Omnora WIN32
     desktop/previewservice.cpp desktop/previewservice.h desktop/outputpath.h
     desktop/taskstore.cpp desktop/taskstore.h
     desktop/toolregistry.cpp desktop/toolregistry.h
-    desktop/workerprocess.cpp desktop/workerprocess.h)
+    desktop/workerprocess.cpp desktop/workerprocess.h
+    desktop/workflowsamples.cpp desktop/workflowsamples.h
+    desktop/taskhistoryreview.cpp desktop/taskhistoryreview.h desktop/reportexports.cpp desktop/reportexports.h
+    desktop/jobpreflight.cpp desktop/jobpreflight.h desktop/queuepolicy.cpp desktop/queuepolicy.h
+    desktop/taskreplydecoder.cpp desktop/taskreplydecoder.h
+    desktop/taskcompletion.cpp desktop/taskcompletion.h desktop/taskresultoutputs.cpp desktop/taskresultoutputs.h
+    desktop/taskworkerlifecycle.cpp desktop/taskworkerlifecycle.h)
+# The QML module also occupies a build directory named Omnora. On
+# platforms without an executable suffix, keep the binary beside it.
+if(NOT WIN32 AND NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set_target_properties(Omnora PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+endif()
 set(branding_dir "${CMAKE_CURRENT_SOURCE_DIR}/desktop/assets")
 qt_add_resources(Omnora "branding"
     PREFIX "/branding"
@@ -89,7 +102,7 @@ target_sources(Omnora PRIVATE desktop/extensionstore.cpp desktop/extensionstore.
 target_sources(Omnora PRIVATE desktop/flowschedule.cpp desktop/flowschedule.h)
 qt_add_resources(Omnora "flow_templates" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox"
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox/flow_templates.json")
-set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml CommandPalette.qml ToolSearch.js TaskList.qml AppearanceSettings.qml FileDrop.qml
+set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml CommandPalette.qml ToolSearch.js ToolNavigation.js TaskList.qml AppearanceSettings.qml FileDrop.qml
     GlowButton.qml PdfWorkbench.qml EngineSettings.qml TaskResults.qml TaskComparison.qml TaskHistory.qml RenamePreview.qml StudioPreview.qml
     Favorites.qml ImageWorkbench.qml ImageComparePane.qml PdfReader.qml PdfReadingPage.qml ToolWorkspace.qml MediaStudio.qml
     DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml LibraryReferenceCheck.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowPreview.qml FlowRules.qml
@@ -114,3 +127,9 @@ endif()
 qt_generate_deploy_qml_app_script(TARGET Omnora OUTPUT_SCRIPT deploy_script
     NO_UNSUPPORTED_PLATFORM_ERROR ${deploy_options})
 install(SCRIPT ${deploy_script})
+
+option(OMNORA_BUILD_TESTS "Build focused desktop regression tests (not installed)" OFF)
+if(OMNORA_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

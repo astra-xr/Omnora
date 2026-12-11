@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import "ToolNavigation.js" as ToolNavigation
 
 SurfaceDialog {
     id: pane
@@ -15,7 +16,8 @@ SurfaceDialog {
     property var parameters: ({})
     readonly property var operations: toolIds.map(id => controller.tools.find(tool => tool.id === id)).filter(Boolean)
     readonly property var selected: operations.length > 0 ? operations[operationList.currentIndex] : null
-    readonly property bool opensImagePrivacy: !!selected && selected.id === "image.privacy_clean"
+    readonly property bool opensImagePrivacy: !!selected &&
+        ToolNavigation.toolOperation(selected.id, parameters) === "imagePrivacy"
     readonly property bool admissible: opensImagePrivacy || (!!selected && paths.length >= selected.minimum &&
                                       (!selected.maximum || paths.length <= selected.maximum))
     anchors.centerIn: Overlay.overlay

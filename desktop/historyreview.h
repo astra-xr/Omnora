@@ -42,8 +42,7 @@ inline QVariantMap compare(const QVariantMap &before, const QVariantMap &after)
 
     const auto oldState = before.value("state").toString();
     const auto newState = after.value("state").toString();
-    QVariantMap result{{"beforeState", oldState}, {"afterState", newState},
-                       {"recovered", oldState == "失败" && newState == "完成"}};
+    QVariantMap result{{"beforeState", oldState}, {"afterState", newState}};
     Entries oldFiles, newFiles;
     const bool comparable = collect(before, oldFiles) && collect(after, newFiles);
     result.insert("comparable", comparable);

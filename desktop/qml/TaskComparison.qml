@@ -83,7 +83,7 @@ SurfaceDialog {
                 const result = pane.comparison
                 if (result.error) return result.error
                 if (!result.beforeState) return "请选择两条不同的已结束任务。"
-                const states = result.beforeState + " → " + result.afterState + (result.recovered ? "（失败后成功）" : "")
+                const states = result.beforeState + " → " + result.afterState
                 if (!result.comparable) return states + " · 产物记录不完整，仅比较任务状态。"
                 return states + "\n新增 " + result.added + " · 移除 " + result.removed + " · 大小变化 " + result.resized
                     + " · 类型变化 " + result.typeChanged + " · 大小未知 " + result.sizeUnknown

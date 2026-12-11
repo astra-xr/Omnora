@@ -1,5 +1,9 @@
 #include "controller.h"
-#include "historyreview.h"
+#include "queuepolicy.h"
+#include "taskcompletion.h"
+#include "taskworkerlifecycle.h"
+#include "reportexports.h"
+#include "taskhistoryreview.h"
 #include <QCryptographicHash>
 #include <QDate>
 #include "jobpreflight.h"
@@ -27,80 +31,12 @@
 #include <QSet>
 #include <QSaveFile>
 #include <QStyleHints>
-#include <QSysInfo>
-#include <QTemporaryFile>
 #include <QTimer>
 #include <QRegularExpression>
 #include <algorithm>
 #include <utility>
 
 namespace {
-QString writeNewJsonReport(const QFileInfo &target, const QByteArray &data, const QString &failure) {
- if (!target.isAbsolute() || target.suffix().compare("json", Qt::CaseInsensitive) != 0)
-  return QStringLiteral("请选择本地 JSON 文件位置");
- if (target.exists() || target.isSymLink() || target.isJunction())
-  return QStringLiteral("目标已存在，请选择新文件名");
- QTemporaryFile temporary(target.dir().filePath(".omnora-report-XXXXXX"));
- if (!temporary.open() || temporary.write(data) != data.size() || !temporary.flush() ||
-     !temporary.rename(target.absoluteFilePath()))
-  return failure;
- temporary.setAutoRemove(false);
- return {};
-}
-
-QByteArray libraryMaintenanceReport(const QVariantMap &snapshot, bool includePaths) {
- const auto mode = snapshot.value("mode").toString();
- const bool check = mode == "reference_check";
- const bool committed = mode == "relocation_commit";
- if (!check && !committed && mode != "relocation_preview") return {};
- const auto rows = snapshot.value("rows").toList();
- const auto selected = snapshot.value("selected").toStringList();
- const int checked = snapshot.value("checked").toInt();
- if (rows.size() > 200 || selected.size() > rows.size() ||
-     (check && (checked < rows.size() || checked > 200)) || (committed && selected.isEmpty()))
-  return {};
-
- static const QSet<QString> knownIssues{"missing", "denied", "changed", "unsafe", "unavailable", "remote"};
- QJsonArray entries;
- QJsonObject reasons;
- int eligible = 0;
- int chosen = 0;
- for (const auto &value : rows) {
-  const auto row = value.toMap();
-  const bool ready = !check && row.value("ready").toBool();
-  const bool picked = ready && selected.contains(row.value("assetId").toString());
-  eligible += ready;
-  chosen += picked;
-  QString outcome = check ? "issue" : "blocked";
-  if (ready) outcome = picked ? (committed ? "applied" : "selected") : "available";
-  QJsonObject entry{{"number", int(entries.size()) + 1}, {"outcome", outcome}};
-  if (!ready) {
-   auto issue = row.value("issue").toString();
-   if (!knownIssues.contains(issue))
-    issue = !check && !row.value("error").toString().isEmpty() ? "reference_conflict" : "other";
-   entry.insert("issue", issue);
-   reasons[issue] = reasons.value(issue).toInt() + 1;
-  }
-  if (includePaths) {
-   entry.insert("path", row.value("path").toString());
-   if (!check) entry.insert("candidate_path", row.value("replacement").toString());
-  }
-  entries.append(entry);
- }
- if (chosen != selected.size()) return {};
-
- const int count = int(entries.size());
- const QJsonObject counts = check ?
-     QJsonObject{{"checked", checked}, {"healthy", checked - count}, {"issues", count}} :
-     QJsonObject{{"candidates", count}, {"eligible", eligible}, {"blocked", count - eligible},
-                 {"selected", chosen}, {"applied", committed ? chosen : 0}};
- return QJsonDocument(QJsonObject{{"schema_version", 1}, {"report", mode},
-     {"application_version", QCoreApplication::applicationVersion()},
-     {"exported_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-     {"paths_included", includePaths}, {"counts", counts}, {"issue_counts", reasons}, {"entries", entries}})
-     .toJson(QJsonDocument::Indented);
-}
-
 bool canOpenResult(const QFileInfo &file) {
  const auto suffix = file.suffix().toLower();
  static const QStringList formats = {"pdf", "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif",
@@ -122,38 +58,7 @@ bool resumable(const QJsonObject &request)
  return request.value("workflow").isObject() || !batchSession(request).isEmpty();
 }
 
-QStringList diagnosticToolIds(const QJsonObject &request)
-{
- QStringList ids{request.value("tool").toString()};
- for (const auto &step : request.value("steps").toArray())
-  ids.append(step.toObject().value("tool").toString());
- for (const auto &node : request.value("workflow").toObject().value("nodes").toArray())
-  if (node.toObject().value("kind") == "tool") ids.append(node.toObject().value("tool").toString());
- ids.removeAll(QString{});
- ids.removeDuplicates();
- return ids;
-}
 
-QVariantMap diagnosticEvent(const QVariantMap &event)
-{
- static const QHash<QString, QString> phases{{"等待", "queued"}, {"运行中", "running"}, {"完成", "completed"},
-     {"失败", "failed"}, {"已取消", "cancelled"}, {"已中断", "interrupted"}, {"待人工确认", "approval_required"},
-     {"可继续", "resumable"}};
- static const QSet<QString> errorCodes{"unsupported_protocol", "invalid_request", "missing_dependency",
-     "engine_failed", "timeout", "file_not_found", "permission_denied", "file_conflict", "io_error",
-     "invalid_argument", "task_failed", "insufficient_space", "approval_required", "cancelled", "cancel_timeout",
-     "process_start_failed", "process_crashed", "protocol_error", "invalid_output", "process_exit_failed",
-     "interrupted", "temp_directory_failed"};
- QVariantMap result{{"phase", phases.value(event.value("state").toString(), "unknown")}};
- const auto code = event.value("errorCode").toString();
- if (!code.isEmpty()) result.insert("error_code", errorCodes.contains(code) ? code : QStringLiteral("unknown_error"));
- const auto attempt = event.value("attempt").toInt();
- if (attempt > 0) result.insert("attempt", attempt);
- const auto timestamp = event.value("timestamp").toLongLong();
- if (timestamp > 0)
-  result.insert("time_utc", QDateTime::fromMSecsSinceEpoch(timestamp, Qt::UTC).toString(Qt::ISODateWithMs));
- return result;
-}
 }
 
 Controller::Controller(const QString &taskDirectory, QObject *parent)
@@ -290,9 +195,7 @@ void Controller::attachWorker(WorkerSlot &slot)
 {
  connect(&slot.worker, &QProcess::started, this, [this, &slot] {
   update(slot.index, {{"state", "运行中"}, {"progress", -1.0}, {"message", "准备处理"}}, &slot.request, true);
-  auto workerRequest = slot.request;
-  workerRequest.remove("_presetUsageKey");
-  slot.worker.write(QJsonDocument(workerRequest).toJson(QJsonDocument::Compact));
+  slot.worker.write(TaskWorkerLifecycle::encodeRequest(slot.request));
   slot.worker.closeWriteChannel();
  });
  connect(&slot.worker, &QProcess::readyReadStandardOutput, this, [this, &slot] { readWorkerOutput(slot); });
@@ -300,7 +203,7 @@ void Controller::attachWorker(WorkerSlot &slot)
  connect(&slot.worker, &QProcess::finished, this,
          [this, &slot](int code, QProcess::ExitStatus status) { finalize(slot, code, status); });
  slot.progressTimer.setSingleShot(true);
- slot.progressTimer.setInterval(50);
+ slot.progressTimer.setInterval(TaskWorkerLifecycle::progressIntervalMs);
  connect(&slot.progressTimer, &QTimer::timeout, this, [this, &slot] {
   const auto progress = std::exchange(slot.pendingProgress, {});
   if (slot.index >= 0 && !progress.isEmpty())
@@ -439,21 +342,7 @@ QString Controller::writePresets(const QVariantList &presets) {
 
 QVariantMap Controller::compareTaskResults(const QString &before, const QString &after) const
 {
- if (before.isEmpty() || before == after)
-  return {{"error", QStringLiteral("请选择两条不同的任务记录")}};
- const auto lookup = [&](const QString &id) {
-  for (const auto &item : m_jobs) {
-   const auto job = item.toMap();
-   if (job.value("taskId").toString() == id) return job;
-  }
-  return QVariantMap{};
- };
- const auto first = lookup(before);
- const auto second = lookup(after);
- const QStringList eligible{"完成", "失败", "已取消", "已中断"};
- if (!eligible.contains(first.value("state").toString()) || !eligible.contains(second.value("state").toString()))
-  return {{"error", QStringLiteral("任务记录不可用，或尚未完成")}};
- return HistoryReview::compare(first, second);
+ return TaskHistoryReview::compareResults(m_jobs, before, after);
 }
 
 QVariantList Controller::resultItems(int index) const {
@@ -1147,66 +1036,10 @@ QString Controller::submitGraph(const QVariantMap &workflow, const QVariantList 
 
 QString Controller::submitGraphSample(const QVariantMap &workflow, const QVariantList &samples)
 {
- if (sampleWorkspaces.size() >= 16)
-  return QStringLiteral("本次会话最多保留 16 个试跑；请先保存所需结果，再退出万象或清空任务历史");
- if (samples.isEmpty() || samples.size() > 3)
-  return QStringLiteral("请单独选择 1–3 个样本文件");
- const auto nodes = workflow.value("nodes").toList();
- if (nodes.isEmpty() || nodes.size() > 32)
-  return QStringLiteral("没有可试跑的工作流节点");
- // Test execution intentionally has a narrower allowlist than normal runs.
- // None of these tools accepts external paths, invokes an engine or writes
- // back to its inputs. Approval nodes are passed to the normal job runner.
- const QHash<QString, QSet<QString>> safeParams{
-   {"file.hash", {"algorithm", "expected"}}, {"text.clean", {"dedup", "blank"}}, {"image.convert", {"format", "quality"}}};
- for (const auto &entry : nodes) {
-  const auto node = entry.toMap();
-  const auto kind = node.value("kind").toString();
-  if (kind == "filter" || kind == "approval") continue;
-  const auto tool = node.value("tool").toString();
-  const auto params = node.value("params").toMap();
-  if (kind != "tool" || !safeParams.contains(tool))
-   return QStringLiteral("样本试跑不支持此工具或节点：%1").arg(tool);
-  for (auto it = params.cbegin(); it != params.cend(); ++it) {
-   const auto text = it->toString();
-   static const QRegularExpression atom(QStringLiteral("^[A-Za-z0-9_-]{1,32}$"));
-   static const QRegularExpression digest(QStringLiteral("^[A-Fa-f0-9]{0,128}$"));
-   if (!safeParams.value(tool).contains(it.key()) || !(it.key() == "expected" ? digest : atom).match(text).hasMatch())
-    return QStringLiteral("样本试跑不支持此工具参数：%1").arg(it.key());
-  }
- }
- auto workspace = std::make_unique<QTemporaryDir>(QDir::temp().filePath(QStringLiteral("Omnora-workflow-sample-XXXXXX")));
- if (!workspace->isValid()) return QStringLiteral("无法创建隔离样本目录");
- QVariantList snapshots;
- QSet<QString> seen;
- constexpr auto maxBytes = 16 * 1024 * 1024;
- qint64 total = 0;
- for (const auto &item : samples) {
-  const auto path = QDir::fromNativeSeparators(item.toString());
-  const QFileInfo source(path);
-  const auto key = normalizedTaskPathKey(path);
-  if (!source.isAbsolute() || !source.isFile() || source.isSymLink() || source.isJunction() ||
-      source.fileName().isEmpty() || path.startsWith("//") || key != normalizedTaskPathKey(source.canonicalFilePath()) ||
-      seen.contains(key) || source.size() > maxBytes || total + source.size() > 2 * maxBytes)
-   return QStringLiteral("样本必须是不同的本地普通文件；每个最多 16 MiB，合计最多 32 MiB");
-  seen.insert(key);
-  const auto folder = workspace->filePath(QString::number(snapshots.size()));
-  if (!QDir().mkpath(folder)) return QStringLiteral("无法创建样本副本");
-  const auto target = QDir(folder).filePath(source.fileName());
-  QFile input(path), copy(target);
-  if (!input.open(QIODevice::ReadOnly) || !copy.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-   return QStringLiteral("无法创建样本副本");
-  const auto data = input.read(maxBytes + 1);
-  if (input.error() != QFileDevice::NoError || data.size() > maxBytes || total + data.size() > 2 * maxBytes ||
-      copy.write(data) != data.size() || !copy.flush())
-   return QStringLiteral("无法完整复制样本文件或超出大小限制");
-  total += data.size();
-  snapshots.append(target);
- }
- const auto error = submitGraphJob(workflow, snapshots, workspace->filePath("output"), {},
-                                   QStringLiteral("工作流样本试跑"));
- if (error.isEmpty()) sampleWorkspaces.push_back(std::move(workspace));
- return error;
+ return workflowSamples.prepareAndSubmit(workflow, samples,
+     [this, &workflow](const QVariantList &snapshots, const QString &output) {
+      return submitGraphJob(workflow, snapshots, output, {}, QStringLiteral("工作流样本试跑"));
+     });
 }
 
 
@@ -1516,7 +1349,7 @@ void Controller::enqueue(QJsonObject json, QString title, int existing, const QS
  addTaskDisplayDetails(row, json);
  const auto presetKey = json.value("_presetUsageKey").toString();
  if (!presetKey.isEmpty()) row.insert("presetUsageKey", presetKey);
- auto tools = diagnosticToolIds(json);
+ auto tools = TaskHistoryReview::diagnosticToolIds(json);
  tools.removeIf([this](const auto &id) { return toolRegistry.find(id).isEmpty(); });
  row.insert("diagnosticTools", tools);
  row.insert("diagnosticVersion", QCoreApplication::applicationVersion());
@@ -1558,24 +1391,24 @@ void Controller::update(int index, QVariantMap values, const QJsonObject *reques
  m_jobs[index] = row;
  emit jobsChanged();
 }
-static bool heavyRequest(const QJsonObject &request)
+QueuePolicy::Capacity Controller::queueCapacity() const
 {
- const auto tool = request.value("tool").toString();
- return tool != "file.hash" && tool != "file.identify" && tool != "text.clean" && tool != "text.stats";
+ QueuePolicy::Capacity result{static_cast<qsizetype>(workers.size()), 0, false};
+ for (const auto &slot : workers)
+  if (slot.index >= 0) {
+   ++result.running;
+   result.exclusiveRunning |= slot.heavy;
+  }
+ return result;
 }
 
 void Controller::updateQueueReasons()
 {
- const auto running = std::count_if(workers.cbegin(), workers.cend(), [](const auto &slot) { return slot.index >= 0; });
- const bool heavyRunning = std::any_of(workers.cbegin(), workers.cend(), [](const auto &slot) { return slot.index >= 0 && slot.heavy; });
+ const auto capacity = queueCapacity();
  bool hasPrior = false;
  for (const auto &request : pending) {
-  const auto reason = request.paused ? QStringLiteral("已暂停排队")
-     : hasPrior ? QStringLiteral("等待队列中的前序任务")
-     : heavyRunning ? QStringLiteral("等待独占任务完成")
-     : running && heavyRequest(request.json) ? QStringLiteral("此任务需独占资源，等待运行中的任务完成")
-     : running == static_cast<qsizetype>(workers.size()) ? QStringLiteral("并行工作位已满")
-     : QStringLiteral("等待启动");
+  const auto reason = QueuePolicy::reasonText(QueuePolicy::waitingReason(
+      capacity, request.paused, hasPrior, QueuePolicy::requiresExclusive(request.json)));
   if (!request.paused) hasPrior = true;
   if (m_jobs.at(request.index).toMap().value("message").toString() != reason)
    update(request.index, {{"message", reason}});
@@ -1587,14 +1420,12 @@ void Controller::startNext()
  for (auto &slot : workers) {
   if (slot.index >= 0)
    continue;
-  const auto next = std::find_if(pending.cbegin(), pending.cend(), [](const auto &request) { return !request.paused; });
+  const auto next = QueuePolicy::next(pending.cbegin(), pending.cend(), queueCapacity(),
+      [](const Request &item) { return item.paused; },
+      [](const Request &item) -> const QJsonObject & { return item.json; });
   if (next == pending.cend())
    break;
-  const bool heavy = heavyRequest(next->json);
-  const bool reserved = std::any_of(workers.cbegin(), workers.cend(), [heavy](const auto &item) {
-   return item.index >= 0 && (heavy || item.heavy);
-  });
-  if (reserved) break;
+  const bool heavy = QueuePolicy::requiresExclusive(next->json);
   startJob(slot, pending.takeAt(next - pending.cbegin()), heavy);
   if (heavy) break;
  }
@@ -1606,175 +1437,59 @@ void Controller::startJob(WorkerSlot &slot, Request request, bool heavy)
  slot.index = request.index;
  slot.heavy = heavy;
  slot.request = std::move(request.json);
- slot.outcome = {};
+ slot.reply = {};
  slot.cancelTimedOut = false;
- slot.protocolError.clear();
- slot.buffer.clear();
  slot.temp = std::make_unique<QTemporaryDir>();
  if (!slot.temp->isValid()) {
   finishJob(slot, {{"state", "失败"}, {"message", "无法建立临时目录"}, {"errorCode", "temp_directory_failed"}});
   return;
  }
- slot.request.insert("cancel", slot.temp->filePath("cancel"));
- slot.request.insert(WorkerProtocol::versionField, WorkerProtocol::version);
+ TaskWorkerLifecycle::addWireFields(slot.request, slot.temp->path());
  configure(slot.worker);
- slot.worker.setArguments({"-B", "-m", "formabox", "run", "--request", "-"});
+ slot.worker.setArguments(TaskWorkerLifecycle::arguments());
  slot.worker.startManaged();
 }
 
 void Controller::readWorkerOutput(WorkerSlot &slot, bool finished) {
  const auto chunk = slot.worker.readAllStandardOutput();
- if (slot.index < 0 || !slot.protocolError.isEmpty()) return;
- slot.buffer += chunk;
- qsizetype start = 0;
- for (auto newline = slot.buffer.indexOf('\n'); newline >= 0; newline = slot.buffer.indexOf('\n', start)) {
-  if (newline - start > WorkerProtocol::replyLimit) {
-   slot.protocolError = QStringLiteral("工作进程消息超过 16 MiB");
-   break;
-  }
-  processLine(slot, slot.buffer.mid(start, newline - start));
-  start = newline + 1;
-  if (!slot.protocolError.isEmpty()) break;
- }
- slot.buffer.remove(0, start);
- if (slot.buffer.size() > WorkerProtocol::replyLimit)
-  slot.protocolError = QStringLiteral("工作进程消息超过 16 MiB");
- if (!slot.protocolError.isEmpty()) {
-  slot.buffer.clear();
-  if (!finished) slot.worker.killTree();
- } else if (finished) {
-  processLine(slot, std::exchange(slot.buffer, {}));
- }
-}
-void Controller::processLine(WorkerSlot &slot, QByteArray line){
- if(slot.index<0||!slot.protocolError.isEmpty()||line.trimmed().isEmpty())return;
- const auto document=QJsonDocument::fromJson(line);
- if(!document.isObject()||!slot.outcome.isEmpty()){
-  slot.protocolError=QStringLiteral("工作进程返回了无效的协议消息");
-  return;
- }
- const auto object=document.object();
- if(!WorkerProtocol::supportsVersion(object)){
-  slot.protocolError=QStringLiteral("工作进程协议版本不兼容");
-  return;
- }
- const auto event=object.value("event").toString();
- if(event=="progress"){
-  if (slot.cancelDeadline.isActive())
-   return;
-  const auto total=object.value("total").toDouble();
-  const auto progress=total>0?std::clamp(object.value("current").toDouble()/total,0.0,0.99):-1.0;
-  slot.pendingProgress = {{"progress", progress}, {"message", object.value("message").toString()}};
+ if (slot.index < 0 || !slot.reply.error().isEmpty()) return;
+ slot.reply.read(chunk, finished, slot.request.contains("workflow"), [&slot](double fraction, const QString &message) {
+  if (slot.cancelDeadline.isActive()) return;
+  slot.pendingProgress = {{"progress", fraction}, {"message", message}};
   if (!slot.progressTimer.isActive())
    slot.progressTimer.start();
- }else if(event=="result"||(event=="approval_required"&&slot.request.contains("workflow"))||((event=="error"||event=="cancelled")&&
-          (!object.contains(WorkerProtocol::versionField)||!object.value("error_code").toString().isEmpty()))){
-  slot.outcome=object;
- }else{
-  slot.protocolError=QStringLiteral("工作进程返回了无效的协议消息");
- }
+ });
+ if (!slot.reply.error().isEmpty() && !finished) slot.worker.killTree();
 }
-void Controller::finalize(WorkerSlot &slot, int code,QProcess::ExitStatus exitStatus){
- if(slot.index<0)return;
+void Controller::finalize(WorkerSlot &slot, int code, QProcess::ExitStatus exitStatus)
+{
+ if (slot.index < 0) return;
  readWorkerOutput(slot, true);
- const auto event=slot.outcome.value("event").toString();
- if (!slot.protocolError.isEmpty() || exitStatus != QProcess::NormalExit || code != 0 || event != "result") {
-  const auto receipt = CommittedOutput::read(m_jobs.at(slot.index).toMap());
-  if (receipt) {
-   finishJob(slot, receipt.recoveredState());
-   return;
-  }
- }
- if(slot.cancelTimedOut){
-  finishJob(slot, {{"state","已取消"},{"message","取消等待超时，已终止工作进程"},{"errorCode","cancel_timeout"}});
-  return;
- }
- if(!slot.protocolError.isEmpty()){
-  finishJob(slot, {{"state","失败"},{"message",slot.protocolError},{"errorCode","protocol_error"}});
-  return;
- }
- if(exitStatus==QProcess::CrashExit){
-  finishJob(slot, {{"state","失败"},{"message",QStringLiteral("工作进程崩溃（退出码 %1）").arg(code)},
-             {"errorCode","process_crashed"}});
-  return;
- }
- if(exitStatus==QProcess::NormalExit){
-  if(event=="result"&&code==0){
-   const QFileInfo directory(slot.outcome.value("directory").toString());
-   auto requestedPath = QDir::fromNativeSeparators(slot.request.value("output").toString());
-   if (requestedPath == "~" || requestedPath.startsWith("~/"))
-    requestedPath.replace(0, 1, QDir::homePath());
-   const QFileInfo requestedOutput(QDir(requestedPath).absolutePath());
-   const auto files=slot.outcome.value("files").toArray();
-   bool valid=directory.isDir()&&isTaskOutput(requestedOutput,directory)&&!files.isEmpty();
-   const auto details = slot.outcome.value("details").toArray();
-   QVariantList outputs;
-   for (qsizetype index = 0; valid && index < files.size(); ++index) {
-    const QFileInfo file(files.at(index).toString());
-    valid = isTaskOutput(directory, file);
-    if (valid)
-     outputs.append(taskOutputRow(file, index < details.size() ? details.at(index).toObject().toVariantMap() : QVariantMap{}));
-   }
-   if(valid){
-    auto message = QStringLiteral("输出 %1 项").arg(files.size());
-    for (const auto &output : outputs) {
-     const auto item = output.toMap();
-     if (item.contains("imagePrivacy")) {
-      const auto counts = item.value("imagePrivacy").toMap();
-      message = QStringLiteral("清理成功 %1 · 部分成功 %2 · 失败 %3 · 跳过 %4")
-          .arg(counts.value("success").toInt()).arg(counts.value("partial").toInt())
-          .arg(counts.value("failed").toInt()).arg(counts.value("skipped").toInt());
-      break;
-     }
-     if (item.contains("scanSucceeded")) {
-      message = QStringLiteral("已入库 %1 份 · %2 份待重试")
-          .arg(item.value("scanSucceeded").toInt()).arg(item.value("scanFailures").toList().size());
-      break;
-     }
-    }
-    finishJob(slot, {{"state","完成"},{"progress",1.0},{"directory",directory.absoluteFilePath()},
-               {"message",message},{"outputs",outputs}});
-    return;
-   }
-   finishJob(slot, {{"state","失败"},{"message","工作进程返回的结果文件无效"},{"errorCode","invalid_output"}});
-   return;
-  }
-  if(event=="approval_required"&&code==4){
-   finishJob(slot, {{"state",QStringLiteral("待人工确认")},{"message",slot.outcome.value("message").toString()},
-              {"errorCode","approval_required"}});
-   return;
-  }
-  if (event == "cancelled" && code == 2 && slot.request.value("tool") == "folder.batch" &&
-      slot.outcome.value("error_code") == "batch_paused") {
-   finishJob(slot, {{"state", "可继续"}, {"message", slot.outcome.value("message").toString()},
-                    {"errorCode", "batch_paused"}});
-   return;
-  }
-  if((event=="error"&&code==1)||(event=="cancelled"&&code==2)){
-   finishJob(slot, {{"state",event=="error"?"失败":"已取消"},{"message",slot.outcome.value("message").toString()},
-              {"errorCode",slot.outcome.value("error_code").toString(event=="error"?"task_failed":"cancelled")}});
-   return;
-  }
- }
- finishJob(slot, {{"state","失败"},{"message",QStringLiteral("工作进程异常退出 (%1)").arg(code)},{"errorCode","process_exit_failed"}});
+ const auto values = TaskCompletion::resolve(slot.request, slot.reply.outcome(), slot.reply.error(),
+     code, exitStatus, slot.cancelTimedOut, [this, &slot]() -> QVariantMap {
+      const auto receipt = CommittedOutput::read(m_jobs.at(slot.index).toMap());
+      return receipt ? receipt.recoveredState() : QVariantMap{};
+     });
+ finishJob(slot, values);
 }
 void Controller::finishJob(WorkerSlot &slot, QVariantMap values){
  slot.cancelDeadline.stop();
  slot.progressTimer.stop();
  slot.pendingProgress.clear();
  auto request = std::exchange(slot.request, {});
- request.remove("cancel");
- request.remove("workflow_approval");
+ TaskWorkerLifecycle::removeTransientFields(request);
  const bool canResume = resumable(request);
  values.insert("pauseRequested", false);
  const auto state = values.value("state").toString();
- if (state == QStringLiteral("待人工确认")) {
+ const auto retention = TaskCompletion::retention(state, request.value("tool").toString(),
+                                                  canResume, TaskStore::hasPassword(request));
+ if (retention == TaskCompletion::Retention::Approval) {
   retryRequests.insert(slot.index, request);
- } else if (state == QStringLiteral("完成") && request.value("tool") == "pdf.scan_quality") {
+ } else if (retention == TaskCompletion::Retention::ScanSource) {
   // Keep the source reference for page review without enabling task retry.
   const auto inputs = request.value("inputs").toArray();
   if (inputs.size() == 1) scanQualitySources.insert(slot.index, inputs.first().toString());
- } else if (!TaskStore::hasPassword(request) && (state == "失败" || (canResume && (state == "已取消" || state == "可继续")))) {
+ } else if (retention == TaskCompletion::Retention::Retry) {
   retryRequests.insert(slot.index, request);
   values.insert("canRetry",true);
   values.insert("canResume", canResume);
@@ -1789,16 +1504,16 @@ void Controller::cancel(int index) {
  const auto found = std::find_if(workers.begin(), workers.end(), [index](const auto &slot) { return slot.index == index; });
  if (found != workers.end() && found->temp) {
   auto &slot = *found;
-  if (!slot.outcome.isEmpty() || slot.cancelDeadline.isActive()) return;
-  QFile flag(slot.temp->filePath("cancel"));
-  if (flag.open(QIODevice::WriteOnly)) {
-   flag.close();
+  using namespace TaskWorkerLifecycle;
+  if (!canSignal(Intent::Cancel, {}, true, !slot.reply.outcome().isEmpty(), slot.cancelDeadline.isActive())) return;
+  const auto failure = writeMarker(Intent::Cancel, slot.temp->path());
+  if (failure.isEmpty()) {
    slot.progressTimer.stop();
    slot.pendingProgress.clear();
-   slot.cancelDeadline.start(5000);
+   slot.cancelDeadline.start(cancelGraceMs);
    update(index, {{"message", "已请求取消，等待安全退出"}});
   } else {
-   setStatus(QStringLiteral("无法请求取消：") + flag.errorString());
+   setStatus(QStringLiteral("无法请求取消：") + failure);
   }
   return;
  }
@@ -1820,14 +1535,14 @@ void Controller::cancel(int index) {
 void Controller::pauseRunningBatch(int index)
 {
  const auto found = std::find_if(workers.begin(), workers.end(), [index](const auto &slot) { return slot.index == index; });
- if (found == workers.end() || !found->temp || found->request.value("tool") != "folder.batch" ||
-     !found->outcome.isEmpty() || found->cancelDeadline.isActive()) return;
- QFile flag(found->temp->filePath("cancel.pause"));
- if (!flag.open(QIODevice::WriteOnly)) {
-  setStatus(QStringLiteral("无法请求批处理暂停：") + flag.errorString());
+ using namespace TaskWorkerLifecycle;
+ if (found == workers.end() || !canSignal(Intent::PauseBatch, found->request.value("tool").toString(),
+     bool(found->temp), !found->reply.outcome().isEmpty(), found->cancelDeadline.isActive())) return;
+ const auto failure = writeMarker(Intent::PauseBatch, found->temp->path());
+ if (!failure.isEmpty()) {
+  setStatus(QStringLiteral("无法请求批处理暂停：") + failure);
   return;
  }
- flag.close();
  update(index, {{"pauseRequested", true}, {"message", "当前文件处理完后暂停"}});
 }
 
@@ -1921,96 +1636,21 @@ QVariantList Controller::taskEvents(const QString &taskId) {
 }
 
 QString Controller::taskDiagnostic(const QString &taskId) {
- static const QRegularExpression idPattern("^[0-9a-f]{32}$");
- if (!idPattern.match(taskId).hasMatch()) return {};
- const auto job = std::find_if(m_jobs.cbegin(), m_jobs.cend(), [&](const auto &item) {
-  return item.toMap().value("taskId").toString() == taskId;
- });
- if (job == m_jobs.cend()) return {};
- const auto row = job->toMap();
- auto task = diagnosticEvent(row);
- const auto phase = task.value("phase").toString();
- if (phase != "failed" && phase != "interrupted" && phase != "cancelled") return {};
- const auto records = taskEvents(taskId);
- QVariantList events;
- for (const auto &record : records.mid(0, 100)) events.prepend(diagnosticEvent(record.toMap()));
- task.insert("id", taskId);
- task.insert("events", events);
- task.insert("events_truncated", records.size() > 100);
-
- static const QRegularExpression versionPattern("^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$");
- const auto taskVersion = row.value("diagnosticVersion").toString();
- if (versionPattern.match(taskVersion).hasMatch()) task.insert("application_version", taskVersion);
- auto requested = row.value("diagnosticTools").toStringList();
- if (requested.isEmpty()) {
-  requested = diagnosticToolIds(retryRequests.value(job - m_jobs.cbegin()));
-  if (requested.isEmpty()) requested.append(row.value("toolId").toString());
- }
- static const QSet<QString> supportedEngines{"ffmpeg", "tesseract", "LibreOffice", "whisper-cli", "OpenCV", "pillow-heif"};
- QVariantMap engines;
- QStringList tools;
- for (const auto &id : requested) {
-  const auto spec = toolRegistry.find(id);
-  if (spec.isEmpty() || tools.contains(id)) continue;
-  tools.append(id);
-  const auto missing = spec.value("missing_engines").toStringList();
-  for (const auto &engine : spec.value("engines").toStringList()) {
-   if (supportedEngines.contains(engine))
-    engines.insert(engine, !spec.contains("missing_engines") ? "unknown" : missing.contains(engine) ? "missing" : "available");
-  }
- }
- task.insert("tools", tools);
- // Export structured fields only. Error and node text can contain arbitrary user data.
- const QVariantMap report{{"schema_version", 1}, {"application_version", QCoreApplication::applicationVersion()},
-     {"worker_protocol_version", WorkerProtocol::version}, {"system", QSysInfo::kernelType()},
-     {"system_version", QSysInfo::kernelVersion()}, {"architecture", QSysInfo::currentCpuArchitecture()},
-     {"engine_configuration", hasBundledEngines() ? "bundled" : "development"},
-     {"catalogue_engine_availability_at_export", engines}, {"task", task}};
- return QString::fromUtf8(QJsonDocument::fromVariant(report).toJson(QJsonDocument::Indented));
+ return TaskHistoryReview::diagnostic(m_jobs, taskId,
+     [this](const QString &id) { return taskStore.events(id); },
+     [this](const QString &id) { return toolRegistry.find(id); },
+     [this](qsizetype index) { return retryRequests.value(int(index)); }, hasBundledEngines());
 }
 
 QVariantMap Controller::jobPreflight(const QStringList &toolIds, const QVariantList &inputs, const QString &output) const
 {
- auto result = inspectJobDestination(inputs, output);
- QStringList missing;
- bool unknown = toolIds.isEmpty();
- for (const auto &id : toolIds.first(std::min<qsizetype>(toolIds.size(), 64))) {
-  const auto spec = toolRegistry.find(id);
-  if (spec.isEmpty() || (!spec.value("engines").toStringList().isEmpty() && !spec.contains("missing_engines")))
-   unknown = true;
-  missing += spec.value("missing_engines").toStringList();
- }
- missing.removeDuplicates();
- result["missingEngines"] = missing;
- result["enginesKnown"] = !unknown && toolIds.size() <= 64;
- if (!missing.isEmpty() && !result.contains("error"))
-  result["error"] = QStringLiteral("缺少引擎：") + missing.join(QStringLiteral("、"));
- return result;
+ return inspectJobPreflight(toolIds, inputs, output, [this](const QString &id) { return toolRegistry.find(id); });
 }
 
 QString Controller::taskDiagnosticBatch(const QStringList &taskIds)
 {
- if (taskIds.isEmpty() || taskIds.size() > 50) return {};
- static const QRegularExpression taskIdFormat("^[0-9a-f]{32}$");
- QSet<QString> seen;
- QVariantList tasks;
- for (const auto &id : taskIds) {
-  if (!taskIdFormat.match(id).hasMatch() || seen.contains(id)) return {};
-  const auto job = std::find_if(m_jobs.cbegin(), m_jobs.cend(), [&](const auto &value) {
-   return value.toMap().value("taskId").toString() == id;
-  });
-  if (job == m_jobs.cend()) return {}; // Never silently omit a selected task.
-  seen.insert(id);
-  const auto phase = diagnosticEvent(job->toMap()).value("phase");
-  QVariantList phases;
-  const auto history = taskEvents(id);
-  const auto count = std::min<qsizetype>(history.size(), 100);
-  for (qsizetype i = 0; i < count; ++i)
-   phases.prepend(diagnosticEvent(history.at(i).toMap()).value("phase"));
-  tasks.append(QVariantMap{{"id", id}, {"phase", phase}, {"events", phases}, {"events_truncated", history.size() > count}});
- }
- const QVariantMap report{{"schema_version", 1}, {"report", "selected_task_diagnostics"}, {"tasks", tasks}};
- return QString::fromUtf8(QJsonDocument::fromVariant(report).toJson(QJsonDocument::Indented));
+ return TaskHistoryReview::diagnosticBatch(m_jobs, taskIds,
+     [this](const QString &id) { return taskStore.events(id); });
 }
 
 QString Controller::exportTaskDiagnosticBatch(const QStringList &taskIds, const QUrl &destination)
@@ -2019,26 +1659,26 @@ QString Controller::exportTaskDiagnosticBatch(const QStringList &taskIds, const 
  if (report.isEmpty()) return QStringLiteral("所选任务已变化，或没有选择有效任务（最多 50 项）");
  const auto path = localPath(destination);
  if (comparableTaskPath(path).startsWith("//")) return QStringLiteral("请选择本地 JSON 文件位置");
- return writeNewJsonReport(QFileInfo(path), report.toUtf8(),
+ return ReportExports::writeNewJsonReport(QFileInfo(path), report.toUtf8(),
      QStringLiteral("无法保存所选任务诊断，请检查权限或选择新文件名"));
 }
 
 QString Controller::exportTaskDiagnostic(const QString &taskId, const QUrl &destination) {
  const auto report = taskDiagnostic(taskId).toUtf8();
  if (report.isEmpty()) return QStringLiteral("当前任务没有可导出的诊断");
- return writeNewJsonReport(QFileInfo(localPath(destination)), report,
+ return ReportExports::writeNewJsonReport(QFileInfo(localPath(destination)), report,
      QStringLiteral("无法保存任务诊断，请检查权限或选择新文件名"));
 }
 
 QString Controller::exportLibraryMaintenanceReport(const QVariantMap &snapshot, const QUrl &destination,
                                                     bool includePaths) const {
- const auto report = libraryMaintenanceReport(snapshot, includePaths);
+ const auto report = ReportExports::libraryMaintenanceReport(snapshot, includePaths);
  if (report.isEmpty()) return QStringLiteral("当前没有可保存的报告");
  if (report.size() > 16 * 1024 * 1024) return QStringLiteral("报告过大，请保存不含路径的摘要");
  const auto path = localPath(destination);
  if (comparableTaskPath(path).startsWith("//"))
   return QStringLiteral("请选择本地 JSON 文件位置");
- return writeNewJsonReport(QFileInfo(path), report,
+ return ReportExports::writeNewJsonReport(QFileInfo(path), report,
      QStringLiteral("无法保存资料库报告，请检查权限或选择新文件名"));
 }
 void Controller::clearHistory(){
@@ -2056,6 +1696,6 @@ void Controller::clearHistory(){
  m_jobs.clear();
  retryRequests.clear();
  scanQualitySources.clear();
- sampleWorkspaces.clear();
+ workflowSamples.clear();
  emit jobsChanged();
 }

@@ -122,6 +122,7 @@ sys.exit("Windows junction was accepted")' $junction
     if ($LASTEXITCODE) { throw 'Unable to generate quick PDF inputs' }
     Invoke-CheckedProcess $quickPdf ('--verify-quick "{0}" "{1}"' -f $quickPdfs[0], $quickPdfs[1])
     Invoke-CheckedProcess (Join-Path $target 'Omnora.exe') '--verify-queue'
+    Invoke-CheckedProcess (Join-Path $target 'Omnora.exe') '--verify-recovery'
     if ($ExpectBundledEngines) {
         $document = Join-Path $testRoot '快捷测试 文档.rtf'
         Set-Content -LiteralPath $document -Encoding ascii -Value '{\rtf1\ansi FormaBox quick Office test}'

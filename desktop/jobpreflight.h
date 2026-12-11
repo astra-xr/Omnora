@@ -4,6 +4,7 @@
 #include <QStorageInfo>
 #include <QVariant>
 #include <limits>
+#include <functional>
 
 // Metadata-only inspection. This is not an entitlement or a disk-space guarantee.
 inline QVariantMap inspectJobDestination(const QVariantList &inputs, QString output)
@@ -67,3 +68,7 @@ inline QVariantMap inspectJobDestination(const QVariantList &inputs, QString out
     }
     return result;
 }
+
+// Merge the live tool catalog's engine evidence into destination preflight.
+QVariantMap inspectJobPreflight(const QStringList &toolIds, const QVariantList &inputs, const QString &output,
+                                const std::function<QVariantMap(const QString &)> &findTool);

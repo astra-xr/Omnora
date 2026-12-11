@@ -5,6 +5,7 @@ import QtQuick.Dialogs
 import QtQuick.Shapes
 import QtCore
 import "ToolSearch.js" as ToolSearch
+import "ToolNavigation.js" as ToolNavigation
 
 ApplicationWindow {
     id: root
@@ -60,17 +61,7 @@ ApplicationWindow {
     ]
     readonly property var featuredTools: backend.hasFavoriteOrder ? backend.favorites : defaultFavorites
     readonly property var recentToolIds: Array.from(new Set(backend.jobs.slice().reverse().map(job => job.toolId).filter(Boolean)))
-    readonly property var workspaceCommands: {
-        const items = [
-            {id: "image", label: "图片工作台", glyph: "image"},
-            {id: "reader", label: "PDF 阅读与批注", glyph: "file"},
-            {id: "pages", label: "PDF 页面工作台", glyph: "file"}
-        ]
-        for (const id of Object.keys(workspaces))
-            items.push({id, label: workspaces[id].name, glyph: iconFor(workspaces[id].tools[0])})
-        items.push({id: "projects", label: "本地项目管理", glyph: "folder"})
-        return items.map(item => Object.assign(item, {category: "工作台", kind: "workspace"}))
-    }
+    readonly property var workspaceCommands: ToolNavigation.workspaceCommands()
     readonly property var commands: workspaceCommands.concat([
         {id: "tasks", label: "任务中心", category: "操作", glyph: "tasks", kind: "navigation"},
         {id: "flow", label: "文件自动化工作流", category: "操作", glyph: "grid", kind: "navigation"},
@@ -83,41 +74,15 @@ ApplicationWindow {
     ], backend.tools.map(tool => ({
         id: tool.id, label: tool.label, category: tool.category, glyph: iconFor(tool.id), kind: "tool", tool
     })))
-    readonly property var previewTools: ["image.id_photo", "image.region_ocr", "pdf.redact", "pdf.clean_scan",
-                                        "pdf.table_xlsx", "video.timeline", "audio.silence", "file.archive", "folder.batch",
-                                        "audio.timeline", "subtitle.edit", "doc.markdown", "doc.epub",
-                                        "file.dedupe_collection", "file.inspect_asset", "privacy.assist",
-                                        "file.index_search", "file.organize", "file.compare_versions"]
-    readonly property var workspaces: ({
-        pdf: {name: "PDF 转换与 OCR", tools: ["pdf.docx", "pdf.scan_library", "pdf.table_xlsx", "pdf.ocr", "pdf.ocr_layout", "pdf.clean_scan",
-            "pdf.visual_docx", "pdf.text_compare", "pdf.compare", "pdf.render", "pdf.text", "pdf.from_images"]},
-        video: {name: "视频工作台", tools: ["video.timeline", "video.convert", "video.target_size", "video.trim",
-            "video.frames", "video.contact_sheet", "video.gif", "video.remux", "subtitle.extract", "subtitle.embed",
-            "subtitle.image_ocr"]},
-        audio: {name: "音频与字幕", tools: ["audio.timeline", "subtitle.edit", "audio.transcribe",
-            "audio.silence", "audio.convert", "audio.volume", "audio.denoise", "audio.concat", "audio.split",
-            "audio.mix", "audio.tags", "audio.center_cut",
-            "subtitle.extract", "subtitle.embed", "subtitle.convert", "subtitle.shift"]},
-        documents: {name: "文档工作台", tools: ["doc.markdown", "doc.pdf", "doc.office_convert", "doc.epub",
-            "doc.sheet_to_word", "doc.epub_pdf",
-            "doc.template", "text.encoding", "text.diff", "text.clean"]},
-        data: {name: "数据与开发者工具", tools: ["data.convert", "data.table", "text.detect_encoding", "text.regex",
-            "text.diff", "text.encoding", "data.json", "data.csv_json", "data.json_csv", "file.hash"]},
-        files: {name: "文件与归档", tools: ["file.dedupe_collection", "file.similar_images", "file.rename",
-            "file.archive", "file.inspect_asset", "file.duplicates", "file.compare", "file.large", "file.empty_dirs",
-            "file.zip", "file.unzip", "file.index", "file.index_search", "file.identify",
-            "file.organize", "file.organize_undo", "file.compare_versions"]},
-        privacy: {name: "隐私工具", tools: ["privacy.doc_metadata", "image.privacy_clean", "privacy.assist", "privacy.docx_text", "pdf.redact", "privacy.image_clean",
-            "privacy.image_redact", "privacy.encrypt", "privacy.decrypt", "privacy.image_info"]}
-    })
-    readonly property bool hasStudioPreview: selected !== null && previewTools.includes(selected.id) &&
-                                            (selected.id !== "file.archive" || !String(params.operation).startsWith("创建"))
+    readonly property var previewTools: ToolNavigation.previewToolIds()
+    readonly property bool hasStudioPreview: selected !== null &&
+                                            ToolNavigation.toolOperation(selected.id, params) === "studio"
     property var selected: null
     property var inputs: Array.from(launchFiles)
     property var params: ({})
     property var steps: []
     property string workflowNotice: ""
-    readonly property var workbenchImages: ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "avif", "ico"]
+    readonly property var workbenchImages: ToolNavigation.imageSuffixes()
     readonly property var suggestions: recommendationsFor(inputs)
     readonly property var builtInPresets: [
         {name: "报名照压到 100 KB", tool: "image.compress", suffixes: workbenchImages,
@@ -255,16 +220,17 @@ ApplicationWindow {
     }
 
     function iconFor(id) {
-        const group = id.split(".")[0]
-        return ({image: "image", pdf: "file", doc: "file", video: "video", subtitle: "audio", audio: "audio",
-                 file: "folder", folder: "folder", privacy: "shield", data: "code", text: "code"})[group] || "file"
+        return ToolNavigation.toolIcon(id)
     }
 
     function openWorkspace(id) {
-        if (id === "image") openImageWorkbench()
-        else if (id === "reader") openPdfReader()
-        else if (id === "pages") openWorkbench()
-        else if (id === "projects") projectWorkbench.show(inputs)
+        const spec = ToolNavigation.workspace(id)
+        if (!spec)
+            return
+        if (spec.route === "image") openImageWorkbench()
+        else if (spec.route === "reader") openPdfReader()
+        else if (spec.route === "pages") openWorkbench()
+        else if (spec.route === "projects") projectWorkbench.show(inputs)
         else openToolWorkspace(id)
     }
 
@@ -297,17 +263,7 @@ ApplicationWindow {
     }
 
     function workspacesFor(section) {
-        const chosen = ({
-            "PDF": ["pages", "reader", "pdf"],
-            "图片": ["image"],
-            "办公文档": ["documents"],
-            "视频": ["video"],
-            "音频": ["audio"],
-            "文件管理": ["files", "projects"],
-            "文本与数据": ["data"],
-            "隐私与安全": ["privacy"]
-        })[section] || []
-        return chosen.map(id => workspaceCommands.find(entry => entry.id === id)).filter(Boolean)
+        return ToolNavigation.sectionWorkspaces(section)
     }
 
     function sizeLabel(bytes) {
@@ -400,11 +356,15 @@ ApplicationWindow {
     readonly property string jobPreflightKey: JSON.stringify([selected ? selected.id : "", inputs, output.text])
     readonly property var currentJobPreflight: jobPreflightKey === jobPreflightFingerprint ? jobPreflightResult : null
 
+    function inspectSubmission(toolIds) {
+        return backend.jobPreflight(toolIds, inputs, output.text)
+    }
+
     function checkSelectedJob() {
         if (!selected)
             return null
         jobPreflightFingerprint = jobPreflightKey
-        jobPreflightResult = backend.jobPreflight([selected.id], inputs, output.text)
+        jobPreflightResult = inspectSubmission([selected.id])
         return jobPreflightResult
     }
 
@@ -472,59 +432,8 @@ ApplicationWindow {
     }
 
     function recommendationsFor(paths) {
-        if (!paths.length)
-            return []
-        const suffixes = Array.from(backend.inputSuffixes(paths))
-        const office = ["docx", "doc", "xlsx", "xls", "pptx", "ppt", "odt", "ods", "odp", "rtf"]
-        const video = ["mp4", "mkv", "webm", "mov", "avi", "m4v"]
-        const audio = ["mp3", "wav", "flac", "aac", "ogg", "opus", "m4a"]
-        let ids = []
-        if (suffixes.every(suffix => office.includes(suffix))) {
-            ids = ["doc.pdf"]
-            if (suffixes.every(suffix => suffix === "xlsx"))
-                ids.push("doc.sheet_to_word")
-            if (suffixes.every(suffix => suffix === "docx"))
-                ids.push("privacy.docx_text")
-        }
-        else if (suffixes.every(suffix => suffix === "gif"))
-            ids = ["image.animation", "image.privacy_clean"]
-        else if (suffixes.every(suffix => workbenchImages.includes(suffix)))
-            ids = ["image.compress", "image.convert", "pdf.from_images"]
-                .concat(suffixes.every(suffix => suffix !== "ico") ? ["image.privacy_clean"] : [])
-                .concat(suffixes.every(suffix => suffix === "tif" || suffix === "tiff") ? ["image.tiff_pages"] : [])
-                .concat(["image.ocr", "image.id_photo", "image.region_ocr", "image.denoise"])
-        else if (suffixes.every(suffix => suffix === "pdf"))
-            ids = (paths.length > 1 ? ["pdf.merge"] : []).concat(["pdf.scan_library", "pdf.compose", "pdf.compress_target", "pdf.text", "pdf.number", "pdf.watermark", "pdf.crop", "pdf.clean_scan", "pdf.compare",
-                   "pdf.docx", "pdf.ocr_layout", "pdf.text_compare"])
-        else if (suffixes.every(suffix => suffix === "pdf" || workbenchImages.includes(suffix)))
-            ids = ["pdf.compose"]
-        else if (suffixes.every(suffix => video.includes(suffix)))
-            ids = ["video.convert", "video.target_size", "video.frames", "audio.convert", "video.timeline", "subtitle.extract", "video.remux"]
-        else if (suffixes.every(suffix => suffix === "srt" || suffix === "vtt"))
-            ids = ["subtitle.convert", "subtitle.shift", "subtitle.transcript", "subtitle.edit"]
-        else if (suffixes.every(suffix => audio.includes(suffix))) {
-            ids = ["audio.convert", "audio.concat", "audio.silence", "audio.transcribe", "audio.timeline", "audio.mix"]
-            if (paths.length === 1 && ["mp3", "m4a", "flac"].includes(suffixes[0]))
-                ids.push("audio.tags")
-        }
-        else if (suffixes.every(suffix => ["md", "markdown"].includes(suffix)))
-            ids = ["doc.markdown"]
-        else if (suffixes.every(suffix => suffix === "epub"))
-            ids = ["doc.epub", "doc.epub_pdf"]
-        else if (suffixes.every(suffix => suffix === "sqlite"))
-            ids = ["file.index_search"]
-        else if (suffixes.every(suffix => ["zip", "7z", "tar", "tgz", "gz"].includes(suffix)))
-            ids = ["file.archive", "file.unzip"].filter(id => id !== "file.unzip" || suffixes.every(suffix => suffix === "zip"))
-        else if (suffixes.every(suffix => ["csv", "tsv", "json", "xml", "yaml", "yml"].includes(suffix)))
-            ids = ["data.convert"]
-        else if (suffixes.length === 1 && suffixes[0] === "")
-            ids = ["folder.batch", "file.index"]
-        else if (suffixes.every(suffix => suffix === "txt"))
-            ids = ["text.clean", "text.encoding"]
-
-        return ids.map(id => backend.tools.find(tool => tool.id === id)).filter(tool =>
-            tool && !(tool.missing_engines || []).length && paths.length >= tool.minimum &&
-            (!tool.maximum || paths.length <= tool.maximum))
+        return paths.length ? ToolNavigation.recommendations(
+            Array.from(backend.inputSuffixes(paths)), paths.length, backend.tools) : []
     }
 
     function openWorkbench() {
@@ -538,9 +447,9 @@ ApplicationWindow {
     }
 
     function openToolWorkspace(kind) {
-        const spec = workspaces[kind]
-        if (spec)
-            toolWorkspace.show(spec.name, spec.tools, inputs)
+        const spec = ToolNavigation.workspace(kind)
+        if (spec && spec.tools)
+            toolWorkspace.show(spec.label, spec.tools, inputs)
     }
 
     function openImageWorkbench() {
@@ -614,25 +523,32 @@ ApplicationWindow {
         }))
     }
 
+    function presetFailure(message) {
+        if (presetManager.visible)
+            presetManager.notice = message
+        else
+            workflowNotice = message
+    }
+
     function runPreset(preset) {
+        workflowNotice = ""
+        presetManager.notice = ""
         const tools = presetTools(preset)
         if (!presetFits(preset, tools, inputs, Array.from(backend.inputSuffixes(inputs)))) {
-            workflowNotice = "当前输入与预设不匹配"
+            presetFailure("当前输入与预设不匹配")
             return
         }
-        if (!output.text.trim()) {
-            workflowNotice = "请选择输出目录"
-            return
-        }
-        if (presetMissing(tools).length) {
-            presetManager.close()
-            showMissingEngines()
+        const preflight = inspectSubmission(tools.map(tool => tool.id))
+        if (preflight && preflight.error) {
+            presetFailure(preflight.error)
             return
         }
         const identity = presetIdentity(preset)
         if (preset.steps) {
-            if (!backend.submitPreset(identity, "", preset.steps, inputs, {}, output.text))
-                workflowNotice = "未能启动所选工作流预设"
+            if (!backend.submitPreset(identity, "", preset.steps, inputs, {}, output.text)) {
+                presetFailure("未能启动所选工作流预设")
+                return
+            }
             presetManager.close()
             return
         }
@@ -642,23 +558,28 @@ ApplicationWindow {
         for (const parameter of tool.params)
             values[parameter.key] = preset.params[parameter.key] ?? parameter.default
         params = values
-        presetManager.close()
-        if (tool.id === "file.rename")
+        if (tool.id === "file.rename") {
+            presetManager.close()
             openRenamePreview(identity)
-        else if (!backend.submitPreset(identity, tool.id, [], inputs, values, output.text))
-            workflowNotice = "未能启动所选预设"
+        } else if (backend.submitPreset(identity, tool.id, [], inputs, values, output.text)) {
+            presetManager.close()
+        } else {
+            presetFailure("未能启动所选预设")
+        }
     }
 
     function chooseTool(tool) {
-        if (tool.id === "image.privacy_clean" && !(tool.missing_engines || []).length) {
+        const route = ToolNavigation.toolEntry(tool)
+        if (route === "imagePrivacy") {
             openPrivacy()
             return
         }
-        if (tool.id === "pdf.compose") {
-            if ((tool.missing_engines || []).length)
-                workflowNotice = "页面工作台需要 " + tool.missing_engines.join("、")
-            else
-                openWorkbench()
+        if (route === "pagesUnavailable") {
+            workflowNotice = "页面工作台需要 " + tool.missing_engines.join("、")
+            return
+        }
+        if (route === "pages") {
+            openWorkbench()
             return
         }
         if (page !== "tool") {
@@ -791,12 +712,12 @@ ApplicationWindow {
         onOutputDirectorySelected: directory => output.text = directory
         onOperationRequested: (spec, paths, parameters) => {
             close()
-            if (spec.id === "image.privacy_clean")
+            const route = ToolNavigation.toolOperation(spec.id, parameters)
+            if (route === "imagePrivacy")
                 imagePrivacy.show(paths, output.text)
-            else if (spec.id === "file.rename")
+            else if (route === "rename")
                 renamePreview.showPreview(paths, parameters, output.text)
-            else if (root.previewTools.includes(spec.id) &&
-                     !(spec.id === "file.archive" && String(parameters.operation).startsWith("创建")))
+            else if (route === "studio")
                 studioPreview.show(spec, paths, parameters, output.text)
             else
                 backend.submit(spec.id, paths, parameters, output.text)
@@ -905,11 +826,15 @@ ApplicationWindow {
                         }
                     }
                     GlowButton {
-                        text: !root.presetMissing(tools).length ? "运行" :
-                              backend.hasBundledEngines ? "引擎不可用" : "配置引擎"
+                        text: "运行"
                         enabled: root.presetFits(modelData, tools, root.inputs,
                                                 Array.from(backend.inputSuffixes(root.inputs))) && output.text.trim() !== ""
                         onClicked: root.runPreset(modelData)
+                    }
+                    GlowButton {
+                        text: "配置引擎"
+                        visible: !backend.hasBundledEngines && root.presetMissing(tools).length > 0
+                        onClicked: { presetManager.close(); root.showMissingEngines() }
                     }
                     GlowButton {
                         text: "移除"

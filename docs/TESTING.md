@@ -1,5 +1,11 @@
 # 实际测试记录
 
+## 3.0.4 · 生命周期与性能 Windows 验收
+
+Windows x64、MSVC 与 Qt 6.8.3 的 Release 构建通过，`ctest --test-dir <构建目录> -C Release --output-on-failure` 10 通过、0 失败。后端命令 `scripts/build-windows.ps1 -TestOnly` 和直接的 `python -m pytest -q -ra tests` 复跑各为 267 通过、0 失败、2 项因符号链接权限跳过。Node 回归 6 通过。
+
+`--verify-recovery`、`--verify-queue`、`--verify-runtime` 和 `--verify-ui` 全部退出 0。Windows 子进程退出、运行中取消后无已提交产物、同编号重试、旧 SQLite 历史与回执恢复均通过。PDF 搜索、编辑及另存通过，软件渲染及 D3D11 各完成 240 页、20 轮打开和释放。滚动调度另走 QML 函数回归。独立 Native 3.0.2 升级、回滚、卸载以及真实哈希任务历史与原件保留通过。[3.0.4 验收记录](maintenance/RELEASE-3.0.4.md)
+
 ## 3.0.3 · GitHub 发布验收
 
 正式发布提交为 `00aee9f`。Windows 发布后端 264 通过、0 失败、4 跳过，安装态逐工具验证 139 通过、0 失败、2 项缺可选组件，10 组公开版本的升级回滚通过。发布前本机 Windows 后端在锁定依赖下通过 266 项，符号链接权限跳过 2 项。使用现有 OSD 数据在含中文与空格的路径中验证了 PDF 倒置检测和 PGS 字幕识别。[验收记录](maintenance/RELEASE-3.0.3.md)

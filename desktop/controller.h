@@ -7,12 +7,13 @@
 #include <QQueue>
 #include <QHash>
 #include <QTemporaryDir>
-#include <vector>
 #include <QTimer>
 #include <QWindow>
 #include <QJsonObject>
 #include <memory>
 #include "engineregistry.h"
+#include "workflowsamples.h"
+#include "taskreplydecoder.h"
 #include "extensionstore.h"
 #include "flowschedule.h"
 #include "inspectionrunner.h"
@@ -21,6 +22,8 @@
 #include "projectcatalog.h"
 #include "taskstore.h"
 #include "toolregistry.h"
+namespace QueuePolicy { struct Capacity; }
+
 class Controller final : public QObject {
  Q_OBJECT
  Q_PROPERTY(QVariantList tools READ tools NOTIFY toolsChanged)
@@ -258,16 +261,15 @@ private:
   WorkerProcess worker;
   QTimer cancelDeadline;
   QTimer progressTimer;
-  QJsonObject request, outcome;
+  QJsonObject request;
+  WorkerProtocol::TaskReplyDecoder reply;
   QVariantMap pendingProgress;
-  QByteArray buffer;
-  QString protocolError;
   std::unique_ptr<QTemporaryDir> temp;
   int index = -1;
   bool heavy = false;
   bool cancelTimedOut = false;
  };
- std::vector<std::unique_ptr<QTemporaryDir>> sampleWorkspaces;
+ WorkflowSamples workflowSamples;
  const EngineRegistry engineRegistry;
  ToolRegistry toolRegistry;
  InspectionRunner inspection;
@@ -308,6 +310,7 @@ private:
                             const QString &command, QJsonObject request);
  QString recordPreviewExport(const PreviewService::SavedPreview &saved, const QString &title);
  void attachWorker(WorkerSlot &slot);
+ QueuePolicy::Capacity queueCapacity() const;
  void updateQueueReasons();
  void startJob(WorkerSlot &slot, Request request, bool heavy);
  void finishJob(WorkerSlot &slot, QVariantMap values);
@@ -322,7 +325,6 @@ private:
  void update(int index, QVariantMap values, const QJsonObject *request = nullptr, bool inFlight = false);
  void setStatus(QString);
  void startNext();
- void processLine(WorkerSlot &slot, QByteArray line);
  void finalize(WorkerSlot &slot, int code, QProcess::ExitStatus status);
  void configure(QProcess&, const QVariantMap *overrides = nullptr);
  void loadHistory();

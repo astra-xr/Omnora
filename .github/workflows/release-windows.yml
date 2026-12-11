@@ -61,8 +61,11 @@ jobs:
           python -m pytest -q -ra tests
       - name: Build Windows x64 desktop
         run: |
-          cmake -S . -B build/release -G 'Visual Studio 17 2022' -A x64
+          cmake -S . -B build/release -G 'Visual Studio 17 2022' -A x64 -DOMNORA_BUILD_TESTS=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build/release --config Release --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/release -C Release --output-on-failure
       - name: Build installer
         run: |
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
@@ -107,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        previous: ['0.9.0', '0.9.3', '0.9.4', '1.0.0', '1.1.0', '2.1.1', '2.2.2', '3.0.0', '3.0.1', '3.0.2']
+        previous: ['0.9.0', '0.9.3', '0.9.4', '1.0.0', '1.1.0', '2.1.1', '2.2.2', '3.0.0', '3.0.1', '3.0.2', '3.0.3']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

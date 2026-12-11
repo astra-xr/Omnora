@@ -44,5 +44,27 @@ int main(int argc, char **argv)
     if (networkInput.value("estimateKnown").toBool() || networkInput.contains("inputBytes") ||
         !networkInput.value("freeKnown").toBool())
         return 8;
+    const auto lookup = [](const QString &id) -> QVariantMap {
+        if (id == "known") return {{"engines", QStringList{"only"}}, {"missing_engines", QStringList{}}};
+        if (id == "missing") return {{"engines", QStringList{"a", "b"}}, {"missing_engines", QStringList{"a", "b"}}};
+        if (id == "unchecked") return {{"engines", QStringList{"only"}}};
+        return {};
+    };
+    const auto valid = inspectJobPreflight({"known"}, {input}, absent, lookup);
+    if (!valid.value("enginesKnown").toBool() || valid.contains("error") || QFileInfo::exists(absent)) return 9;
+    const auto missing = inspectJobPreflight({"missing", "known", "missing"}, {input}, absent, lookup);
+    if (!missing.value("enginesKnown").toBool() || missing.value("missingEngines").toStringList() != QStringList{"a", "b"} ||
+        !missing.value("error").toString().startsWith(QStringLiteral("缺少引擎"))) return 10;
+    for (const auto &list : {QStringList{}, QStringList{"unknown"}, QStringList{"unchecked"}}) {
+        const auto result = inspectJobPreflight(list, {input}, absent, lookup);
+        if (result.value("enginesKnown").toBool() || result.contains("error")) return 11;
+    }
+    const auto invalidPath = inspectJobPreflight({"missing"}, {input}, input + "/nested", lookup);
+    if (invalidPath.value("error") != inspectJobDestination({input}, input + "/nested").value("error") ||
+        invalidPath.value("missingEngines").toStringList().size() != 2) return 12;
+    QStringList overLimit(64, "known");
+    overLimit.append("missing");
+    const auto limited = inspectJobPreflight(overLimit, {input}, absent, lookup);
+    if (limited.value("enginesKnown").toBool() || limited.contains("error")) return 13;
     qInfo("Job preflight passed: local metadata, unknown network inputs, UNC output fast path, no directory creation, invalid paths blocked.");
 }

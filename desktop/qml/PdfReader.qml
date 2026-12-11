@@ -123,11 +123,16 @@ SurfaceDialog {
     function goToPage(index) {
         if (index < 0 || index >= sizes.length)
             return
+        const uncachedJump = index !== currentPage && !images[index]
         resetting = true
         currentPage = index
         pages.positionViewAtIndex(index, ListView.Beginning)
         resetting = false
         pageFetch.restart()
+        // Deliberate navigation to an uncached page need not wait behind
+        // scrolling debounce. Cached and same-page actions keep existing timing.
+        if (uncachedJump)
+            Qt.callLater(pane.fetchVisible)
     }
 
     function updatePage() {
