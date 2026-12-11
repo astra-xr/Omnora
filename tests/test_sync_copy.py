@@ -1,9 +1,10 @@
 from pathlib import Path
 import json
+from types import SimpleNamespace
 
 import pytest
 
-from formabox.core import execute
+from formabox.core import Context, execute
 from formabox import sync_copy
 
 
@@ -68,3 +69,41 @@ def test_sync_rejects_output_inside_target_before_creating_it(tmp_path):
     with pytest.raises(ValueError, match='输出目录'):
         run('folder.sync_apply', [plan], unsafe)
     assert not unsafe.exists()
+
+
+def test_sync_uses_consistent_handle_metadata(tmp_path, monkeypatch):
+    source = tmp_path / 'source.txt'
+    source.write_bytes(b'stable')
+    original_fstat = sync_copy.os.fstat
+    identity = source.stat()
+
+    def different_handle_clock(fd):
+        info = original_fstat(fd)
+        if not sync_copy.os.path.samestat(identity, info):
+            return info
+        return SimpleNamespace(st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
+                               st_size=info.st_size, st_mtime_ns=info.st_mtime_ns,
+                               st_ctime_ns=info.st_ctime_ns + 100)
+
+    monkeypatch.setattr(sync_copy.os, 'fstat', different_handle_clock)
+    assert sync_copy._read(Context(tmp_path), source)['size'] == 6
+
+
+def test_sync_rejects_another_file_at_the_same_path(tmp_path, monkeypatch):
+    source = tmp_path / 'source.txt'
+    source.write_bytes(b'old')
+    replacement = tmp_path / 'replacement.txt'
+    replacement.write_bytes(b'new')
+    real_check_path = sync_copy.checked_path
+    checks = 0
+
+    def replace_after_read(path):
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            replacement.replace(source)
+        return real_check_path(path)
+
+    monkeypatch.setattr(sync_copy, 'checked_path', replace_after_read)
+    with pytest.raises(ValueError, match='文件变化'):
+        sync_copy._read(Context(tmp_path), source)

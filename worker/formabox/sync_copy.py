@@ -29,7 +29,8 @@ def _read(ctx, path, output=None):
     if not path.is_file():
         raise ValueError('计划中的文件已不可用')
     digest = hashlib.sha256()
-    with path.open('rb') as original:
+    flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    with os.fdopen(os.open(path, flags), 'rb') as original:
         before = os.fstat(original.fileno())
         if not stat.S_ISREG(before.st_mode):
             raise ValueError('不支持特殊文件')
@@ -39,10 +40,12 @@ def _read(ctx, path, output=None):
             if output is not None:
                 output.write(block)
         after = os.fstat(original.fileno())
-    current = checked_path(str(path)).stat()
+    # Read every snapshot from a descriptor so Windows cannot mix timestamp precisions.
+    with os.fdopen(os.open(checked_path(str(path)), flags), 'rb') as reopened:
+        current = os.fstat(reopened.fileno())
     def stamp(info):
         return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-    if stamp(before) != stamp(after) or stamp(before) != stamp(current):
+    if not stat.S_ISREG(current.st_mode) or stamp(before) != stamp(after) or stamp(before) != stamp(current):
         raise ValueError('扫描或复制过程中有文件变化，请重新生成计划')
     return {'size': after.st_size, 'sha256': digest.hexdigest()}
 
