@@ -2,6 +2,12 @@
 
 万象 3.0.3 包含自 3.0.2 以来的累计改动。系统要求为 Windows 10（1809 及以上）和 Windows 11 x64。安装包、SHA-256、相应的引擎源码和 Whisper 模型通过 GitHub Release 提供。[发布页](https://github.com/astra-xr/Omnora/releases/tag/v3.0.3) · [官网下载](https://astra-xr.github.io/Omnora/download/) · [依赖及许可](../DEPENDENCIES.md)
 
+## GitHub 发布验收
+
+公开标签 `v3.0.3` 指向提交 `00aee9f`。Windows 发布环境后端 264 通过、0 失败、4 跳过。安装态逐工具实跑 139 通过、0 失败，HEIC 和 ONNX 分轨缺少可选组件。覆盖 10 个公开旧版的升级及回滚全部通过，包括 3.0.2。常规 CI 的 Windows 桌面、OCR 隔离和双平台后端均通过。[发布工作流](https://github.com/astra-xr/Omnora/actions/runs/48750437192) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/48750437232)
+
+正式安装包 SHA-256 为 `4a87183923761b40a4351b19a0629d9149b4c5021d7a014e046e861f08a1423d`。Release 同时提供校验文件、FFmpeg 与 Tesseract 对应源码和 Whisper 多语种小模型。官网下载页已部署 3.0.3 说明，安装包和校验入口使用最新正式版资产。[GitHub Pages 部署](https://github.com/astra-xr/Omnora/actions/runs/48719297796) · [安装包与校验文件](https://github.com/astra-xr/Omnora/releases/tag/v3.0.3)
+
 ## 新增与改进
 
 - 提交前检查引擎、输出目录及可用空间，两批任务可按相对路径和执行状态对照。所选任务的诊断导出省略源文件名、路径、参数和原文。
