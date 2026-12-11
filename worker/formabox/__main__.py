@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 from . import __version__
-from .core import TOOLS, execute, Cancelled, checked_path, find_executable, register_tools
+from .core import TOOLS, execute, BatchPaused, Cancelled, checked_path, find_executable, register_tools
 from .protocol import PROTOCOL_VERSION, InvalidRequest, diagnostic_type, emit, error_code, read_request, validate_request
 from .workflow import ApprovalRequired
 
@@ -91,6 +91,7 @@ def main():
     catalogue.add_argument('--check-engines',action='store_true',help='附上当前环境缺少的引擎')
     sub.add_parser('doctor',help='检查本地依赖')
     sub.add_parser('check-engines', help='使用样本运行外部引擎')
+    sub.add_parser('check-bundled-engines', help='仅离线试跑随安装提供的引擎')
     sub.add_parser('preview-pdf', help='从 stdin 读取页面工作台预览请求')
     sub.add_parser('preview-pdf-compression', help='从 stdin 读取 PDF 压缩预览请求')
     sub.add_parser('preview-rename', help='从 stdin 读取批量改名预览请求')
@@ -188,12 +189,12 @@ def main():
     if args.command=='doctor':
         print(json.dumps(engine_availability(),ensure_ascii=False))
         return 0
-    if args.command in ('check-engines', 'preview-pdf', 'preview-pdf-compression', 'preview-rename', 'preview-tool',
+    if args.command in ('check-engines', 'check-bundled-engines', 'preview-pdf', 'preview-pdf-compression', 'preview-rename', 'preview-tool',
                         'preview-image-workbench', 'preview-pdf-reader', 'preview-workflow', 'search-project',
                         'search-library-files', 'manage-native-plugins', 'preview-image-privacy'):
         request = None
         try:
-            if args.command != 'check-engines':
+            if args.command not in ('check-engines', 'check-bundled-engines'):
                 request = read_request(sys.stdin.buffer)
                 validate_request(request)
             if args.command == 'preview-pdf':
@@ -231,6 +232,9 @@ def main():
             elif args.command == 'preview-image-privacy':
                 from .image_privacy import privacy_preview
                 result = privacy_preview(request)
+            elif args.command == 'check-bundled-engines':
+                from .engines import check_bundled_engines
+                result = check_bundled_engines()
             else:
                 from .engines import check_engines
                 result = check_engines()
@@ -293,6 +297,9 @@ def main():
     except ApprovalRequired as error:
         emit('approval_required', message=str(error))
         return 4
+    except BatchPaused as error:
+        emit('cancelled', message=str(error), error_code='batch_paused')
+        return 2
     except Cancelled as error:
         emit('cancelled',message=str(error),error_code='cancelled')
         return 2

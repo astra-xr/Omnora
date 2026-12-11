@@ -160,6 +160,17 @@ Item {
                             text: "管理引擎路径"; glyph: "settings"; onClicked: pane.openEngines()
                         }
                         GlowButton {
+                            objectName: "bundledEngineSelfTest"
+                            text: "离线自检内置引擎"
+                            enabled: !pane.controller.inspecting && !pane.waitingForEngines
+                            onClicked: {
+                                pane.waitingForEngines = true
+                                pane.engineResults = ({})
+                                pane.engineMessage = ""
+                                pane.controller.checkBundledEngines()
+                            }
+                        }
+                        GlowButton {
                             text: pane.waitingForEngines ? "正在检测…" : "检测处理引擎"
                             enabled: !pane.controller.inspecting && !pane.waitingForEngines
                             onClicked: {
@@ -176,7 +187,10 @@ Item {
                         delegate: SettingText {
                             required property var modelData
                             readonly property var result: pane.engineResults[modelData.id]
-                            text: modelData.name + " · " + (result?.ok ? "可用" : result?.error || "未通过")
+                            text: modelData.name + " · " + (result?.bundled
+                                ? ({"missing": "未安装", "available": "仅可启动", "exercised": "已通过样本", "failed": "试跑失败"}[result.status]
+                                    + (result.version ? " · " + result.version : "") + "\n" + result.message)
+                                : (result?.ok ? "可用" : result?.message || result?.error || "未通过"))
                         }
                     }
                 }

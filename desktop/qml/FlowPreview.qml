@@ -7,12 +7,17 @@ SurfaceDialog {
     id: pane
     required property var controller
     signal submitted()
+    signal favoritesChanged()
+    property url workflowUrl: ""
+    property string previewedText: ""
+    property bool remembered: false
     property var workflow: null
     property var files: []
     property var libraryScope: null
     property string workflowName: ""
     property string destination: ""
     property var rows: []
+    property var summary: null
     property string notice: ""
     property bool pending: false
     property bool ready: false
@@ -25,6 +30,7 @@ SurfaceDialog {
     onClosed: {
         pending = false
         ready = false
+        summary = null
         libraryScope = null
     }
 
@@ -42,27 +48,43 @@ SurfaceDialog {
         destination = output
         workflow = null
         rows = []
+        summary = null
         ready = false
         pending = false
-        const path = controller.localPath(url)
-        workflowName = path.split(/[/\\]/).pop()
+        workflowUrl = url
+        remembered = !!scope.favoritePath
+        previewedText = ""
+        workflowName = controller.localPath(url).split(/[/\\]/).pop()
         open()
-        try {
-            const text = controller.readWorkflow(url)
-            if (!text) {
-                notice = "无法读取工作流文件"
-                return
-            }
-            workflow = JSON.parse(text)
-            if (!workflow || typeof workflow !== "object" || Array.isArray(workflow)) {
-                workflow = null
-                notice = "请选择有效的工作流 JSON"
-                return
-            }
-            scan()
-        } catch (error) {
-            notice = "无法解析工作流 JSON"
+        scan()
+    }
+
+    function currentFile() {
+        return libraryScope.favoritePath
+                ? controller.libraryWorkflow(libraryScope.id, libraryScope.favoritePath)
+                : controller.readLocalWorkflow(workflowUrl)
+    }
+
+    // Always compare against the file actually previewed, including on explicit
+    // run. If it changed, a new scan and a fresh click are required.
+    function stillPreviewed() {
+        const result = currentFile()
+        if (result.error || result.text !== previewedText) {
+            ready = false
+            notice = result.error || "工作流文件已变化，请重新预演后确认。"
+            return false
         }
+        return true
+    }
+
+    function rememberWorkflow() {
+        if (!libraryScope || !ready || !stillPreviewed()) return false
+        const error = controller.rememberLibraryWorkflow(libraryScope.id, workflowUrl, previewedText)
+        if (error) { notice = error; return false }
+        remembered = true
+        favoritesChanged()
+        notice = "已收藏到本库，记录路径及内容指纹，不保存这次勾选。"
+        return true
     }
 
     function resolveLibraryFiles() {
@@ -79,15 +101,30 @@ SurfaceDialog {
 
     function scan() {
         rows = []
+        summary = null
         ready = false
-        if (!workflow || (libraryScope && !resolveLibraryFiles())) return
+        if (controller.inspecting) {
+            notice = "当前还有其他检查正在运行，请稍后重新预演。"
+            return
+        }
+        if (libraryScope) {
+            workflow = null
+            previewedText = ""
+            const result = currentFile()
+            if (result.error) { notice = result.error; return }
+            try { workflow = JSON.parse(result.text) }
+            catch (error) { notice = "无法解析工作流 JSON"; return }
+            if (!resolveLibraryFiles()) return
+            previewedText = result.text
+        }
+        if (!workflow) return
         pending = true
         notice = "正在检查工作流…"
         controller.previewGraph(workflow, files)
     }
 
     function run() {
-        if (!libraryScope || !ready || !resolveLibraryFiles()) return false
+        if (!libraryScope || !ready || !stillPreviewed() || !resolveLibraryFiles()) return false
         const error = controller.submitGraph(workflow, files, destination)
         if (error) {
             notice = error
@@ -105,6 +142,7 @@ SurfaceDialog {
             pane.pending = false
             pane.ready = !error
             pane.rows = result.nodes || []
+            pane.summary = error ? null : (result.summary || null)
             pane.notice = error || ("检查了 " + result.inputs + " 个输入文件。每个节点最多列出 12 条路径。")
         }
     }
@@ -123,6 +161,34 @@ SurfaceDialog {
             text: pane.notice
             wrapMode: Text.WrapAnywhere
             textFormat: Text.PlainText
+        }
+        Label {
+            objectName: "workflowPreviewSummary"
+            Layout.fillWidth: true
+            visible: !!pane.summary
+            text: pane.summary ? ("已检查 " + (pane.summary.routed + pane.summary.no_tool_route + pane.summary.uncertain)
+                  + " 个文件 · " + pane.summary.routed + " 个已确定工具路径"
+                  + " · " + pane.summary.no_tool_route + " 个未进入工具节点"
+                  + " · " + pane.summary.uncertain + " 个路径待确认\n"
+                  + "进入节点不代表执行成功；下游产物和审批以实际运行为准。") : ""
+            wrapMode: Text.WrapAnywhere
+            textFormat: Text.PlainText
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: !pane.libraryScope
+            text: "这里只预演，不写入输出；目录以实际提交时的设置为准。"
+            wrapMode: Text.WrapAnywhere
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !!pane.libraryScope
+            Label { text: "输出目录" }
+            TextField {
+                Layout.fillWidth: true
+                text: pane.destination
+                onTextEdited: pane.destination = text
+            }
         }
         ListView {
             id: previewList
@@ -169,23 +235,21 @@ SurfaceDialog {
             }
             ScrollBar.vertical: ScrollBar {}
         }
-        RowLayout {
-            Layout.fillWidth: true
-            visible: !!pane.libraryScope
-            Label { text: "输出目录" }
-            TextField {
-                Layout.fillWidth: true
-                text: pane.destination
-                onTextEdited: pane.destination = text
-            }
-        }
+
     }
     footer: RowLayout {
         GlowButton {
             text: "重新预演"
             visible: !!pane.libraryScope
-            enabled: !!pane.workflow && !pane.pending && !pane.controller.inspecting
+            enabled: !pane.pending && !pane.controller.inspecting
             onClicked: pane.scan()
+        }
+        GlowButton {
+            objectName: "rememberLibraryWorkflow"
+            text: pane.remembered ? "已收藏到本库" : "收藏到本库"
+            visible: !!pane.libraryScope
+            enabled: pane.ready && !pane.remembered
+            onClicked: pane.rememberWorkflow()
         }
         Item { Layout.fillWidth: true }
         GlowButton { text: "关闭"; onClicked: pane.close() }

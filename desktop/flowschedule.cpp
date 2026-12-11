@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <algorithm>
 
 #ifdef Q_OS_WIN
 #define WIN32_LEAN_AND_MEAN
@@ -93,6 +94,15 @@ QJsonObject executionGraph(QJsonObject graph)
 }
 }
 
+namespace {
+void noteRuleActivity(QJsonObject &rule, qint64 now, const QString &kind, const QString &task = {}, int count = 0)
+{
+    auto rows = rule.value("activity").toArray();
+    rows.prepend(QJsonObject{{"at", now}, {"kind", kind}, {"task", task}, {"count", count}});
+    while (rows.size() > 20) rows.removeLast();
+    rule.insert("activity", rows);
+}
+}
 FlowSchedule::FlowSchedule(const QString &directory)
     : m_catalog(QDir(directory).filePath("flow-automation.json")),
       m_lock(QDir(directory).filePath("flow-automation.lock"))
@@ -141,8 +151,32 @@ QVariantMap FlowSchedule::settings() const
         const auto rule = value.toObject();
         const auto config = rule.value("configuration").toObject();
         auto summary = config.toVariantMap();
+        auto activity = rule.value("activity").toArray();
+        if (activity.isEmpty() && rule.value("queuedAt").toInteger() > 0)
+            activity.append(QJsonObject{{"at", rule.value("queuedAt")}, {"kind", "submitted"},
+                                        {"count", rule.value("queuedCount")}, {"task", ""}});
+        summary.insert("activity", activity.toVariantList());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const bool manual = rule.value("manual").toBool();
+        qint64 next = 0;
+        if (manual || config.value("enabled").toBool()) {
+            auto earliest = std::max<qint64>(now, rule.value("pausedUntil").toInteger());
+            if (!manual && config.value("mode") != "folder")
+                earliest = std::max<qint64>(earliest, rule.value("due").toInteger());
+            if (manual || inTimeWindow(config, earliest)) next = earliest;
+            else {
+                // Calendar windows are evaluated in local time; stepping in UTC through
+                // the next week correctly tolerates a skipped/repeated DST hour.
+                auto candidate = ((earliest / 60'000) + 1) * 60'000;
+                for (int minute = 0; minute < 8 * 24 * 60; ++minute, candidate += 60'000) {
+                    if (inTimeWindow(config, candidate)) { next = candidate; break; }
+                }
+            }
+        }
+        summary.insert("nextCheckAt", next);
         summary.insert("queuedAt", rule.value("queuedAt").toInteger());
         summary.insert("queuedCount", rule.value("queuedCount").toInt());
+        summary.insert("pausedUntil", rule.value("pausedUntil").toInteger());
         summary.insert("manual", rule.value("manual").toBool());
         summary.insert("error", m_errors.value(config.value("id").toString()));
         rules.append(summary);
@@ -237,6 +271,23 @@ QString FlowSchedule::configure(const QVariantMap &configuration)
     return error;
 }
 
+QString FlowSchedule::snooze(const QString &id, qint64 until, qint64 now)
+{
+    if (!m_enabledHere) return QStringLiteral("自动触发由另一个万象窗口管理");
+    const int index = find(id);
+    if (index < 0) return QStringLiteral("找不到该规则");
+    if (until && (until <= now || until - now > 30LL * 86'400'000))
+        return QStringLiteral("暂停结束时间须在未来 30 天内");
+    auto next = m_rules;
+    auto record = next[index].toObject();
+    if (until) record.insert("pausedUntil", until);
+    else record.remove("pausedUntil");
+    next[index] = record;
+    const auto error = persist(next);
+    if (error.isEmpty()) m_candidates.remove(id);
+    return error;
+}
+
 QString FlowSchedule::action(const QString &id, const QString &operation)
 {
     if (!m_enabledHere)
@@ -250,6 +301,8 @@ QString FlowSchedule::action(const QString &id, const QString &operation)
     if (operation == "remove") {
         next.removeAt(index);
     } else if (operation == "run") {
+        if (record.value("pausedUntil").toInteger() > QDateTime::currentMSecsSinceEpoch())
+            return QStringLiteral("规则仍在定时暂停，请先提前恢复");
         if (!record.value("manual").toBool() && !record.value("pending").isObject())
             record.remove("seen");
         record.insert("manual", true);
@@ -313,17 +366,24 @@ QString FlowSchedule::pollRule(int index, const Submit &submit, const IsQueued &
     const auto settle = config.value("settle").toInt() * 1000LL;
     const bool watch = config.value("mode").toString() == "folder";
     const bool manual = rule.value("manual").toBool();
-    if (!manual && (!config.value("enabled").toBool() || !inTimeWindow(config, now) ||
-                    (!watch && now < rule.value("due").toInteger())))
-        return {};
-    if (!safeDirectory(output, true))
-        return QStringLiteral("自动规则的输出目录不可用");
+    const auto pausedUntil = rule.value("pausedUntil").toInteger();
+    if (pausedUntil > now) return {};
     const auto replace = [&](const QJsonObject &data) {
         auto next = m_rules;
         next[index] = data;
         return persist(next);
     };
 
+    if (pausedUntil) {
+        rule.remove("pausedUntil");
+        m_candidates.remove(id);
+        if (const auto error = replace(rule); !error.isEmpty()) return error;
+    }
+    if (!manual && (!config.value("enabled").toBool() || !inTimeWindow(config, now) ||
+                    (!watch && now < rule.value("due").toInteger())))
+        return {};
+    if (!safeDirectory(output, true))
+        return QStringLiteral("自动规则的输出目录不可用");
     const bool replaying = rule.value("pending").isObject();
     if (!replaying) {
         QString error;
@@ -389,6 +449,7 @@ QString FlowSchedule::pollRule(int index, const Submit &submit, const IsQueued &
                 const auto stamp = stamps.value(name).toString();
                 if (file.absolutePath() != source || !unchanged(path, stamp)) {
                     rule.remove("pending");
+                    noteRuleActivity(rule, now, "stale", task, static_cast<int>(pathList.size()));
                     m_candidates.remove(id);
                     return replace(rule);
                 }
@@ -408,6 +469,7 @@ QString FlowSchedule::pollRule(int index, const Submit &submit, const IsQueued &
     rule.insert("seen", seen);
     rule.insert("queuedAt", now);
     rule.insert("queuedCount", static_cast<qint64>(pathList.size()));
+    noteRuleActivity(rule, now, "submitted", task, static_cast<int>(pathList.size()));
     rule.remove("pending");
     return replace(rule);
 }
@@ -425,6 +487,16 @@ QString FlowSchedule::poll(const Submit &submit, qint64 now, const IsQueued &isQ
         const auto id = config.value("id").toString();
         if (error.isEmpty()) m_errors.remove(id);
         else {
+            if (m_errors.value(id) != error) {
+                auto next = m_rules;
+                auto rule = next[index].toObject();
+                const auto activity = rule.value("activity").toArray();
+                if (activity.isEmpty() || activity.first().toObject().value("kind") != "failed") {
+                    noteRuleActivity(rule, now, "failed");
+                    next[index] = rule;
+                    persist(next); // diagnostics are supplementary; do not alter pending/seen
+                }
+            }
             m_errors.insert(id, error);
             if (warning.isEmpty()) warning = config.value("name").toString() + QStringLiteral("：") + error;
         }

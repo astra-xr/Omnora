@@ -29,6 +29,107 @@ SurfaceDialog {
     readonly property var diagram: arrange(nodes)
     readonly property var groups: groupBounds()
 
+    function compareWorkflowGraphs(leftText, rightText) {
+        function build(text) {
+            const doc = JSON.parse(text)
+            const graph = doc && doc.portable_workflow === 1 ? doc.workflow : doc
+            if (!graph || graph.version !== 1 || !Array.isArray(graph.nodes) ||
+                    !graph.nodes.length || graph.nodes.length > 32) throw Error("不是受支持的工作流")
+            const index = Object.create(null)
+            const validId = id => typeof id === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(id)
+            for (const node of graph.nodes) {
+                if (!node || !validId(node.id) || node.id === "input" || index[node.id] ||
+                        !["filter", "approval", "tool"].includes(node.kind) ||
+                        !Array.isArray(node.from) || !node.from.length || node.from.length > 32 ||
+                        !node.from.every(validId)) throw Error("节点或连线格式无效")
+                index[node.id] = node
+            }
+            for (const node of graph.nodes)
+                if (node.from.some(parent => parent !== "input" && !index[parent]))
+                    throw Error("连线引用不存在的节点")
+            const seen = new Set(["input"])
+            for (let step = 0; step < graph.nodes.length; ++step)
+                for (const node of graph.nodes)
+                    if (node.from.every(parent => seen.has(parent))) seen.add(node.id)
+            if (seen.size !== graph.nodes.length + 1) throw Error("连线有环")
+            return index
+        }
+        const stable = value => value === undefined ? "undefined"
+            : value === null || typeof value !== "object" ? JSON.stringify(value)
+            : Array.isArray(value) ? "[" + value.map(stable).join(",") + "]"
+            : "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + stable(value[key])).join(",") + "}"
+        try {
+            const left = build(leftText), right = build(rightText), rows = []
+            for (const id of Array.from(new Set(Object.keys(left).concat(Object.keys(right)))).sort()) {
+                const a = left[id], b = right[id]
+                if (!a || !b) {
+                    rows.push(id + (a ? "：删除节点" : "：新增节点") + ((a || b).kind === "approval" ? "（人工确认）" : ""))
+                    for (const parent of Array.from(new Set((a || b).from)))
+                        rows.push((a ? "删除连线：" : "新增连线：") + parent + " → " + id)
+                    continue
+                }
+                if (a.kind !== b.kind) rows.push(id + "：节点类型变化")
+                for (const name of ["tool", "mode", "extensions", "match", "conditions", "prompt"])
+                    if (stable(a[name]) !== stable(b[name]))
+                        rows.push(id + "：" + ({tool:"工具", mode:"执行方式", extensions:"后缀条件",
+                            match:"匹配方式", conditions:"文件条件", prompt:"审批提示"})[name] + "变化")
+                const ap = a.params || {}, bp = b.params || {}
+                const count = Array.from(new Set(Object.keys(ap).concat(Object.keys(bp))))
+                    .filter(key => stable(ap[key]) !== stable(bp[key])).length
+                if (count) rows.push(id + "：" + count + " 项工具参数变化（不显示值）")
+                for (const parent of Array.from(new Set(a.from)))
+                    if (!b.from.includes(parent)) rows.push("删除连线：" + parent + " → " + id)
+                for (const parent of Array.from(new Set(b.from)))
+                    if (!a.from.includes(parent)) rows.push("新增连线：" + parent + " → " + id)
+                if (stable(a.from) !== stable(b.from) && a.from.length === b.from.length &&
+                        a.from.every(parent => b.from.includes(parent)))
+                    rows.push(id + "：输入顺序变化")
+            }
+            return {rows: rows.slice(0, 200), total: rows.length}
+        } catch (error) {
+            return {error: "无法比较：请选择两份结构有效的工作流 JSON。", rows: [], total: 0}
+        }
+    }
+
+    function portableCopy(plan) {
+        const detached = JSON.parse(JSON.stringify(plan))
+        const removed = []
+        // Exclude path-shaped values conservatively even in text parameters,
+        // rather than trying to redact fragments inside embedded paths.
+        const risky = text => /[\x00-\x1f\/\\]|[A-Za-z]:/.test(text)
+        if (!detached || !Array.isArray(detached.nodes)) return null
+        for (const node of detached.nodes) {
+            for (const key of Object.keys(node.params || {})) {
+                if (typeof node.params[key] === "string" && risky(node.params[key])) {
+                    delete node.params[key]
+                    removed.push("第 " + (detached.nodes.indexOf(node) + 1) + " 个节点的参数 " + key)
+                }
+            }
+            for (const [index, rule] of (node.conditions || []).entries()) {
+                if (typeof rule.value === "string" && risky(rule.value)) {
+                    // Removing a condition would broaden the branch. Refuse
+                    // export until the user deliberately changes the selector.
+                    return null
+                }
+            }
+        }
+        // Check the serialization again: unusual path-bearing node metadata /
+        // property names are not safely repairable without changing the graph.
+        function clean(value) {
+            if (typeof value === "string") return !risky(value)
+            if (!value || typeof value !== "object") return true
+            return Object.keys(value).every(key => !risky(key) && clean(value[key]))
+        }
+        return clean(detached) ? {json: JSON.stringify({portable_workflow: 1, workflow: detached}, null, 2), removed: removed} : null
+    }
+
+    function previewPortableCopy() {
+        const copy = portableCopy(model())
+        if (!copy) { notice = "节点名称、条件或布局含路径样式内容，请先手动修改再导出。"; return }
+        sharePreview.snapshot = copy
+        sharePreview.open()
+    }
+
     function show(paths, output) {
         files = Array.from(paths)
         outputDirectory = output
@@ -237,7 +338,9 @@ SurfaceDialog {
 
     function load(text) {
         try {
-            const plan = JSON.parse(text)
+            const document = JSON.parse(text)
+            const portable = document && document.portable_workflow === 1
+            const plan = portable ? document.workflow : document
             const classes = ["filter", "tool", "approval"]
             if (plan.version !== 1 || !Array.isArray(plan.nodes) || !plan.nodes.length || plan.nodes.length > 32)
                 throw Error("工作流需要版本 1 和 1–32 个节点")
@@ -260,7 +363,13 @@ SurfaceDialog {
                 throw Error("工作流包含循环连接")
             nodes = plan.nodes
             chosenId = nodes[0].id
-            notice = ""
+            if (portable) {
+                files = []
+                outputDirectory = ""
+                notice = "已打开分享副本。请重新选择本机文件和输出目录，并检查节点参数。"
+            } else {
+                notice = ""
+            }
             return true
         } catch (error) {
             notice = String(error)
@@ -342,6 +451,174 @@ SurfaceDialog {
                 editor.notice = "工作流已保存"
         }
     }
+    SurfaceDialog {
+        id: sharePreview
+        objectName: "workflowSharePreview"
+        property var snapshot: null
+        title: "确认导出可分享副本"
+        modal: true
+        width: Math.min(620, parent.width - 32)
+        anchors.centerIn: Overlay.overlay
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                text: "不包含本机输入、输出目录或自动触发规则。打开副本后需在本机重新选择文件与输出目录，并检查下列已清除参数。"
+                wrapMode: Text.WrapAnywhere
+            }
+            Label {
+                Layout.fillWidth: true
+                text: sharePreview.snapshot && sharePreview.snapshot.removed.length
+                    ? sharePreview.snapshot.removed.join("；") : "没有发现需要清除的路径参数。"
+                wrapMode: Text.WrapAnywhere
+                textFormat: Text.PlainText
+            }
+            Label {
+                Layout.fillWidth: true
+                text: "仍请检查其他文字和业务参数是否适合对外分享。只导出副本，不修改当前工作流。"
+                wrapMode: Text.WrapAnywhere
+            }
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            GlowButton { text: "取消"; onClicked: sharePreview.close() }
+            GlowButton {
+                text: "保存副本…"
+                onClicked: {
+                    shareSave.payload = sharePreview.snapshot ? sharePreview.snapshot.json : ""
+                    sharePreview.close()
+                    shareSave.open()
+                }
+            }
+        }
+    }
+    FileDialog {
+        id: shareSave
+        property string payload: ""
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["工作流 JSON (*.json)"]
+        defaultSuffix: "json"
+        onAccepted: {
+            if (payload && editor.controller.writeWorkflow(selectedFile, payload))
+                editor.notice = "可分享副本已保存"
+            payload = ""
+        }
+        onRejected: payload = ""
+    }
+    FileDialog {
+        id: compareFirst
+        title: "选择原工作流"
+        nameFilters: ["工作流 JSON (*.json)"]
+        onAccepted: {
+            compareSecond.snapshot = editor.controller.readWorkflow(selectedFile)
+            compareSecond.open()
+        }
+    }
+    FileDialog {
+        id: compareSecond
+        title: "选择对比工作流"
+        property string snapshot: ""
+        nameFilters: ["工作流 JSON (*.json)"]
+        onAccepted: {
+            compareResult.outcome = editor.compareWorkflowGraphs(snapshot, editor.controller.readWorkflow(selectedFile))
+            snapshot = ""
+            compareResult.open()
+        }
+        onRejected: snapshot = ""
+    }
+    SurfaceDialog {
+        id: compareResult
+        objectName: "workflowStructureCompare"
+        title: "工作流结构对比（只读）"
+        property var outcome: ({rows: [], total: 0})
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(640, parent.width - 32)
+        height: Math.min(440, parent.height - 32)
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                text: compareResult.outcome.error ||
+                    (compareResult.outcome.total ? "发现 " + compareResult.outcome.total + " 项差异，最多显示 200 项。"
+                                                : "未发现结构差异。画布位置不参与比较。")
+                wrapMode: Text.WrapAnywhere
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: compareResult.outcome.rows
+                delegate: Label {
+                    required property string modelData
+                    width: ListView.view.width
+                    text: modelData
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                }
+                ScrollBar.vertical: ScrollBar {}
+            }
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            GlowButton { text: "关闭"; onClicked: compareResult.close() }
+        }
+    }
+    FileDialog {
+        id: samplePicker
+        title: "单独选择 1–3 个试跑样本"
+        fileMode: FileDialog.OpenFiles
+        onAccepted: {
+            const paths = Array.from(selectedFiles, url => editor.controller.localPath(url))
+            if (paths.length < 1 || paths.length > 3 || paths.some(path => !path)) {
+                editor.notice = "请单独选择 1–3 个本地样本文件"
+                return
+            }
+            sampleConfirm.samples = paths
+            sampleConfirm.snapshot = editor.model()
+            sampleConfirm.open()
+        }
+    }
+    SurfaceDialog {
+        id: sampleConfirm
+        objectName: "workflowSampleConfirmation"
+        title: "确认执行样本试跑"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(650, parent.width - 32)
+        modal: true
+        property var samples: []
+        property var snapshot: null
+        onClosed: { samples = []; snapshot = null }
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                text: "这不是预演。确认后会复制样本并实际运行；产物保存到独立临时目录，不写入正式输出目录。人工确认节点仍需批准。退出万象或清空历史会移除临时样本和结果；请先另存需要的产物。"
+                wrapMode: Text.WrapAnywhere
+            }
+            Label {
+                Layout.fillWidth: true
+                text: sampleConfirm.samples.join("\n")
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+            }
+            Label {
+                Layout.fillWidth: true
+                text: "支持文件哈希、文本清理、图片格式转换及筛选／审批节点。涉及敏感信息时请仅选可测试的副本。"
+                wrapMode: Text.WrapAnywhere
+            }
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            GlowButton { text: "取消"; onClicked: sampleConfirm.close() }
+            GlowButton {
+                text: "确认试跑"
+                enabled: !!sampleConfirm.snapshot && sampleConfirm.samples.length > 0
+                onClicked: {
+                    const error = editor.controller.submitGraphSample(sampleConfirm.snapshot, sampleConfirm.samples)
+                    editor.notice = error || "样本试跑已入队；可在任务历史查看进度与临时输出。"
+                    sampleConfirm.close()
+                }
+            }
+        }
+    }
     FlowRules { id: trigger; objectName: "flowRules"; controller: editor.controller; editor: editor }
 
     contentItem: ColumnLayout {
@@ -377,6 +654,9 @@ SurfaceDialog {
             }
             GlowButton { text: "打开"; compact: true; quiet: true; onClicked: openGraph.open() }
             GlowButton { text: "保存"; compact: true; quiet: true; enabled: !!editor.nodes.length; onClicked: saveGraph.open() }
+            GlowButton { text: "对比 JSON"; compact: true; quiet: true; onClicked: compareFirst.open() }
+            GlowButton { text: "样本试跑"; compact: true; quiet: true; enabled: !!editor.nodes.length; onClicked: samplePicker.open() }
+            GlowButton { text: "分享副本"; compact: true; quiet: true; enabled: !!editor.nodes.length; onClicked: editor.previewPortableCopy() }
             GlowButton { text: "自动触发"; compact: true; quiet: true; glyph: "clock"; onClicked: trigger.open() }
             GlowButton {
                 text: "节点参数"; glyph: "panels"; quiet: true; compact: true

@@ -1,7 +1,7 @@
 from .core import *
 from collections import Counter
 from datetime import datetime
-import zipfile, stat, mimetypes
+import zipfile, stat, mimetypes, unicodedata
 from PIL import Image
 
 @tool('file.hash','文件','文件哈希校验',[param('algorithm','算法','sha256','choice',['sha256','sha512','sha1','md5']),param('expected','预期值（单文件，可空）','')])
@@ -42,12 +42,25 @@ def rename_rows(ctx, inputs, params):
     replacement = str(params['replacement'])
     if expression is not None and len(replacement) > 1024:
         raise ValueError('替换字符串最多 1024 个字符')
+    overrides = params['manual_names']
+    if overrides == '':
+        overrides = {}
+    if (not isinstance(overrides, dict) or len(overrides) > 1000
+            or any(not isinstance(key, str) or not key or len(key) > 32768
+                   or not isinstance(value, str) or not value or len(value) > 255
+                   for key, value in overrides.items())):
+        raise ValueError('自定义文件名参数无效，最多可修改 1000 项，每项最多 255 字符')
+    remaining = set(overrides)
     deadline = time.monotonic() + 3
     rows = []
     for index, path in enumerate(regular_files(inputs, ctx)):
+        source = output_path(path)
         name, error = '', ''
         try:
-            if mode == 'number':
+            if source in overrides:
+                remaining.discard(source)
+                name = overrides[source]
+            elif mode == 'number':
                 stem = str(params['prefix']) + str(index + start).zfill(digits)
                 if truth(params['keep_name']):
                     stem += '-' + path.stem
@@ -63,19 +76,26 @@ def rename_rows(ctx, inputs, params):
                     stem = photo_date(path) + '-' + path.stem
                 except (OSError, ValueError, TypeError, SyntaxError):
                     raise ValueError('没有有效的 EXIF 拍摄日期') from None
-            if not stem.strip():
-                raise ValueError('新文件名不能为空')
-            name = safe_name(stem + path.suffix)
-            if len(name.encode('utf-16-le')) > 510:
+            if source not in overrides:
+                if not stem.strip():
+                    raise ValueError('新文件名不能为空')
+                name = stem + path.suffix
+            name = safe_name(name)
+            if len(name.encode('utf-16-le')) > 510 or (os.name != 'nt' and len(os.fsencode(name)) > 255):
                 raise ValueError('新文件名过长')
         except ValueError as exc:
             error = str(exc)
-        rows.append(dict(source=output_path(path), old=path.name, name=name, error=error))
+        rows.append(dict(source=source, old=path.name, name=name, error=error, custom=source in overrides))
+    if remaining:
+        raise ValueError('自定义文件名对应的原文件已不在输入中，请返回后重新预览')
     if not rows:
         raise ValueError('没有可重命名的普通文件')
-    used = Counter(row['name'].casefold() for row in rows if not row['error'])
+    def collision_key(name):
+        return unicodedata.normalize('NFC', name).casefold()
+
+    used = Counter(collision_key(row['name']) for row in rows if not row['error'])
     for row in rows:
-        if not row['error'] and used[row['name'].casefold()] > 1:
+        if not row['error'] and used[collision_key(row['name'])] > 1:
             row['error'] = '新文件名重复（不区分大小写）'
     return rows
 
@@ -104,9 +124,12 @@ def preview_rename(request):
     param('prefix', '前缀', 'file-'), param('start', '起始序号', '1', 'number'),
     param('digits', '序号位数', '4', 'number'), param('keep_name', '保留原文件名', 'false', 'bool'),
     param('find', '搜索文字'), param('replacement', '替换为（可空）'),
-    param('expected_plan', '预览校验值', '', 'internal')],
+    param('expected_plan', '预览校验值', '', 'internal'),
+    param('manual_names', '逐项自定义文件名', '', 'internal')],
     description='支持编号、文字与正则替换或 EXIF 拍摄日期，输出独立的副本。')
 def rename(ctx, inputs, params):
+    if params['manual_names'] and not params['expected_plan']:
+        raise ValueError('请先预览自定义文件名')
     rows = rename_rows(ctx, inputs, params)
     for row in rows:
         if row['error']:

@@ -269,7 +269,8 @@ ApplicationWindow {
     }
 
     function runCommand(entry) {
-        if (entry.kind === "workspace") openWorkspace(entry.id)
+        if (entry.kind === "workflowFavorite") localLibrary.showFavoriteCommand(entry.libraryId, entry.path)
+        else if (entry.kind === "workspace") openWorkspace(entry.id)
         else if (entry.kind === "tool") {
             chooseTool(entry.tool)
         } else if (entry.id === "tasks") showTasks()
@@ -365,6 +366,17 @@ ApplicationWindow {
         return accepted
     }
 
+    function pasteClipboardInput() {
+        const result = backend.pasteClipboardInput()
+        if (result.error || !result.path) {
+            workflowNotice = result.error || "无法导入剪贴板"
+            return false
+        }
+        inputs = inputs.concat([result.path])
+        workflowNotice = "已添加剪贴板临时副本，退出万象后不能复用"
+        return true
+    }
+
     function moveInput(from, to) {
         if (from < 0 || from >= inputs.length || to < 0 || to >= inputs.length)
             return
@@ -383,6 +395,40 @@ ApplicationWindow {
             studioPreview.show(spec, [path], {}, output.text)
     }
 
+    property var jobPreflightResult: null
+    property string jobPreflightFingerprint: ""
+    readonly property string jobPreflightKey: JSON.stringify([selected ? selected.id : "", inputs, output.text])
+    readonly property var currentJobPreflight: jobPreflightKey === jobPreflightFingerprint ? jobPreflightResult : null
+
+    function checkSelectedJob() {
+        if (!selected)
+            return null
+        jobPreflightFingerprint = jobPreflightKey
+        jobPreflightResult = backend.jobPreflight([selected.id], inputs, output.text)
+        return jobPreflightResult
+    }
+
+    function jobPreflightText(result) {
+        if (!result)
+            return ""
+        const checks = []
+        if (result.error)
+            checks.push(result.error)
+        else {
+            checks.push(!result.directoryKnown ? "输出目录状态未知" :
+                        result.directoryExists ? "输出目录初步检查通过" : "输出目录尚未创建，将使用现有父目录")
+            checks.push(result.enginesKnown ? "所需引擎已检测" : "引擎状态尚未确认")
+        }
+        checks.push(result.freeKnown ? "可用空间约 " + (result.freeBytes / 1048576).toFixed(1) + " MiB" : "可用空间未知")
+        if (result.estimateKnown)
+            checks.push("输入约 " + (result.inputBytes / 1048576).toFixed(1) + " MiB，实际输出大小未知")
+        else
+            checks.push("无法估算输入总大小")
+        if (result.warning)
+            checks.push(result.warning)
+        return checks.join("；")
+    }
+
     function submitSelected() {
         workflowNotice = ""
         if (selected.id === "file.rename") {
@@ -390,6 +436,9 @@ ApplicationWindow {
         } else if (hasStudioPreview) {
             openStudioPreview()
         } else {
+            const preflight = checkSelectedJob()
+            if (preflight && preflight.error)
+                return
             backend.submit(selected.id, inputs, params, output.text)
             for (const parameter of selected.params)
                 if (parameter.kind === "password")
@@ -408,12 +457,12 @@ ApplicationWindow {
         return "开始处理"
     }
 
-    function openRenamePreview() {
+    function openRenamePreview(presetIdentity) {
         if (backend.inspecting) {
             workflowNotice = "请等待当前预览或检查结束"
             return
         }
-        renamePreview.showPreview(inputs, params, output.text)
+        renamePreview.showPreview(inputs, params, output.text, presetIdentity || "")
     }
 
     function openStudioPreview() {
@@ -548,6 +597,23 @@ ApplicationWindow {
             presetFits(preset, presetTools(preset), paths, suffixes))
     }
 
+    function presetIdentity(preset) {
+        function canonical(value) {
+            if (Array.isArray(value)) return value.map(canonical)
+            if (value !== null && typeof value === "object")
+                return Object.keys(value).sort().map(key => [key, canonical(value[key])])
+            return value
+        }
+        return JSON.stringify(canonical({
+            name: preset.name,
+            builtIn: !!preset.builtIn,
+            tool: preset.tool || "",
+            steps: preset.steps || [],
+            params: preset.params || {},
+            suffixes: Array.from(preset.suffixes || [])
+        }))
+    }
+
     function runPreset(preset) {
         const tools = presetTools(preset)
         if (!presetFits(preset, tools, inputs, Array.from(backend.inputSuffixes(inputs)))) {
@@ -563,8 +629,10 @@ ApplicationWindow {
             showMissingEngines()
             return
         }
+        const identity = presetIdentity(preset)
         if (preset.steps) {
-            backend.submitWorkflow(preset.steps, inputs, output.text)
+            if (!backend.submitPreset(identity, "", preset.steps, inputs, {}, output.text))
+                workflowNotice = "未能启动所选工作流预设"
             presetManager.close()
             return
         }
@@ -576,9 +644,9 @@ ApplicationWindow {
         params = values
         presetManager.close()
         if (tool.id === "file.rename")
-            openRenamePreview()
-        else
-            backend.submit(tool.id, inputs, values, output.text)
+            openRenamePreview(identity)
+        else if (!backend.submitPreset(identity, tool.id, [], inputs, values, output.text))
+            workflowNotice = "未能启动所选预设"
     }
 
     function chooseTool(tool) {
@@ -777,6 +845,10 @@ ApplicationWindow {
         onScanSearchRequested: path => studioPreview.show({id: "file.index_search", label: "搜索扫描资料"},
             [path], {query: "", scope: "content", suffix: "pdf", limit: 100}, output.text)
         onPrivacyReportRequested: (index, path) => imagePrivacy.showReport(index, path)
+        onScanQualityPageRequested: (path, page) => {
+            pdfReader.open()
+            pdfReader.openDocumentAt(path, page)
+        }
     }
     ImagePrivacy {
         id: imagePrivacy
@@ -805,6 +877,12 @@ ApplicationWindow {
 
         contentItem: ColumnLayout {
             spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: "仅统计当前保留的完成记录。更新前没有预设来源记录。"
+                color: Theme.muted
+                wrapMode: Text.WordWrap
+            }
             ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -814,7 +892,18 @@ ApplicationWindow {
                     required property var modelData
                     readonly property var tools: root.presetTools(modelData)
                     width: ListView.view.width
-                    Label { text: modelData.name + (modelData.steps ? " · " + modelData.steps.length + " 步" : ""); textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Label { text: modelData.name + (modelData.steps ? " · " + modelData.steps.length + " 步" : ""); textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight }
+                        Label {
+                            text: favorites.usageLabel("presetUsageKey", backend.presetUsageKey(root.presetIdentity(modelData)))
+                            Layout.fillWidth: true
+                            color: Theme.muted
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+                    }
                     GlowButton {
                         text: !root.presetMissing(tools).length ? "运行" :
                               backend.hasBundledEngines ? "引擎不可用" : "配置引擎"
@@ -868,6 +957,7 @@ ApplicationWindow {
     FlowPreview {
         id: libraryFlowPreview
         objectName: "libraryFlowPreview"
+        onFavoritesChanged: localLibrary.refresh()
         controller: backend
         onSubmitted: { localLibrary.close(); projectWorkbench.close(); root.showTasks() }
     }
@@ -898,7 +988,12 @@ ApplicationWindow {
     CommandPalette {
         id: commandPalette
         objectName: "commandPalette"
-        entries: query.length ? root.commands : root.commandSuggestions()
+        entries: query.trim() ? root.commands : root.commandSuggestions()
+        onOpeningPalette: {
+            const catalog = backend.libraryView()
+            favoriteEntries = ToolSearch.workflowFavoriteCommands(catalog.libraries)
+        }
+        onClosed: favoriteEntries = []
         onChosen: entry => root.runCommand(entry)
     }
     Shortcut {
@@ -1248,6 +1343,8 @@ ApplicationWindow {
                         prominent: true
                         onFilesRequested: files.open()
                         onFolderRequested: folder.open()
+                        onClipboardRequested: root.pasteClipboardInput()
+                        allowClipboard: true
                         onImported: urls => root.addUrls(urls)
                     }
                     ColumnLayout {
@@ -1472,6 +1569,8 @@ ApplicationWindow {
                     count: root.inputs.length
                     onFilesRequested: files.open()
                     onFolderRequested: folder.open()
+                    onClipboardRequested: root.pasteClipboardInput()
+                    allowClipboard: true
                     onImported: urls => root.addUrls(urls)
                 }
                 RowLayout {
@@ -1710,6 +1809,22 @@ ApplicationWindow {
                           root.selected.maximum ? "支持 " + root.selected.minimum + "–" + root.selected.maximum + " 项输入" :
                                                   "至少需要 " + root.selected.minimum + " 项输入") : ""
                     wrapMode: Text.WordWrap; color: Theme.muted; font.pixelSize: 11
+                }
+                GlowButton {
+                    objectName: "jobPreflightButton"
+                    text: "提交前检查"
+                    quiet: true; compact: true; Layout.fillWidth: true
+                    enabled: !!root.selected && root.inputCountValid && output.text.trim().length > 0
+                    onClicked: root.checkSelectedJob()
+                }
+                Label {
+                    objectName: "jobPreflightSummary"
+                    visible: !!root.currentJobPreflight
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: root.jobPreflightText(root.currentJobPreflight)
+                    color: root.currentJobPreflight && root.currentJobPreflight.error ? Theme.ink : Theme.muted
                 }
                 GlowButton {
                     objectName: "runSelectedTool"

@@ -83,8 +83,26 @@ inline QVariantMap taskOutputRow(const QFileInfo &file, const QVariantMap &detai
         if (valid && size >= 0)
             row.insert(key, size);
     }
+    const auto retry = details.value("image_target_retry").toMap();
+    const auto target = row.value("target_bytes").toLongLong();
+    if (file.isFile() && target > 0 && file.size() > target && !retry.isEmpty()) {
+        const auto path = QDir::cleanPath(comparableTaskPath(retry.value("path").toString()));
+        const auto format = retry.value("format").toString();
+        bool sized = false, dated = false;
+        const auto bytes = retry.value("bytes").toLongLong(&sized);
+        const auto modified = retry.value("modified_ms").toLongLong(&dated);
+        if (QStringList{"jpg", "webp", "png", "avif"}.contains(format) &&
+            file.suffix().toLower() == format && QDir::isAbsolutePath(path) && path.size() <= 32767 &&
+            sized && bytes >= 0 && dated)
+            row.insert("imageTargetRetry", QVariantMap{{"path", path}, {"format", format},
+                                                     {"bytes", bytes}, {"modifiedMs", modified}});
+    }
     if (file.isFile() && file.suffix() == "sqlite" && details.value("scan_index").toBool())
         row.insert("scanIndex", true);
+    const auto scan = details.value("scan_quality_source").toMap();
+    if (file.isFile() && file.fileName() == "scan-quality.json" && scan.contains("bytes") && scan.contains("modified_ms"))
+        row.insert("scanQualitySource", QVariantMap{{"bytes", scan.value("bytes")},
+                                                    {"modifiedMs", scan.value("modified_ms")}});
     if (file.isFile() && file.fileName().endsWith(".omnora-image-privacy.json") && details.contains("image_privacy")) {
         QVariantMap totals;
         const auto counts = details.value("image_privacy").toMap();

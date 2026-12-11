@@ -45,6 +45,8 @@ def accepted_formats(tool):
 
 
 def output_format(tool, params):
+    if tool == 'pdf.from_images' and str(params.get('page_map', 'false')).lower() in ('true', '1', 'yes', 'on'):
+        return None  # A PDF plus a JSON sidecar is not a single known downstream format.
     if tool in {'pdf.merge', 'pdf.split', 'pdf.ocr', 'pdf.compress', 'pdf.compress_target',
                 'pdf.from_images', 'pdf.compose', 'pdf.select', 'pdf.clean_scan', 'pdf.split_groups',
                 'pdf.number', 'pdf.watermark', 'pdf.crop', 'doc.pdf', 'doc.epub_pdf'}:
@@ -58,7 +60,8 @@ def output_format(tool, params):
         return 'txt'
     if tool == 'video.gif':
         return 'gif'
-    if tool in {'file.hash', 'image.qr_scan', 'file.index_search', 'file.compare_versions'}:
+    if tool in {'file.hash', 'image.qr_scan', 'file.index_search', 'file.compare_versions',
+                'pdf.binding_check', 'pdf.scan_quality', 'subtitle.audit_health'}:
         return 'json'
     if tool == 'subtitle.image_ocr':
         return 'srt'
@@ -173,12 +176,15 @@ def preview_workflow(request, available):
         if len(files) > MAX_INPUTS:
             raise InvalidRequest('预演目录中有超过 1000 个文件')
     cache, produced, results, predicted_outputs = {}, {'input': files}, [], {}
+    all_sources = {item.source for item in files}
+    routed, unresolved = set(), set()
     for node in nodes:
         incoming = list(dict.fromkeys(item for parent in node['from'] for item in produced[parent]))
         if len(incoming) > 4096:
             raise InvalidRequest('预演节点的输入组合超过 4096 项')
         messages, next_items, predicted = [], [], []
         if node['kind'] == 'approval':
+            unresolved.update(item.source for item in incoming)
             next_items = [PreviewItem(item.source, item.suffix, item.stage, True) for item in incoming]
             messages.append('实际产物需要批准后才能继续')
         elif node['kind'] == 'filter':
@@ -187,6 +193,14 @@ def preview_workflow(request, available):
                 if keep is not False:
                     next_items.append(PreviewItem(item.source, item.suffix, item.stage, item.uncertain or keep is None))
         else:
+            # Only report whether a route reaches a tool. Suffix hints,
+            # engine availability and predicted outputs are not proof of
+            # successful processing or a reason to mark a source skipped.
+            for item in incoming:
+                if item.stage == 'input' and not item.uncertain:
+                    routed.add(item.source)
+                else:
+                    unresolved.add(item.source)
             spec = TOOLS[node['tool']][0]
             missing = [engine for engine in spec['engines'] if not available.get(engine, False)]
             if missing:
@@ -217,4 +231,9 @@ def preview_workflow(request, available):
                             incoming_estimates=sum(item.uncertain for item in incoming),
                             files=[output_path(item.source) for item in next_items[:12]], messages=messages,
                             formats=predicted))
-    return dict(inputs=len(files), nodes=results)
+    # Count unique original sources across all branches, independent of the
+    # truncated display samples. An unresolved branch is never 'no route'.
+    no_tool_route = all_sources - routed - unresolved
+    return dict(inputs=len(files), nodes=results,
+                summary=dict(routed=len(routed - unresolved), uncertain=len(unresolved),
+                             no_tool_route=len(no_tool_route)))

@@ -15,6 +15,13 @@ SurfaceDialog {
         .map(item => item.path)
     readonly property var scanPdfs: items.some(item => item.scanIndex) ?
         items.filter(item => item.available && item.pdf).map(item => item.path) : []
+    readonly property var oversizeFiles: controller.jobs[jobIndex]?.toolId === "image.compress"
+        ? items.filter(item => item.available && !item.sizeChanged && !!item.imageTargetRetry).map(item => item.path)
+        : []
+    property bool onlyOversize: false
+    readonly property var displayedItems: onlyOversize && oversizeFiles.length
+        ? items.filter(item => oversizeFiles.includes(item.path)) : items
+    readonly property var selectedOversize: selected.filter(path => oversizeFiles.includes(path))
     property string notice: ""
     property var retryItem: null
     property var retryPaths: []
@@ -22,6 +29,9 @@ SurfaceDialog {
     signal libraryRequested(string taskId, var paths)
     signal scanSearchRequested(string path)
     signal privacyReportRequested(int job, string path)
+    signal scanQualityPageRequested(string path, int page)
+    property var scanQualityRows: []
+    property string scanQualityReport: ""
     required property string outputPath
 
     title: "任务结果"
@@ -36,6 +46,7 @@ SurfaceDialog {
         directory = folder
         items = Array.from(controller.resultItems(index))
         selected = []
+        onlyOversize = false
         notice = ""
         open()
     }
@@ -46,6 +57,16 @@ SurfaceDialog {
 
     function selectScanPdfs() {
         selected = scanPdfs.slice()
+    }
+
+    function retryOversize() {
+        if (!selectedOversize.length || selectedOversize.length > 256 || !outputPath)
+            return false
+        notice = controller.submitImageTargetRetry(jobIndex, selectedOversize, outputPath)
+        if (notice)
+            return false
+        close()
+        return true
     }
 
     function openLibrary() {
@@ -84,6 +105,33 @@ SurfaceDialog {
     function openPrivacyReport(path) {
         close()
         privacyReportRequested(jobIndex, path)
+    }
+
+    function reviewScanQuality(path) {
+        const report = controller.scanQualityPages(jobIndex, path)
+        if (!report.path) {
+            notice = "无法定位源页，请确认源 PDF 和报告未移动或改写。"
+            return false
+        }
+        scanQualityReport = path
+        scanQualityRows = report.pages
+        scanQualityPicker.currentIndex = 0
+        scanQualityDialog.open()
+        return true
+    }
+
+    function jumpToScanQualityPage() {
+        const report = controller.scanQualityPages(jobIndex, scanQualityReport)
+        const current = scanQualityRows[scanQualityPicker.currentIndex]
+        if (!report.path || !current || !report.pages.some(entry => entry.page === current.page)) {
+            scanQualityDialog.close()
+            notice = "源 PDF 或报告已变化，请重新检查。"
+            return false
+        }
+        scanQualityDialog.close()
+        close()
+        scanQualityPageRequested(report.path, current.page - 1)
+        return true
     }
 
     function reviewRetry(item) {
@@ -132,12 +180,44 @@ SurfaceDialog {
                 onClicked: dialog.selected = []
             }
         }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: dialog.oversizeFiles.length > 0
+            Label {
+                Layout.fillWidth: true
+                text: "超出目标 " + dialog.oversizeFiles.length + " 项。重试会允许缩小尺寸并生成新副本。"
+                wrapMode: Text.WordWrap
+            }
+            GlowButton {
+                text: dialog.onlyOversize ? "显示全部" : "只看超标"
+                compact: true
+                onClicked: dialog.onlyOversize = !dialog.onlyOversize
+            }
+            GlowButton {
+                text: "选中超标项"
+                compact: true
+                objectName: "selectOversizeImageResults"
+                onClicked: {
+                    dialog.onlyOversize = true
+                    dialog.selected = dialog.oversizeFiles.slice(0, 256)
+                    dialog.notice = dialog.oversizeFiles.length > 256
+                        ? "一次最多重试 256 项，已勾选前 256 项。" : ""
+                }
+            }
+            GlowButton {
+                text: "重试所选超标 (" + dialog.selectedOversize.length + ")"
+                compact: true
+                objectName: "retryOversizeImageResults"
+                enabled: dialog.selectedOversize.length > 0 && dialog.selectedOversize.length <= 256 && !!dialog.outputPath
+                onClicked: dialog.retryOversize()
+            }
+        }
         ListView {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             spacing: 4
-            model: dialog.items
+            model: dialog.displayedItems
             delegate: RowLayout {
                 id: entry
                 required property var modelData
@@ -211,6 +291,12 @@ SurfaceDialog {
                     onClicked: dialog.openItem(entry.modelData.path)
                 }
                 GlowButton {
+                    text: "复核源页"
+                    visible: !!entry.modelData.scanQualitySource
+                    enabled: entry.modelData.available && !dialog.controller.inspecting
+                    onClicked: dialog.reviewScanQuality(entry.modelData.path)
+                }
+                GlowButton {
                     text: "查看验证报告"
                     visible: !!entry.modelData.imagePrivacy
                     enabled: entry.modelData.available && !dialog.controller.inspecting
@@ -223,6 +309,12 @@ SurfaceDialog {
         RowLayout {
             Layout.fillWidth: true
             GlowButton { text: "打开输出目录"; onClicked: dialog.controller.openFolder(dialog.directory) }
+            GlowButton {
+                objectName: "openTaskComparison"
+                text: "对比两批结果"
+                enabled: !!dialog.taskId && comparison.eligible.length > 1
+                onClicked: comparison.showComparison(dialog.taskId)
+            }
             Item { Layout.fillWidth: true }
             GlowButton { text: "关闭"; onClicked: dialog.close() }
             GlowButton {
@@ -237,6 +329,31 @@ SurfaceDialog {
                 enabled: dialog.selected.length > 0
                 onClicked: dialog.useSelected()
             }
+        }
+    }
+
+    TaskComparison { id: comparison; controller: dialog.controller }
+
+    Dialog {
+        id: scanQualityDialog
+        title: "扫描质量 · 复核源页"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(parent.width - 32, 560)
+        modal: true
+        contentItem: ColumnLayout {
+            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "以下是初筛提示，不是自动修复结论。选择页码后可在原件中核对。" }
+            ComboBox {
+                id: scanQualityPicker
+                Layout.fillWidth: true
+                objectName: "scanQualityPagePicker"
+                model: dialog.scanQualityRows
+                textRole: "label"
+            }
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            GlowButton { text: "取消"; onClicked: scanQualityDialog.close() }
+            GlowButton { text: "跳到源页"; onClicked: dialog.jumpToScanQualityPage() }
         }
     }
 

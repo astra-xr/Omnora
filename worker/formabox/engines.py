@@ -1,14 +1,16 @@
 from pathlib import Path
 import tempfile
+import os
+import shutil
 import wave
 from zipfile import ZipFile
 
 from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfReader
 
-from .core import Context, find_executable
+from .core import Context, bundled_engine, find_executable
 from .imageops import run_tesseract
-from .textops import office, office_engine
+from .textops import office_export, office_engine
 
 
 def test_ffmpeg(ctx, engine):
@@ -40,7 +42,7 @@ def test_tesseract(ctx, engine):
     return '中英文字库可用，文字识别测试通过'
 
 
-def test_office(ctx, _engine):
+def test_office(ctx, engine):
     path = ctx.path('sample.docx')
     with ZipFile(path, 'w') as archive:
         archive.writestr('[Content_Types].xml',
@@ -55,7 +57,7 @@ def test_office(ctx, _engine):
         archive.writestr('word/document.xml',
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             '<w:body><w:p><w:r><w:t>FormaBox Engine Test</w:t></w:r></w:p></w:body></w:document>')
-    pdf, = office(ctx, [path], {}, timeout=25)
+    pdf, = office_export(ctx, [path], "pdf", timeout=25, executable=engine)
     document = PdfReader(pdf)
     if len(document.pages) != 1 or 'FormaBox Engine Test' not in (document.pages[0].extract_text() or ''):
         raise RuntimeError('转换结果缺少测试文档正文')
@@ -88,4 +90,62 @@ def check_engines():
             except Exception as error:
                 message = str(error).strip()[-650:] or '试跑失败'
         results[name] = dict(ok=ok, path=path or '', message=message)
+    return results
+
+
+def bundled_whisper(ctx, engine):
+    from .studio_speech import model_path
+    executable = test_whisper(ctx, engine)
+    try:
+        model = model_path(ctx, False)
+    except (ValueError, OSError) as error:
+        return 'available', executable + '；本地模型不可用，未试跑推理，也未下载（' + str(error)[:240] + '）'
+    sample = ctx.path('probe.wav')
+    with wave.open(str(sample), 'wb') as sound:
+        sound.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+        sound.writeframes(b'\0' * 32000)
+    local = ctx.path('model.bin')
+    try:
+        os.link(model, local)
+    except OSError:
+        shutil.copyfile(model, local)
+    ctx.run([engine, '-m', 'model.bin', '-f', 'probe.wav', '-l', 'en', '-t', '2',
+             '-ng', '-nt', '-otxt', '-of', 'probe'], cwd=ctx.root, timeout=30)
+    if not (ctx.root/'probe.txt').is_file():
+        raise RuntimeError('Whisper 未写出静音样本的结果文件')
+    return 'exercised', '已校验本地模型并完成 1 秒静音样本推理；未验证语音识别准确率'
+
+
+def check_bundled_engines():
+    probes = (
+        ('LibreOffice', 'soffice', test_office),
+        ('ffmpeg', 'ffmpeg', test_ffmpeg),
+        ('tesseract', 'tesseract', test_tesseract),
+        ('whisper-cli', 'whisper-cli', bundled_whisper),
+    )
+    results = {}
+    for name, key, probe in probes:
+        path = bundled_engine(key)
+        status, detail, version = 'missing', '未找到随本安装提供的引擎；未调用系统或自定义版本', ''
+        if path:
+            with tempfile.TemporaryDirectory(prefix='omnora-bundled-check-') as temp:
+                ctx = Context(Path(temp),progress=lambda *args,**fields:None)
+                try:
+                    if key == 'tesseract':
+                        details = run_tesseract(ctx,path,'--version',timeout=6)
+                    else:
+                        details = ctx.run([path, '-version' if key=='ffmpeg' else
+                                           '--help' if key=='whisper-cli' else '--version'], timeout=6)
+                    version = next((line.strip() for line in details.splitlines() if line.strip()), '')[:160]
+                    if key == 'whisper-cli' and not version.lower().startswith(('whisper version','whisper.cpp version')):
+                        version = ''  # help banner is not a version
+                except Exception:
+                    pass  # Version flag support and a successful probe are distinct.
+                try:
+                    report = probe(ctx,path)
+                    status,detail = report if isinstance(report,tuple) else ('exercised',report)
+                except Exception as error:
+                    status, detail = 'failed', str(error).strip()[-650:] or '样本试跑失败'
+        results[name] = dict(ok=status == 'exercised', path=path or '', message=detail,
+                             status=status, version=version, bundled=True)
     return results

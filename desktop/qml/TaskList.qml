@@ -74,7 +74,7 @@ Item {
                         elide: Text.ElideRight
                     }
                 }
-                Label { text: task.paused ? "已暂停" : task.state; color: stateColor; font.pixelSize: 11 }
+                Label { text: task.pauseRequested ? "安全暂停中" : task.paused ? "已暂停" : task.state; color: stateColor; font.pixelSize: 11 }
                 Label {
                     visible: !!when
                     text: when ? Qt.formatDateTime(new Date(when), "MM-dd HH:mm") : ""
@@ -103,6 +103,13 @@ Item {
                     visible: !pane.compact && waiting
                     text: task.paused ? "继续排队" : "暂停排队"
                     onClicked: pane.controller.pauseQueued(modelData.index, !task.paused)
+                }
+                GlowButton {
+                    quiet: true; compact: true
+                    visible: !pane.compact && running && task.toolId === "folder.batch"
+                    enabled: !task.pauseRequested
+                    text: "处理完当前文件后暂停"
+                    onClicked: pane.controller.pauseRunningBatch(modelData.index)
                 }
                 GlowButton {
                     quiet: true; compact: true

@@ -7,6 +7,7 @@
 #include <QQueue>
 #include <QHash>
 #include <QTemporaryDir>
+#include <vector>
 #include <QTimer>
 #include <QWindow>
 #include <QJsonObject>
@@ -15,6 +16,7 @@
 #include "extensionstore.h"
 #include "flowschedule.h"
 #include "inspectionrunner.h"
+#include "librarycomparison.h"
 #include "previewservice.h"
 #include "projectcatalog.h"
 #include "taskstore.h"
@@ -54,6 +56,15 @@ public:
  QString activeProject() const { return m_activeProject; }
  Q_INVOKABLE QString reloadProjects();
  Q_INVOKABLE QVariantMap libraryView() const { return projectCatalog.libraryView(); }
+ Q_INVOKABLE QString exportLibraryConfiguration(const QUrl &target) const {
+  return LibraryComparison::exportConfiguration(projectCatalog.libraryView(), localPath(target));
+ }
+ Q_INVOKABLE QVariantMap compareLibraryConfigurations(const QUrl &before, const QUrl &after) const {
+  return LibraryComparison::compareConfigurations(localPath(before), localPath(after));
+ }
+ Q_INVOKABLE QVariantMap compareLibraryReferences(const QString &left, const QString &right) const {
+  return LibraryComparison::compareReferences(projectCatalog.libraryView(), left, right);
+ }
  Q_INVOKABLE QString checkLibraryReferences(const QString &id);
  Q_INVOKABLE QString previewLibraryImport(const QString &id, const QStringList &paths, const QString &taskId);
  Q_INVOKABLE QString confirmLibraryImport(const QString &id, const QVariantList &selection, const QString &taskId);
@@ -105,6 +116,26 @@ public:
  Q_INVOKABLE QString searchProject(const QString &id, const QString &query);
  Q_INVOKABLE QString searchLibrary(const QString &id, const QVariantMap &filter, const QStringList &shown, const QString &query);
  Q_INVOKABLE QString findLibraryFiles(const QString &id, const QVariantMap &filter, const QStringList &shown, const QVariantMap &fields);
+ Q_INVOKABLE QString openLibraryCollection(const QString &id, const QString &queryId, int recentDays);
+ Q_INVOKABLE QString validateLibraryCollectionHit(const QString &id, const QString &queryId, const QVariantMap &hit) const;
+ Q_INVOKABLE QString rememberLibraryWorkflow(const QString &id, const QUrl &file, const QString &previewedText = {}) const {
+  return projectCatalog.rememberLibraryWorkflow(id, localPath(file), previewedText);
+ }
+ Q_INVOKABLE QString relocateLibraryWorkflow(const QString &id, const QString &previous, const QUrl &file) const {
+  return projectCatalog.relocateLibraryWorkflow(id, previous, localPath(file));
+ }
+ Q_INVOKABLE QString setLibraryWorkflowLabel(const QString &id, const QString &path, const QString &label) const {
+  return projectCatalog.setLibraryWorkflowLabel(id, path, label);
+ }
+ Q_INVOKABLE QString forgetLibraryWorkflow(const QString &id, const QString &path) const {
+  return projectCatalog.forgetLibraryWorkflow(id, path);
+ }
+ Q_INVOKABLE QVariantMap libraryWorkflow(const QString &id, const QString &path) const {
+  return projectCatalog.libraryWorkflow(id, path);
+ }
+ Q_INVOKABLE QVariantMap readLocalWorkflow(const QUrl &file) const {
+  return ProjectCatalog::readLocalWorkflow(localPath(file));
+ }
  Q_INVOKABLE QVariantMap saveLibraryQuery(const QString &id, const QString &name, const QVariantMap &filter, const QVariantMap &fields) const {
   return projectCatalog.saveLibraryQuery(id, name, filter, fields);
  }
@@ -136,19 +167,29 @@ public:
  Q_INVOKABLE QString removePreset(const QString &name);
  Q_INVOKABLE QString saveWorkflowPreset(QString name, const QVariantList &steps, const QVariantList &inputs);
  Q_INVOKABLE QVariantList resultItems(int index) const;
+ Q_INVOKABLE QVariantMap scanQualityPages(int index, const QString &reportPath) const;
+ Q_INVOKABLE QVariantMap compareTaskResults(const QString &before, const QString &after) const;
+ Q_INVOKABLE QString presetUsageKey(const QString &identity) const;
+ Q_INVOKABLE bool submitPreset(const QString &identity, const QString &tool, const QVariantList &steps,
+                               const QVariantList &inputs, const QVariantMap &params, const QString &output);
  Q_INVOKABLE QVariantList useResults(int index, const QVariantList &paths) const;
  Q_INVOKABLE QString addTaskResultsToLibrary(const QString &libraryId, const QString &taskId, const QStringList &paths) const;
  Q_INVOKABLE bool openResult(int index, const QString &path);
  Q_INVOKABLE QVariantList taskEvents(const QString &taskId);
  Q_INVOKABLE QString taskDiagnostic(const QString &taskId);
+ Q_INVOKABLE QVariantMap jobPreflight(const QStringList &toolIds, const QVariantList &inputs, const QString &output) const;
+ Q_INVOKABLE QString taskDiagnosticBatch(const QStringList &taskIds);
+ Q_INVOKABLE QString exportTaskDiagnosticBatch(const QStringList &taskIds, const QUrl &destination);
  Q_INVOKABLE QString exportTaskDiagnostic(const QString &taskId, const QUrl &destination);
  Q_INVOKABLE void previewRename(const QVariantList &inputs, const QVariantMap &params);
+ Q_INVOKABLE QVariantMap pasteClipboardInput() const;
  Q_INVOKABLE void reload();
  Q_INVOKABLE QString localPath(const QUrl &url) const;
  Q_INVOKABLE QStringList inputSuffixes(const QVariantList &paths) const;
  Q_INVOKABLE QVariantMap inputMetadata(const QString &path) const;
  Q_INVOKABLE QVariantMap enginePaths() const;
  Q_INVOKABLE void checkEngines(const QVariantMap &paths, bool save);
+ Q_INVOKABLE void checkBundledEngines();
  Q_INVOKABLE void previewPdf(const QVariantList &inputs, int remaining);
  Q_INVOKABLE void clearPdfPreview();
  Q_INVOKABLE void previewPdfCompression(const QVariantList &inputs, const QString &pages, int targetKiB, int page);
@@ -159,12 +200,15 @@ public:
  Q_INVOKABLE void clearWorkbench(const QString &kind);
  Q_INVOKABLE QString saveWorkbench(const QString &kind, const QString &output, int revision = -1);
  Q_INVOKABLE void submit(QString tool,QVariantList inputs,QVariantMap params,QString output);
+ Q_INVOKABLE QString submitImageTargetRetry(int index, const QVariantList &outputs, const QString &output);
  Q_INVOKABLE QString submitScanRetry(int index, const QString &report, const QVariantList &paths, const QString &output);
  Q_INVOKABLE void submitWorkflow(QVariantList steps,QVariantList inputs,QString output);
  Q_INVOKABLE QString submitGraph(const QVariantMap &workflow, const QVariantList &inputs, const QString &output);
+ Q_INVOKABLE QString submitGraphSample(const QVariantMap &workflow, const QVariantList &samples);
  void resetFlowObservations() { flowSchedule.resetObservations(); }
- Q_INVOKABLE QVariantMap flowRule() const { return flowSchedule.settings(); }
+ Q_INVOKABLE QVariantMap flowRule() const;
  Q_INVOKABLE QString configureFlow(const QVariantMap &configuration);
+ Q_INVOKABLE QString snoozeFlowRule(const QString &id, qint64 until);
  Q_INVOKABLE QString flowRuleAction(const QString &id, const QString &operation);
  Q_INVOKABLE QString flowTemplate(const QString &name) const;
  bool keepInTray() const;
@@ -176,6 +220,7 @@ public:
  Q_INVOKABLE bool hasFlowReport(const QString &taskId) const;
  Q_INVOKABLE bool openFlowReport(const QString &taskId);
  Q_INVOKABLE void cancel(int index);
+ Q_INVOKABLE void pauseRunningBatch(int index);
  Q_INVOKABLE void pauseQueued(int index, bool paused);
  Q_INVOKABLE void retry(int index);
  Q_INVOKABLE QString readWorkflow(const QUrl &url);
@@ -195,6 +240,7 @@ signals:
  void projectsChanged();
  void projectSearchReady(QString projectId, QVariantMap result, QString error);
  void librarySearchReady(QString libraryId, QVariantMap result, QString error);
+ void libraryCollectionReady(QString libraryId, QString queryId, QVariantMap result, QString error);
  void keepInTrayChanged();
  void studioPreviewReady(QVariantMap preview, QString error);
  void flowPreviewReady(QVariantMap result, QString error);
@@ -221,6 +267,7 @@ private:
   bool heavy = false;
   bool cancelTimedOut = false;
  };
+ std::vector<std::unique_ptr<QTemporaryDir>> sampleWorkspaces;
  const EngineRegistry engineRegistry;
  ToolRegistry toolRegistry;
  InspectionRunner inspection;
@@ -253,6 +300,7 @@ private:
  QString presetParameters(const QString &tool, const QVariantMap &params, QVariantMap &values) const;
  QString writePresets(const QVariantList &presets);
  QHash<int,QJsonObject> retryRequests;
+ QHash<int,QString> scanQualitySources;
  QVariantMap candidateEngines;
  bool saveEngines = false;
  void finishEngineCheck(const QJsonValue &result, QString error);
@@ -260,6 +308,7 @@ private:
                             const QString &command, QJsonObject request);
  QString recordPreviewExport(const PreviewService::SavedPreview &saved, const QString &title);
  void attachWorker(WorkerSlot &slot);
+ void updateQueueReasons();
  void startJob(WorkerSlot &slot, Request request, bool heavy);
  void finishJob(WorkerSlot &slot, QVariantMap values);
  void readWorkerOutput(WorkerSlot &slot, bool finished = false);

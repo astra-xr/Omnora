@@ -149,7 +149,7 @@ def table_layout(ctx, layer):
         char = layer.get_text_range(index, 1)
         if not char or char.isspace():
             continue
-        left, bottom, right, top = layer.get_charbox(index)
+        left, bottom, right, top = layer.get_charbox(index, loose=True)
         if right > left and top > bottom:
             glyphs.append((left, (top + bottom) / 2, right, char, top - bottom))
     if not glyphs:
@@ -167,27 +167,58 @@ def table_layout(ctx, layer):
         for x, _, end, char, _ in sorted(line, key=lambda item: item[0]):
             gap = x - right
             if not cells or gap > max(18, size * 2.4):
-                cells.append([x, char])
+                cells.append([x, char, end])
             else:
                 cells[-1][1] += (' ' if gap > max(1.5, size * .28) else '') + char
+                cells[-1][2] = end
             right = end
         rows.append(cells)
     blocks = []
+    reordered = False
     index = 0
     while index < len(rows):
         first = rows[index]
         stop = index + 1
+        aligned = [first]
+        full_rows = 1
+        tolerance = max(5, size * .6)
         if 2 <= len(first) <= 12:
-            while stop < len(rows) and len(rows[stop]) == len(first) and all(
-                    abs(a[0] - b[0]) <= max(5, size * .6) for a, b in zip(first, rows[stop])):
-                stop += 1
-        if stop - index >= 3:
-            blocks.append([[cell[1] for cell in line] for line in rows[index:stop]])
+            while stop < len(rows):
+                mapped = [None] * len(first)
+                previous = -1
+                for cell in rows[stop]:
+                    matches = [i for i in range(previous + 1, len(first))
+                               if (abs(cell[0] - first[i][0]) <= tolerance
+                                   or abs(cell[2] - first[i][2]) <= tolerance)]
+                    if len(matches) != 1:
+                        break
+                    previous = matches[0]
+                    mapped[previous] = cell
+                else:
+                    filled = sum(cell is not None for cell in mapped)
+                    if filled >= max(2, len(first)-1):
+                        full_rows += int(filled == len(first))
+                        aligned.append(mapped)
+                        stop += 1
+                        continue
+                break
+        # Two broad columns of prose are easily mistaken for table rows.
+        # Keep editable text in reading order rather than invent a Word table.
+        parallel_prose = len(first) == 2 and sum(
+            all(cell and len(cell[1].split()) >= 5 for cell in line)
+            for line in aligned) >= 3
+        if full_rows >= 3 and not parallel_prose:
+            blocks.append([[cell[1] if cell else '' for cell in line] for line in aligned])
+            index = stop
+        elif parallel_prose:
+            reordered = True
+            blocks.extend(cell[1] for column in range(2) for line in aligned
+                          if (cell := line[column]))
             index = stop
         else:
             blocks.append('    '.join(cell[1] for cell in first))
             index += 1
-    return blocks if any(isinstance(block, list) for block in blocks) else None
+    return blocks if reordered or any(isinstance(block, list) for block in blocks) else None
 
 
 def write_word_package(path, root, *, jpeg=False):
@@ -210,7 +241,7 @@ def write_word_package(path, root, *, jpeg=False):
       [param('pages', '页码范围（空为全部）', ''), param('ocr', '识别无文字层页面', 'false', 'bool'),
        param('tables', '尝试重建对齐文字表格', 'false', 'bool'),
        param('language', 'OCR 语言', 'chi_sim+eng')], maximum=8, engines=['pypdfium2'],
-      description='提取正文、按源页分页，可选扫描 OCR 或尝试重建原生文字表格。复杂公式、多栏、图片和扫描表格需另行排版。')
+      description='提取正文并按源页分页，可选扫描 OCR 或重建规则对齐的文字表格；复杂公式、不规则多栏、图片和扫描表格需另行排版。')
 def pdf_word(ctx, inputs, params):
     from itertools import groupby
 

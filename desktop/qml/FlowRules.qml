@@ -22,6 +22,15 @@ SurfaceDialog {
     property var days: [1, 2, 3, 4, 5, 6, 7]
     readonly property var selectedRule: rules.find(item => item.id === ruleId) || null
 
+    function activityStatus(event) {
+        if (event.kind === "failed") return "检查或提交失败"
+        if (event.kind === "stale") return "跳过：待处理文件已变化"
+        if (event.state === "完成") return "任务成功"
+        if (event.state === "失败") return "任务失败"
+        if (event.state) return "任务" + event.state
+        return "已提交；执行结果不可查"
+    }
+
     function reload() {
         const data = controller.flowRule()
         // Preserve the list identity until the stored information changes.
@@ -112,7 +121,7 @@ SurfaceDialog {
                     required property var modelData
                     width: rulesList.width - 5
                     highlighted: pane.ruleId === modelData.id
-                    text: (modelData.enabled ? "启用 · " : "暂停 · ") + modelData.name
+                    text: (modelData.pausedUntil > 0 ? "定时暂停 · " : modelData.enabled ? "启用 · " : "暂停 · ") + modelData.name
                     onClicked: pane.choose(modelData)
                 }
                 ScrollBar.vertical: ScrollBar {}
@@ -154,6 +163,33 @@ SurfaceDialog {
                     SpinBox { id: settle; editable: true; from: 3; to: 600; value: 10 }
                     Label { text: "秒" }
                     CheckBox { id: enabledField; text: "启用"; checked: true }
+                }
+                RowLayout {
+                    visible: !!pane.selectedRule
+                    Label {
+                        text: pane.selectedRule && pane.selectedRule.pausedUntil > 0
+                              ? "暂停至 " + Qt.formatDateTime(new Date(pane.selectedRule.pausedUntil), "MM-dd hh:mm")
+                              : "暂停自动触发"
+                    }
+                    SpinBox { id: snoozeMinutes; from: 1; to: 43200; value: 60; editable: true }
+                    Label { text: "分钟" }
+                    GlowButton {
+                        text: "定时暂停"
+                        enabled: pane.writable && !!pane.selectedRule && pane.selectedRule.enabled
+                        onClicked: {
+                            pane.notice = pane.controller.snoozeFlowRule(pane.ruleId, Date.now() + snoozeMinutes.value * 60000)
+                                          || "期间不提交新任务；恢复后重新检查，已处理且未变的文件不会重跑。"
+                            pane.reload()
+                        }
+                    }
+                    GlowButton {
+                        text: "提前恢复"
+                        enabled: pane.writable && !!pane.selectedRule && pane.selectedRule.pausedUntil > 0
+                        onClicked: {
+                            pane.notice = pane.controller.snoozeFlowRule(pane.ruleId, 0) || "已请求恢复自动检查"
+                            pane.reload()
+                        }
+                    }
                 }
                 CheckBox {
                     text: "关闭窗口后在系统托盘继续运行"
@@ -202,6 +238,37 @@ SurfaceDialog {
                     Layout.fillWidth: true
                     color: Theme.secondary
                 }
+                Label {
+                    visible: !!pane.selectedRule
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: !pane.selectedRule ? "" : pane.selectedRule.nextCheckAt > 0
+                          ? "预计最早可检查：" + Qt.formatDateTime(new Date(pane.selectedRule.nextCheckAt), "MM-dd hh:mm")
+                            + "（须保持万象运行，文件稳定且任务队列可用）"
+                          : "没有计划中的自动检查"
+                }
+                Label {
+                    visible: !!pane.selectedRule
+                    Layout.fillWidth: true
+                    text: "活动时间线 · 最近 20 条（时间为检查或提交时刻）"
+                    font.bold: true
+                }
+                Label {
+                    visible: !!pane.selectedRule && !(pane.selectedRule.activity || []).length
+                    Layout.fillWidth: true
+                    text: "暂无历史记录；旧版本未保存的记录无法补回。"
+                }
+                Repeater {
+                    model: pane.selectedRule ? (pane.selectedRule.activity || []) : []
+                    delegate: Label {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: Qt.formatDateTime(new Date(modelData.at), "MM-dd hh:mm") + " · "
+                              + pane.activityStatus(modelData) + (modelData.count ? " · " + modelData.count + " 个文件" : "")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
                 Label { visible: !!pane.notice; text: pane.notice; wrapMode: Text.Wrap; Layout.fillWidth: true }
             }
         }
@@ -213,7 +280,7 @@ SurfaceDialog {
             Layout.margins: 6
             onClicked: pane.act(pane.selectedRule.enabled ? "disable" : "enable")
         }
-        GlowButton { text: "运行已保存规则"; enabled: pane.writable && !!pane.selectedRule; onClicked: pane.act("run") }
+        GlowButton { text: "运行已保存规则"; enabled: pane.writable && !!pane.selectedRule && !(pane.selectedRule.pausedUntil > 0); onClicked: pane.act("run") }
         Item { Layout.fillWidth: true }
         GlowButton { text: "关闭"; onClicked: pane.close() }
         GlowButton {

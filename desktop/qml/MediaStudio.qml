@@ -10,6 +10,9 @@ ColumnLayout {
     readonly property bool audio: studio.isAudioTimeline
     readonly property var clip: video ? (studio.rows[clipSelector.currentIndex] || null) : null
     readonly property real duration: Number(studio.mediaDuration) || 1
+    property var chapterMarks: []
+    readonly property string chapterSource: studio.paths.join("\n")
+    onChapterSourceChanged: chapterMarks = []
     spacing: 6
 
     function timeText(value) {
@@ -153,6 +156,17 @@ ColumnLayout {
                 painter.stroke()
             }
         }
+        Repeater {
+            model: panel.chapterMarks
+            delegate: Rectangle {
+                required property var modelData
+                x: modelData.time / panel.duration * waveform.width
+                width: 2
+                height: waveform.height
+                color: Theme.emphasis
+                Accessible.name: modelData.title
+            }
+        }
         Connections {
             target: Theme
             function onDarkChanged() { graph.requestPaint() }
@@ -189,4 +203,41 @@ ColumnLayout {
             onClicked: panel.studio.openSpeechCaption()
         }
     }
+    RowLayout {
+        visible: panel.audio
+        TextField {
+            id: chapterTitle
+            Layout.fillWidth: true
+            maximumLength: 160
+            placeholderText: "章节名：用上方选段的起点作为标记"
+            Accessible.name: "播客章节标题"
+        }
+        GlowButton {
+            text: "标记起点"; compact: true
+            enabled: panel.studio.ready && chapterTitle.text.trim().length > 0 &&
+                     !/[;\r\n]/.test(chapterTitle.text) && panel.chapterMarks.length < 200 &&
+                     Math.round(range.first.value * 1000) < Math.round(panel.duration * 1000)
+            onClicked: {
+                const time = Math.round(range.first.value * 1000) / 1000
+                panel.chapterMarks = panel.chapterMarks.filter(mark => mark.time !== time)
+                                              .concat([{time: time, title: chapterTitle.text.trim()}])
+                                              .sort((left, right) => left.time - right.time)
+                chapterTitle.clear()
+            }
+        }
+        GlowButton {
+            text: "清空标记"; compact: true
+            enabled: panel.chapterMarks.length > 0
+            onClicked: panel.chapterMarks = []
+        }
+        GlowButton {
+            text: "导出章节 " + panel.chapterMarks.length; compact: true
+            enabled: panel.studio.ready && !panel.studio.controller.inspecting &&
+                     panel.chapterMarks.length > 0 && panel.chapterMarks[0].time === 0
+            onClicked: panel.studio.controller.submit("audio.podcast_chapters", panel.studio.paths,
+                {markers: panel.chapterMarks.map(mark => mark.time.toFixed(3) + " " + mark.title).join("\n")},
+                panel.studio.outputDirectory)
+        }
+    }
+
 }

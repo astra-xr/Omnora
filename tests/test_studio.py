@@ -258,6 +258,35 @@ def test_folder_resume_skips_completed_file(tmp_path, legacy):
     assert results.parent == batch_directory
 
 
+def test_folder_checkpoint_pause_preserves_first_file(tmp_path):
+    from formabox.core import BatchPaused
+
+    source = tmp_path/'source'
+    source.mkdir()
+    for name in ('a.png', 'b.png', 'c.png'):
+        Image.new('RGB', (80, 80), 'teal').save(source/name)
+    plan = preview(tmp_path, 'folder.batch', [source])
+    cancel = tmp_path/'cancel'
+    pause = tmp_path/'cancel.pause'
+    request = dict(tool='folder.batch', inputs=[str(source)], output=str(tmp_path/'output'), cancel=str(cancel),
+                   params={'session': 'b'*32, 'fingerprint': plan['fingerprint']})
+
+    def pause_during_first_file(event, current, **fields):
+        if current == 0:
+            pause.touch()
+
+    with pytest.raises(BatchPaused):
+        execute(request, pause_during_first_file)
+    first, = list((tmp_path/'output').rglob('*.jpg'))
+    original = first.stat().st_mtime_ns, first.read_bytes()
+    assert not list((tmp_path/'output').rglob('.staging-*'))
+    assert not cancel.exists()
+    pause.unlink()
+    _, report = map(Path, execute(request, lambda *a, **k: None)['files'])
+    assert json.loads(report.read_text(encoding='utf-8')) == {'completed': 2, 'resumed': 1, 'failures': []}
+    assert (first.stat().st_mtime_ns, first.read_bytes()) == original
+
+
 def test_rename_legacy_speech_model_is_reused(tmp_path, monkeypatch):
     model = tmp_path/'FormaBox'/'models'/studio_speech.MODEL
     model.parent.mkdir(parents=True)

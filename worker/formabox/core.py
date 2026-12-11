@@ -7,6 +7,7 @@ from .protocol import EngineFailed, InvalidRequest, MissingDependency, emit, val
 
 TOOLS = {}
 class Cancelled(Exception): pass
+class BatchPaused(Cancelled): pass
 
 def param(key, label, default='', kind='text', choices=None):
     return dict(key=key,label=label,default=default,kind=kind,choices=choices or [])
@@ -289,6 +290,9 @@ def register_tools():
     from . import file_compare, image_models, organize, visual_documents
     from . import scan_library
     from . import image_privacy
+    from . import sheet_redaction
+    from . import annotation_csv_reports, batch_handoff, media_print_extras, pdf_study_editions, sync_copy
+    from . import pdf_print_checks, subtitle_health
 
 def execute(req,progress=emit):
     validate_request(req)
@@ -328,6 +332,16 @@ def execute(req,progress=emit):
     output=extended_path(validate_path(req.get('output'),allow_missing=True))
     job=commit_id or uuid.uuid4().hex[:12]; final=output/f'Omnora-{job}'
     if any(p.is_dir() and display_path(output).is_relative_to(display_path(p)) for p in inputs): raise ValueError('输出目录不能位于输入文件夹内部')
+    if requested_tool in ('folder.sync_plan', 'folder.sync_apply'):
+        from .sync_copy import read_sync_plan, validate_sync_output
+        if requested_tool == 'folder.sync_apply':
+            if len(inputs) != 1 or not inputs[0].is_file():
+                raise InvalidRequest('请选择一个已确认的同步计划文件')
+            validate_sync_output(output, read_sync_plan(inputs[0]))
+        else:
+            if len(inputs) != 2 or not all(p.is_dir() for p in inputs):
+                raise InvalidRequest('按顺序选择源目录和对照目录')
+            validate_sync_output(output, {'roots': [str(display_path(p)) for p in inputs]})
     output.mkdir(parents=True,exist_ok=True)
     if 'workflow' in req:
         return run_workflow(graph, inputs, output, cancel, progress, commit_id or uuid.uuid4().hex, approval)

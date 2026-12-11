@@ -11,16 +11,84 @@
 #include <QLockFile>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QUrl>
 #include <QSet>
 #include <algorithm>
 #include <filesystem>
 #include <iterator>
+#include <utility>
 
 namespace {
 constexpr auto CatalogName = "projects.json";
 constexpr qint64 MaxCatalogSize = 12 * 1024 * 1024;
 constexpr qsizetype MaxTaskSources = 200;
 constexpr qsizetype MaxSavedQueries = 24;
+constexpr qsizetype MaxSavedWorkflows = 24;
+constexpr qint64 MaxWorkflowBytes = 1024 * 1024;
+
+// Stored references must be usable without network I/O. Never probe disk while
+// parsing the catalog: a missing favorite must not prevent opening other libraries.
+bool localWorkflowPath(const QString &path)
+{
+    const auto p = QDir::fromNativeSeparators(path);
+    if (p.isEmpty() || p.size() > 32767 || p.contains(QChar::Null) ||
+        p.startsWith("//") || p.startsWith(':') || !QDir::isAbsolutePath(p) ||
+        p != QDir::cleanPath(p) || !p.endsWith(".json", Qt::CaseInsensitive)) return false;
+#ifdef Q_OS_WIN
+    if (p.size() < 4 || !p.at(0).isLetter() || p.mid(1, 2) != ":/" || p.mid(2).contains(':')) return false;
+#endif
+    return true;
+}
+
+bool validWorkflowFingerprints(const QVariant &value, const QStringList &refs)
+{
+    static const QRegularExpression sha256(QStringLiteral("^[0-9a-f]{64}$"));
+    const auto values = value.toMap();
+    if (value.metaType().id() != QMetaType::QVariantMap || values.isEmpty() || values.size() > refs.size())
+        return false;
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        if (!refs.contains(it.key()) || it->metaType().id() != QMetaType::QString ||
+            !sha256.match(it->toString()).hasMatch()) return false;
+    }
+    return true;
+}
+
+bool unsafeLabelChar(const QChar c)
+{
+    return c.category() == QChar::Other_Control || c.category() == QChar::Separator_Line ||
+           c.category() == QChar::Separator_Paragraph ||
+           (c.unicode() >= 0x202a && c.unicode() <= 0x202e) ||
+           (c.unicode() >= 0x2066 && c.unicode() <= 0x2069);
+}
+
+bool validWorkflowLabels(const QVariant &value, const QStringList &refs)
+{
+    const auto names = value.toMap();
+    if (value.metaType().id() != QMetaType::QVariantMap || names.isEmpty() || names.size() > refs.size())
+        return false;
+    for (auto it = names.cbegin(); it != names.cend(); ++it) {
+        const auto name = it->toString();
+        if (!refs.contains(it.key()) || it->metaType().id() != QMetaType::QString ||
+            name.isEmpty() || name.size() > 64 || name.trimmed() != name ||
+            std::any_of(name.cbegin(), name.cend(), unsafeLabelChar)) return false;
+    }
+    return true;
+}
+
+bool validWorkflowRefs(const QVariant &value)
+{
+    const auto refs = value.toList();
+    if (value.metaType().id() != QMetaType::QVariantList || refs.isEmpty() || refs.size() > MaxSavedWorkflows)
+        return false;
+    QSet<QString> seen;
+    for (const auto &ref : refs) {
+        const auto path = ref.toString();
+        const auto key = normalizedTaskPathKey(path);
+        if (ref.metaType().id() != QMetaType::QString || !localWorkflowPath(path) || seen.contains(key)) return false;
+        seen.insert(key);
+    }
+    return true;
+}
 
 auto findEntry(QVariantList &items, const QString &field, const QString &id)
 {
@@ -369,7 +437,7 @@ QString ProjectCatalog::readState(State &state) const
     const auto content = QJsonDocument::fromJson(file.read(MaxCatalogSize + 1)).toVariant().toMap();
     const QVariant value = content.value("projects");
     const auto version = content.value("version").toInt();
-    if (version < 1 || version > 4 || value.metaType().id() != QMetaType::QVariantList)
+    if (version < 1 || version > 7 || value.metaType().id() != QMetaType::QVariantList)
         return QStringLiteral("项目目录格式无效");
     if (version >= 2 && (content.value("libraries").metaType().id() != QMetaType::QVariantList ||
                          content.value("libraryAssets").metaType().id() != QMetaType::QVariantMap))
@@ -392,7 +460,8 @@ QString ProjectCatalog::readState(State &state) const
             if (row.contains("memberTags")) {
                 if (version < 3 || row.value("memberTags").metaType().id() != QMetaType::QVariantMap)
                     return QStringLiteral("资料库标签格式无效");
-                const auto memberIds = members.toStringList();
+                const auto memberList = members.toStringList();
+                const QSet<QString> memberIds(memberList.cbegin(), memberList.cend());
                 const auto tags = row.value("memberTags").toMap();
                 for (auto it = tags.cbegin(); it != tags.cend(); ++it) {
                     if (!memberIds.contains(it.key()) || it->metaType().id() != QMetaType::QVariantList)
@@ -403,6 +472,14 @@ QString ProjectCatalog::readState(State &state) const
                     }
                 }
             }
+            if (row.contains("workflowLabels") && (version < 7 ||
+                !validWorkflowLabels(row.value("workflowLabels"), row.value("savedWorkflows").toStringList())))
+                return QStringLiteral("资料库工作流收藏名称无效");
+            if (row.contains("savedWorkflows") && (version < 5 || !validWorkflowRefs(row.value("savedWorkflows"))))
+                return QStringLiteral("资料库常用工作流的格式无效");
+            if (row.contains("workflowFingerprints") && (version < 6 ||
+                !validWorkflowFingerprints(row.value("workflowFingerprints"), row.value("savedWorkflows").toStringList())))
+                return QStringLiteral("资料库工作流指纹格式无效");
             if (row.contains("savedQueries") && (version < 4 || !validSavedQueries(row.value("savedQueries"))))
                 return QStringLiteral("资料库保存查询的格式无效");
         }
@@ -432,8 +509,11 @@ QString ProjectCatalog::edit(const std::function<QString(State &)> &change, QVar
         int version = 2;
         for (const auto &entry : next.libraries) {
             const auto library = entry.toMap();
-            if (library.contains("savedQueries")) { version = 4; break; }
-            if (library.contains("memberTags")) version = 3;
+            if (library.contains("workflowLabels")) { version = 7; break; }
+            if (library.contains("workflowFingerprints")) version = std::max(version, 6);
+            if (library.contains("savedWorkflows")) version = std::max(version, 5);
+            if (library.contains("savedQueries")) version = std::max(version, 4);
+            if (library.contains("memberTags")) version = std::max(version, 3);
         }
         content.insert("version", version);
         content.insert("libraries", next.libraries);
@@ -690,11 +770,30 @@ QVariantMap ProjectCatalog::taskTrace(const QString &id, const QString &taskId, 
         item = source;
     }
     trace["sources"] = sources;
+    QHash<QString, QVariantList> consumers;
+    for (const auto &record : std::as_const(tasks)) {
+        const auto candidate = record.toMap();
+        const auto consumerId = candidate.value("taskId").toString();
+        if (consumerId.isEmpty() || consumerId == taskId) continue;
+        QSet<QString> seen;
+        for (const auto &input : candidate.value("sources").toList()) {
+            const auto edge = input.toMap();
+            const auto key = edge.value("assetId").toString();
+            if (edge.value("kind").toString() == "artifact" &&
+                edge.value("producerTaskId").toString() == taskId && !key.isEmpty() && !seen.contains(key)) {
+                consumers[key].append(QVariantMap{{"taskId", consumerId}, {"title", candidate.value("title")},
+                                                  {"state", candidate.value("state")}});
+                seen.insert(key);
+            }
+        }
+    }
     auto outputs = trace.value("outputs").toList();
     for (auto &item : outputs) {
         auto output = item.toMap();
-        output["assetId"] = assetId("artifact", taskId, output.value("path").toString());
+        const auto key = assetId("artifact", taskId, output.value("path").toString());
+        output["assetId"] = key;
         output["available"] = availablePath(output.value("path").toString());
+        output["consumers"] = consumers.value(key);
         item = output;
     }
     trace["outputs"] = outputs;
@@ -1262,6 +1361,170 @@ QString ProjectCatalog::normalizeFileQuery(const QVariantMap &fields, QVariantMa
     return {};
 }
 
+QVariantMap ProjectCatalog::readLocalWorkflow(const QString &source)
+{
+    const auto path = QDir::fromNativeSeparators(source);
+    if (!localWorkflowPath(path))
+        return {{"error", QStringLiteral("请选择本机绝对路径的 JSON 工作流文件")}};
+    const QFileInfo info(path);
+    if (!info.isFile() || !usableReference(path))
+        return {{"error", QStringLiteral("工作流已移动、删除或路径不可用：%1").arg(path)}};
+    QFile file(path);
+    if (info.size() > MaxWorkflowBytes || !file.open(QIODevice::ReadOnly))
+        return {{"error", QStringLiteral("工作流不可读或超过 1 MiB：%1").arg(path)}};
+    const auto bytes = file.read(MaxWorkflowBytes + 1);
+    if (file.error() != QFileDevice::NoError || bytes.size() > MaxWorkflowBytes)
+        return {{"error", QStringLiteral("工作流读取失败或超过 1 MiB：%1").arg(path)}};
+    // Node semantics remain owned by the normal read-only worker preview.
+    const auto document = QJsonDocument::fromJson(bytes);
+    const auto graph = document.toVariant().toMap();
+    const auto nodes = graph.value("nodes");
+    if (graph.size() != 2 || graph.value("version").metaType().id() == QMetaType::QString ||
+        graph.value("version").metaType().id() == QMetaType::Bool || graph.value("version").toDouble() != 1 ||
+        nodes.metaType().id() != QMetaType::QVariantList || nodes.toList().isEmpty() || nodes.toList().size() > 32)
+        return {{"error", QStringLiteral("工作流 JSON 无效：需要版本 1 和 1–32 个节点。%1").arg(path)}};
+    const auto fingerprint = QCryptographicHash::hash(document.toJson(QJsonDocument::Compact), QCryptographicHash::Sha256);
+    return {{"url", QUrl::fromLocalFile(path)}, {"text", QString::fromUtf8(bytes)},
+            {"fingerprint", QString::fromLatin1(fingerprint.toHex())}};
+}
+
+QString ProjectCatalog::rememberLibraryWorkflow(const QString &id, const QString &source, const QString &previewedText) const
+{
+    const auto path = QDir::fromNativeSeparators(source);
+    const auto result = readLocalWorkflow(path);
+    if (result.contains("error")) return result.value("error").toString();
+    if (!previewedText.isNull() && result.value("text").toString() != previewedText)
+        return QStringLiteral("工作流在预演后已变化，请重新预演再收藏");
+    return edit([&](State &state) -> QString {
+        const auto library = findEntry(state.libraries, "id", id);
+        if (library == state.libraries.end()) return QStringLiteral("资料库已移除");
+        auto row = library->toMap();
+        auto refs = row.value("savedWorkflows").toStringList();
+        auto fingerprints = row.value("workflowFingerprints").toMap();
+        const auto digest = result.value("fingerprint").toString();
+        const auto existing = std::find_if(refs.cbegin(), refs.cend(), [&](const QString &ref) { return sameInputPath(ref, path); });
+        if (existing != refs.cend()) {
+            if (fingerprints.contains(*existing) && fingerprints.value(*existing).toString() != digest)
+                return QStringLiteral("与原收藏的工作流内容不一致；如需更换，请先移除原收藏再收藏新版本");
+            fingerprints.insert(*existing, digest);
+        } else {
+            if (refs.size() >= MaxSavedWorkflows) return QStringLiteral("每个资料库最多收藏 24 个工作流");
+            refs.append(path);
+            fingerprints.insert(path, digest);
+        }
+        row["savedWorkflows"] = refs;
+        row["workflowFingerprints"] = fingerprints;
+        *library = row;
+        return {};
+    });
+}
+
+QString ProjectCatalog::setLibraryWorkflowLabel(const QString &id, const QString &path, const QString &label) const
+{
+    const auto display = label.trimmed();
+    if (display.size() > 64 || std::any_of(label.cbegin(), label.cend(), unsafeLabelChar))
+        return QStringLiteral("收藏名不能超过 64 个字符，也不能包含换行或控制字符");
+    const auto requested = QDir::fromNativeSeparators(path);
+    return edit([&](State &state) -> QString {
+        const auto library = findEntry(state.libraries, "id", id);
+        if (library == state.libraries.end()) return QStringLiteral("资料库已移除");
+        auto row = library->toMap();
+        const auto refs = row.value("savedWorkflows").toStringList();
+        const auto match = std::find_if(refs.cbegin(), refs.cend(), [&](const QString &ref) { return sameInputPath(ref, requested); });
+        if (match == refs.cend()) return QStringLiteral("收藏已移除或已更换位置，请刷新后重试");
+        auto names = row.value("workflowLabels").toMap();
+        if (display.isEmpty()) names.remove(*match);
+        else names.insert(*match, display);
+        if (names.isEmpty()) row.remove("workflowLabels");
+        else row["workflowLabels"] = names;
+        *library = row;
+        return {};
+    });
+}
+
+QString ProjectCatalog::forgetLibraryWorkflow(const QString &id, const QString &path) const
+{
+    return edit([&](State &state) -> QString {
+        const auto library = findEntry(state.libraries, "id", id);
+        if (library == state.libraries.end()) return QStringLiteral("资料库已移除");
+        auto row = library->toMap();
+        auto refs = row.value("savedWorkflows").toStringList();
+        auto fingerprints = row.value("workflowFingerprints").toMap();
+        const auto previous = QDir::fromNativeSeparators(path);
+        const auto match = std::find_if(refs.begin(), refs.end(), [&](const QString &ref) { return sameInputPath(ref, previous); });
+        if (match == refs.end()) return QStringLiteral("本库未收藏这个工作流");
+        auto names = row.value("workflowLabels").toMap();
+        names.remove(*match);
+        if (names.isEmpty()) row.remove("workflowLabels");
+        else row["workflowLabels"] = names;
+        fingerprints.remove(*match);
+        refs.erase(match);
+        if (fingerprints.isEmpty()) row.remove("workflowFingerprints");
+        else row["workflowFingerprints"] = fingerprints;
+        if (refs.isEmpty()) row.remove("savedWorkflows");
+        else row["savedWorkflows"] = refs;
+        *library = row;
+        return {};
+    });
+}
+
+QString ProjectCatalog::relocateLibraryWorkflow(const QString &id, const QString &oldPath, const QString &newPath) const
+{
+    const auto previous = QDir::fromNativeSeparators(oldPath);
+    const auto replacement = QDir::fromNativeSeparators(newPath);
+    return edit([&](State &state) -> QString {
+        const auto library = findEntry(state.libraries, "id", id);
+        if (library == state.libraries.end()) return QStringLiteral("资料库已移除");
+        auto row = library->toMap();
+        auto refs = row.value("savedWorkflows").toStringList();
+        const auto match = std::find_if(refs.begin(), refs.end(), [&](const QString &ref) { return sameInputPath(ref, previous); });
+        if (match == refs.end()) return QStringLiteral("当前资料库已不再收藏原路径，请刷新后重试");
+        if (sameInputPath(*match, replacement)) return QStringLiteral("所选位置与原位置相同");
+        for (const auto &ref : std::as_const(refs))
+            if (sameInputPath(ref, replacement)) return QStringLiteral("该位置已是本库的另一条收藏，未修改原收藏");
+        const auto candidate = readLocalWorkflow(replacement);
+        if (candidate.contains("error")) return candidate.value("error").toString();
+        auto fingerprints = row.value("workflowFingerprints").toMap();
+        auto digest = fingerprints.value(*match).toString();
+        if (digest.isEmpty()) {
+            // Legacy v5 only stored paths. Never guess by filename or accept a
+            // lookalike when the original has already disappeared.
+            digest = readLocalWorkflow(*match).value("fingerprint").toString();
+            if (digest.isEmpty())
+                return QStringLiteral("旧收藏未记录内容指纹，且原文件不可读。请先恢复原位置，或预演并重新收藏新文件。");
+        }
+        if (digest != candidate.value("fingerprint").toString())
+            return QStringLiteral("所选文件与原收藏的工作流内容不一致，未修改收藏。如是改编版本，请单独预演并收藏。");
+        fingerprints.remove(*match);
+        auto names = row.value("workflowLabels").toMap();
+        if (names.contains(*match)) {
+            const auto name = names.take(*match);
+            names.insert(replacement, name);
+            row["workflowLabels"] = names;
+        }
+        *match = replacement;  // preserve ordering; do not merge unrelated references
+        fingerprints.insert(replacement, digest);
+        row["savedWorkflows"] = refs;
+        row["workflowFingerprints"] = fingerprints;
+        *library = row;
+        return {};
+    });
+}
+
+QVariantMap ProjectCatalog::libraryWorkflow(const QString &id, const QString &path) const
+{
+    State state;
+    if (const auto error = readState(state); !error.isEmpty()) return {{"error", error}};
+    const auto library = findEntry(state.libraries, "id", id);
+    if (library != state.libraries.end()) {
+        const auto refs = library->toMap().value("savedWorkflows").toStringList();
+        for (const auto &ref : refs) {
+            if (sameInputPath(ref, QDir::fromNativeSeparators(path))) return readLocalWorkflow(ref);
+        }
+    }
+    return {{"error", QStringLiteral("当前资料库未收藏这个工作流，请刷新后重试")}};
+}
+
 QVariantMap ProjectCatalog::saveLibraryQuery(const QString &id, const QString &display, const QVariantMap &filter,
                                              const QVariantMap &fields) const
 {
@@ -1306,6 +1569,31 @@ QString ProjectCatalog::removeLibraryQuery(const QString &id, const QString &que
     });
 }
 
+QVariantMap ProjectCatalog::savedLibraryQueryScope(const QString &id, const QString &queryId) const
+{
+    const auto view = libraryView();
+    if (view.contains("error")) return view;
+    auto libraries = view.value("libraries").toList();
+    const auto library = findEntry(libraries, "id", id);
+    if (library == libraries.end()) return {{"error", QStringLiteral("资料库已移除")}};
+    const auto row = library->toMap();
+    auto queries = row.value("savedQueries").toList();
+    const auto query = findEntry(queries, "id", queryId);
+    if (queryId.isEmpty() || query == queries.end())
+        return {{"error", QStringLiteral("动态集合对应的查询已移除")}};
+    const auto saved = query->toMap();
+    const auto filter = saved.value("filter").toMap();
+    QStringList shown;
+    for (const auto &member : filterMembers(row.value("members").toList(), filter))
+        shown.append(member.toMap().value("assetId").toString());
+    auto scope = resolveLibraryInputs(id, {}, filter, shown, true, nullptr, true);
+    if (scope.contains("error")) return scope;
+    scope["filter"] = filter;
+    scope["shown"] = shown;
+    scope["fields"] = saved.value("fields");
+    return scope;
+}
+
 QVariantList ProjectCatalog::filterMembers(const QVariantList &members, const QVariantMap &filter)
 {
     QVariantList matches;
@@ -1338,7 +1626,7 @@ QVariantMap ProjectCatalog::selectedLibraryInputs(const QString &id, const QVari
 
 QVariantMap ProjectCatalog::resolveLibraryInputs(const QString &id, const QString &asset, const QVariantMap &filter,
                                                 const std::optional<QStringList> &shown, bool skipUnavailable,
-                                                const QVariantMap *selection) const
+                                                const QVariantMap *selection, bool localOnly) const
 {
     State state;
     if (const auto error = readState(state); !error.isEmpty()) return {{"error", error}};
@@ -1373,6 +1661,12 @@ QVariantMap ProjectCatalog::resolveLibraryInputs(const QString &id, const QStrin
     for (const auto &key : ids) {
         const auto ref = state.assets.value(key).toMap();
         const auto path = ref.value("path").toString();
+        if (localOnly && (comparableTaskPath(path).startsWith("//") || comparableTaskPath(path).startsWith(':'))) {
+            ++skipped;
+            if (issues.size() < 8)
+                issues.append(QVariantMap{{"path", path}, {"reason", QStringLiteral("动态集合不读取网络位置")}});
+            continue;
+        }
         if (selection) {
             const auto previous = selection->value(key).toString();
             if (previous != path)

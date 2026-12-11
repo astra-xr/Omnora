@@ -116,12 +116,43 @@ def render(ctx,inputs,p):
         finally: doc.close()
     return out
 
-@tool('pdf.from_images','PDF','图片转 PDF')
-def from_images(ctx,inputs,p):
-    from .imageops import load
-    ims=[]
-    for f in inputs: ctx.check(); ims.append(load(f).convert('RGB'))
-    dest=ctx.path('images.pdf'); ims[0].save(dest,save_all=True,append_images=ims[1:]); return [dest]
+@tool('pdf.from_images', 'PDF', '图片转 PDF', [param('page_map', '附带 PDF 页码对照表', 'false', 'bool')],
+      engines=['Pillow', 'pypdf'], description='按输入顺序组合图片，多页 TIFF 按原帧顺序展开；可保存逐页对照。')
+def from_images(ctx, inputs, p):
+    import json
+    from io import BytesIO
+
+    from PIL import Image, ImageOps
+    from .imageops import open_image
+
+    writer = PdfWriter()
+    mapping = []
+    for source, path in enumerate(inputs, 1):
+        with open_image(path) as image:
+            count = getattr(image, 'n_frames', 1)
+            if count > 1 and image.format != 'TIFF':
+                raise ValueError('仅多页 TIFF 支持展开，请先拆分其他多帧图片')
+            if len(mapping) + count > 512:
+                raise ValueError('图片转 PDF 最多 512 页')
+            for index in range(count):
+                ctx.check()
+                image.seek(index)
+                if image.width * image.height > 80_000_000:
+                    raise ValueError('图片像素数过大')
+                with ImageOps.exif_transpose(image) as oriented, oriented.convert('RGBA') as rgba, \
+                     Image.new('RGB', oriented.size, 'white') as rgb, BytesIO() as page_data:
+                    rgb.paste(rgba, mask=rgba.getchannel('A'))
+                    rgb.save(page_data, format='PDF', resolution=72)
+                    page_data.seek(0)
+                    writer.add_page(PdfReader(page_data).pages[0])
+                    mapping.append({'pdf_page': len(mapping)+1, 'input': source, 'name': path.name,
+                                    'frame': index+1, 'width': oriented.width, 'height': oriented.height})
+    result = [save(writer, ctx, 'images.pdf')]
+    if truth(p.get('page_map', False)):
+        path = ctx.path('images-pages.json')
+        path.write_text(json.dumps({'pages': mapping}, ensure_ascii=False, indent=2), encoding='utf-8')
+        result.append(path)
+    return result
 
 
 @tool('pdf.compose', 'PDF', 'PDF 页面工作台', [param('pages', '页面顺序（JSON）', '[]')],

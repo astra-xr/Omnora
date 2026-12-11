@@ -95,7 +95,10 @@ SurfaceDialog {
                     Layout.fillWidth: true
                     visible: !!check
                     wrapMode: Text.WrapAnywhere
-                    text: check ? check.message + (check.path ? "\n" + check.path : "") : ""
+                    text: !check ? "" : (check.bundled
+                        ? ({"missing": "未安装", "available": "仅可启动", "exercised": "已通过样本", "failed": "试跑失败"}[check.status]
+                            + (check.version ? " · " + check.version : "") + "\n")
+                        : "") + check.message + (check.path ? "\n" + check.path : "")
                 }
             }
         }
@@ -107,6 +110,7 @@ SurfaceDialog {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
             GlowButton { text: "关闭"; enabled: !pane.controller.inspecting; onClicked: pane.close() }
+            GlowButton { text: "离线自检内置引擎"; enabled: !pane.controller.inspecting; onClicked: pane.controller.checkBundledEngines() }
             GlowButton { text: "测试引擎"; enabled: !pane.controller.inspecting; onClicked: pane.controller.checkEngines(pane.paths, false) }
             GlowButton { text: "测试并保存"; highlighted: true; enabled: !pane.controller.inspecting; onClicked: pane.controller.checkEngines(pane.paths, true) }
         }

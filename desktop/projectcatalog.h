@@ -40,8 +40,15 @@ public:
         return changeMemberTags(id, {asset}, label, add);
     }
     QString changeMemberTags(const QString &id, const QStringList &assets, const QString &label, bool add) const;
+    QString rememberLibraryWorkflow(const QString &id, const QString &path, const QString &previewedText = {}) const;
+    QString relocateLibraryWorkflow(const QString &id, const QString &oldPath, const QString &newPath) const;
+    QString setLibraryWorkflowLabel(const QString &id, const QString &path, const QString &label) const;
+    QString forgetLibraryWorkflow(const QString &id, const QString &path) const;
+    QVariantMap libraryWorkflow(const QString &id, const QString &path) const;
+    static QVariantMap readLocalWorkflow(const QString &path);
     QVariantMap saveLibraryQuery(const QString &id, const QString &name, const QVariantMap &filter, const QVariantMap &fields) const;
     QString removeLibraryQuery(const QString &id, const QString &queryId) const;
+    QVariantMap savedLibraryQueryScope(const QString &id, const QString &queryId) const;
     static QString normalizeFileQuery(const QVariantMap &fields, QVariantMap &normalized);
     static QVariantList filterMembers(const QVariantList &members, const QVariantMap &filter);
     QVariantMap libraryInputs(const QString &id, const QString &asset = {}, const QVariantMap &filter = {},
@@ -59,7 +66,7 @@ private:
     std::unique_ptr<QLockFile> lockCache(const QString &path) const;
     QVariantMap resolveLibraryInputs(const QString &id, const QString &asset, const QVariantMap &filter,
                                      const std::optional<QStringList> &shown, bool skipUnavailable,
-                                     const QVariantMap *selection = nullptr) const;
+                                     const QVariantMap *selection = nullptr, bool localOnly = false) const;
     struct State {
         QVariantList projects, libraries;
         QVariantMap assets;

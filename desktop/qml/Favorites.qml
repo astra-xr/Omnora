@@ -27,6 +27,22 @@ SurfaceDialog {
         return tool ? tool.label : id
     }
 
+    function usageLabel(field, id) {
+        let count = 0
+        let latest = 0
+        for (const job of controller.jobs) {
+            if (id && job[field] === id && job.state === "完成") {
+                count++
+                latest = Math.max(latest, job.completedMs || 0)
+            }
+        }
+        if (!count)
+            return "无完成记录"
+        return count + " 条完成记录 · " + (latest
+            ? "最近有日期记录 " + Qt.formatDateTime(new Date(latest), "yyyy-MM-dd HH:mm")
+            : "旧记录没有完成日期")
+    }
+
     function moveRow(index, offset) {
         if (index < 0 || index >= order.length || index + offset < 0 || index + offset >= order.length || !offset)
             return
@@ -43,7 +59,7 @@ SurfaceDialog {
 
     contentItem: ColumnLayout {
         spacing: 9
-        Label { text: "首页显示前 6 项"; Layout.fillWidth: true; color: Theme.muted }
+        Label { text: "首页显示前 6 项。次数仅统计当前保留的完成记录。"; Layout.fillWidth: true; color: Theme.muted; wrapMode: Text.WordWrap }
         RowLayout {
             Layout.fillWidth: true
             ComboBox {
@@ -82,6 +98,7 @@ SurfaceDialog {
                     LineIcon { anchors.centerIn: parent; name: "tasks"; tint: reorderPointer.pressed ? Theme.emphasis : Theme.muted }
                     MouseArea {
                         id: reorderPointer
+                        objectName: "favoriteReorderPointer"
                         anchors.fill: parent
                         preventStealing: true
                         cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
@@ -95,7 +112,22 @@ SurfaceDialog {
                         }
                     }
                 }
-                Label { text: pane.label(modelData); Layout.fillWidth: true; elide: Text.ElideRight }
+                Label {
+                    text: pane.label(row.modelData)
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                }
+                Label {
+                    text: pane.usageLabel("toolId", row.modelData)
+                    Layout.preferredWidth: Math.min(185, row.width * .31)
+                    color: Theme.muted
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                    Accessible.name: text
+                    HoverHandler { id: usageHover }
+                    ToolTip.visible: usageHover.hovered
+                    ToolTip.text: text
+                }
                 GlowButton { text: "上移"; compact: true; enabled: index > 0; onClicked: pane.moveRow(index, -1) }
                 GlowButton { text: "下移"; compact: true; enabled: index + 1 < pane.order.length; onClicked: pane.moveRow(index, 1) }
                 GlowButton { text: "移除"; compact: true; onClicked: pane.order = pane.order.filter((_, i) => i !== index) }

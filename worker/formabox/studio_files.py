@@ -13,7 +13,7 @@ import tempfile
 import uuid
 import zipfile
 
-from .core import (Context, checked_path, copy_content, display_path, extended_path, integer, invoke,
+from .core import (BatchPaused, Context, checked_path, copy_content, display_path, extended_path, integer, invoke,
                    output_path, param, path_is_link, regular_files, safe_name, tool, truth, walk_tree)
 
 LIMIT = 5000
@@ -342,6 +342,9 @@ def run_folder_batch(ctx, inputs, params):
         done = resumed = 0
         errors = []
         for index, (name, size, modified) in enumerate(records):
+            ctx.check()
+            if ctx.cancel and ctx.cancel.with_name(ctx.cancel.name + '.pause').is_file():
+                raise BatchPaused('已在文件边界暂停，已提交结果将保留')
             ctx.tick(index, len(records), name)
             relative = PurePosixPath(name)
             parent = results.joinpath(*relative.parts[:-1]) if truth(options['preserve']) else results

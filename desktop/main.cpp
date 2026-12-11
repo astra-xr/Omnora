@@ -1,4 +1,5 @@
 #include <QDebug>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
@@ -241,9 +242,41 @@ static bool verifyFileTools(QQmlApplicationEngine &engine, QObject *root, Contro
                    << "loading:" << rename.property("loading").toBool();
         return false;
     }
-    return runTask(controller, [&] { return invokeQml(rename, "submitPreview"); }) &&
-           lastOutput(controller, "new-08.jpg").isFile() && lastOutput(controller, "new-09.png").isFile() &&
-           QFileInfo(source).isFile() && QFileInfo(path).isFile();
+    if (!runTask(controller, [&] { return invokeQml(rename, "submitPreview"); }) ||
+        !lastOutput(controller, "new-08.jpg").isFile() || !lastOutput(controller, "new-09.png").isFile() ||
+        !QFileInfo(source).isFile() || !QFileInfo(path).isFile())
+        return false;
+    const auto noisePath = directory.filePath("over-target-fixture.png");
+    QImage noise(96, 96, QImage::Format_RGB32);
+    quint32 bits = 17;
+    for (int y = 0; y < noise.height(); ++y)
+        for (int x = 0; x < noise.width(); ++x) {
+            bits = bits * 1664525u + 1013904223u;
+            noise.setPixel(x, y, 0xff000000u | (bits & 0x00ffffffu));
+        }
+    const auto resultRoot = directory.filePath("oversize-original-result");
+    if (!noise.save(noisePath) || !runTask(controller, [&] {
+        controller.submit("image.compress", {noisePath},
+                          {{"format", "png"}, {"target_kib", "1"}, {"keep_dimensions", "true"}}, resultRoot);
+        return true;
+    })) return false;
+    const auto overIndex = int(controller.jobs().size() - 1);
+    const auto over = controller.resultItems(overIndex).value(0).toMap();
+    const auto overPath = over.value("path").toString();
+    const auto overBytes = QFileInfo(overPath).size();
+    const auto previous = controller.jobs().last().toMap().value("directory").toString();
+    root->findChild<QObject *>("outputDirectory")->setProperty("text", directory.filePath("oversize-retry"));
+    if (overBytes <= 1024 || over.value("imageTargetRetry").toMap().isEmpty() ||
+        !invokeQml(results, "showJob", {overIndex, previous}) ||
+        !invokeQml(results, "choose", {overPath, true}) ||
+        !runTask(controller, [&] { return invokeQml(results, "retryOversize"); }))
+        return false;
+    const auto next = controller.jobs().last().toMap();
+    const QFileInfo retried(controller.resultItems(controller.jobs().size() - 1).value(0).toMap().value("path").toString());
+    if (next.value("directory").toString() == previous || !retried.isFile() || retried.size() > 1024 ||
+        QFileInfo(overPath).size() != overBytes || !QFileInfo(noisePath).isFile()) return false;
+    qInfo("Image result shortlist passed: retry only the selected over-target original into a new result.");
+    return true;
 }
 
 static bool verifyWorkbench(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
@@ -448,6 +481,8 @@ static bool verifyEngineRegistry()
            automaticEnvironment.value("FORMABOX_WHISPER") == inherited.value("FORMABOX_WHISPER");
 }
 
+static bool waitForVerification(const std::function<bool()> &condition, int timeout = 10000);
+
 static bool verifyEngineControls(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
     auto window = engine.newQObject(root);
@@ -456,6 +491,20 @@ static bool verifyEngineControls(QQmlApplicationEngine &engine, QObject *root, C
     auto *settings = root->findChild<QObject *>("engineSettings");
     if (!button || button->property("visible").toBool() == controller.hasBundledEngines())
         return false;
+    auto *selfTest = root->findChild<QObject *>("bundledEngineSelfTest");
+    auto *appearance = root->findChild<QObject *>("appearanceSettings");
+    if (!selfTest || !appearance || !selfTest->property("visible").toBool())
+        return false;
+#ifndef Q_OS_WIN
+    if (!QMetaObject::invokeMethod(selfTest, "clicked") ||
+        !waitForVerification([&] { return !appearance->property("waitingForEngines").toBool(); }))
+        return false;
+    const auto bundled = engine.newQObject(appearance).property("engineResults").toVariant().toMap();
+    if (bundled.size() != 4 || std::any_of(bundled.cbegin(), bundled.cend(), [](const auto &item) {
+        return item.toMap().value("status") != QStringLiteral("missing");
+    })) return false;
+    qInfo("Bundled engine UI passed: all four absent bundles reported missing without system fallback.");
+#endif
     if (!controller.hasBundledEngines()) {
         const auto dialog = engine.newQObject(settings);
         return invokeQml(dialog, "open") && dialog.property("engines").property("length").toInt() == 4 &&
@@ -945,7 +994,6 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
            QFileInfo::exists(hashed) && contents(moved) == initialPdf && contents(png) == initialPng;
 }
 
-static bool waitForVerification(const std::function<bool()> &condition, int timeout = 10000);
 
 static bool verifyLibraries(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
@@ -1366,6 +1414,35 @@ static bool verifyLibraryFileSearch(QQmlApplicationEngine &engine, QObject *root
     if (queryId.size() != 32 || !invokeQml(search, "close")) return fail("saved query ID");
     library.setProperty("sourceFilter", "file");
     library.setProperty("tagFilter", "missing tag");
+    auto *openCollection = child("openLibraryDynamicCollection"), *collectionObject = child("libraryDynamicCollection");
+    auto *refreshCollection = child("refreshDynamicCollection"), *recentDays = child("dynamicCollectionRecentDays");
+    if (!openCollection || !collectionObject || !refreshCollection || !recentDays) return fail("dynamic collection controls");
+    auto collection = engine.newQObject(collectionObject);
+    const auto collectionDone = [&] { return waitForVerification([&] {
+        return !controller.inspecting() && !collection.property("pending").toBool();
+    }); };
+    const auto collectionMatchesFirst = [&] {
+        const auto hits = collection.property("hits").toVariant().toList();
+        return hits.size() == 1 && QDir::fromNativeSeparators(hits[0].toMap().value("path").toString()) == first;
+    };
+    if (!click(openCollection) || !collectionDone() || !collectionMatchesFirst() ||
+        library.property("sourceFilter").toString() != "file" ||
+        library.property("tagFilter").toString() != "missing tag")
+        return fail("collection keeps main filter and executes saved query");
+    recentDays->setProperty("value", 1);
+    if (!click(refreshCollection) || !collectionDone() || !collection.property("hits").toVariant().toList().isEmpty() ||
+        !collection.property("notice").toString().contains(QStringLiteral("没有交集")))
+        return fail("rolling window intersects saved date");
+    recentDays->setProperty("value", 0);
+    if (!controller.changeMemberTag(libraryId, fileId, "review", false).isEmpty() ||
+        !click(refreshCollection) || !collectionDone() || !collection.property("hits").toVariant().toList().isEmpty() ||
+        !collection.property("notice").toString().contains(QStringLiteral("集合暂无")) ||
+        !controller.changeMemberTag(libraryId, fileId, "review", true).isEmpty() ||
+        !click(refreshCollection) || !collectionDone() || !collectionMatchesFirst() ||
+        controller.openLibraryCollection(otherId, queryId, 0).isEmpty() ||
+        !invokeQml(collection, "close"))
+        return fail("collection refresh uses current members and never crosses libraries");
+    qInfo("Dynamic library collections passed: actual saved query, live scope, local rolling bounds, and isolation.");
     if (!openFind() || !QMetaObject::invokeMethod(queryPicker, "activated", Q_ARG(int, 0)) || !click(replay) ||
         !waitForVerification([&] { return !controller.inspecting(); }) || paths() != QStringList{first} ||
         library.property("sourceFilter").toString() != "projectInput" || library.property("tagFilter").toString() != "review" ||
@@ -2975,11 +3052,101 @@ static bool verifyFlowApproval(QQmlApplicationEngine &engine, QObject *root, Con
         return false;
     }
     const auto after = controller.jobs().constLast().toMap();
+    const auto originalOutput = lastOutput(controller, "hash/0001/files/hashes.json");
     if (after.value("taskId") != id || after.value("state") != QStringLiteral("完成") ||
-        !lastOutput(controller, "hash/0001/files/hashes.json").isFile() || !controller.hasFlowReport(id)) {
+        !originalOutput.isFile() || !controller.hasFlowReport(id)) {
         qWarning() << "Approval fixture did not produce its report:" << after.value("state") << after.value("message");
         return false;
     }
+    const auto originalDirectory = after.value("directory").toString();
+    const QVariantMap graph{{"version", 1}, {"nodes", steps}};
+    const auto beforeSamples = controller.jobs().size();
+    if (controller.submitGraphSample(graph, {source.fileName(), source.fileName()}).isEmpty() ||
+        controller.jobs().size() != beforeSamples ||
+        !controller.submitGraphSample(graph, {source.fileName()}).isEmpty() ||
+        !waitForVerification([&] { return !controller.busy(); }))
+        return false;
+    const auto sample = controller.jobs().constLast().toMap();
+    const auto sampleId = sample.value("taskId").toString();
+    const auto sampleReview = controller.flowNodes(sampleId).constLast().toMap();
+    if (sampleId == id || sample.value("state") != QStringLiteral("待人工确认") ||
+        sampleReview.value("state") != "approval_required" ||
+        !controller.approveFlow(sampleId, "review", sampleReview.value("review_token").toString()).isEmpty() ||
+        !waitForVerification([&] { return !controller.busy(); }))
+        return false;
+    const auto sampleDone = controller.jobs().constLast().toMap();
+    const auto sampleOutput = lastOutput(controller, "hash/0001/files/hashes.json");
+    if (sampleDone.value("state") != QStringLiteral("完成") || !sampleOutput.isFile() ||
+        !sampleOutput.absoluteFilePath().contains("Omnora-workflow-sample-") ||
+        sampleOutput.absoluteFilePath().startsWith(originalDirectory + "/") ||
+        !source.open(QIODevice::ReadOnly) || source.readAll() != "Omnora review")
+        return false;
+    const auto diagnostic = controller.taskDiagnosticBatch({id, sampleId});
+    const auto parsedTasks = QJsonDocument::fromJson(diagnostic.toUtf8()).object().value("tasks").toArray();
+    const auto destination = QUrl::fromLocalFile(fixture.filePath("selected-diagnostics.json"));
+    if (parsedTasks.size() != 2 || parsedTasks[0].toObject().value("id").toString() != id ||
+        parsedTasks[1].toObject().value("id").toString() != sampleId ||
+        diagnostic.contains(source.fileName()) || diagnostic.contains("review.txt") ||
+        diagnostic.contains("hashes.json") || diagnostic.contains("review_token") ||
+        !controller.taskDiagnosticBatch({id, id}).isEmpty() ||
+        !controller.taskDiagnosticBatch({QString(32, '0')}).isEmpty() ||
+        !controller.exportTaskDiagnosticBatch({id, sampleId}, destination).isEmpty() ||
+        controller.exportTaskDiagnosticBatch({id, sampleId}, destination).isEmpty())
+        return false;
+    QFile report(destination.toLocalFile());
+    if (!report.open(QIODevice::ReadOnly) || report.readAll() != diagnostic.toUtf8()) return false;
+    qInfo("Sample workflow used a separate output, retained approval, and two selected diagnostics exported without private fields.");
+    auto *resultDialog = root->findChild<QObject *>("taskResults");
+    auto *compareButton = root->findChild<QObject *>("openTaskComparison");
+    auto *compareDialog = root->findChild<QObject *>("taskComparison");
+    if (!resultDialog || !compareButton || !compareDialog) return false;
+    const auto resultUi = engine.newQObject(resultDialog);
+    const auto scanPdf = fixture.filePath("scan-check.pdf");
+    {
+        QPdfWriter pdf(scanPdf);
+        QPainter painter(&pdf);
+        if (!painter.isActive()) return false;
+        painter.drawText(600, 800, QStringLiteral("Cover"));
+        if (!pdf.newPage()) return false;
+    }
+    if (!runTask(controller, [&] {
+        controller.submit("pdf.scan_quality", {scanPdf}, {}, fixture.filePath("scan-out"));
+        return true;
+    })) return false;
+    const auto scanIndex = controller.jobs().size() - 1;
+    const auto scanTask = controller.jobs().constLast().toMap();
+    const auto scanReport = lastOutput(controller, "scan-quality.json").absoluteFilePath();
+    const auto scanPages = controller.scanQualityPages(scanIndex, scanReport);
+    auto *pagePicker = root->findChild<QObject *>("scanQualityPagePicker");
+    auto *reader = root->findChild<QObject *>("pdfReader");
+    if (scanPages.value("pages").toList().size() != 2 || !pagePicker || !reader ||
+        !invokeQml(resultUi, "showJob", {QJSValue(int(scanIndex)), QJSValue(scanTask.value("directory").toString())}) ||
+        !QMetaObject::invokeMethod(compareButton, "clicked") ||
+        !engine.newQObject(compareDialog).property("comparison").property("comparable").toBool() ||
+        !invokeQml(engine.newQObject(compareDialog), "close") ||
+        !invokeQml(resultUi, "reviewScanQuality", {QJSValue(scanReport)}) ||
+        !pagePicker->setProperty("currentIndex", 1) || !invokeQml(resultUi, "jumpToScanQualityPage") ||
+        !waitForVerification([&] { return !controller.inspecting() && reader->property("currentPage").toInt() == 1; }) ||
+        !invokeQml(engine.newQObject(reader), "close"))
+        return false;
+    QFile scanModified(scanPdf);
+    if (!scanModified.open(QIODevice::Append) || scanModified.write("\n") != 1) return false;
+    scanModified.close();
+    if (!controller.scanQualityPages(scanIndex, scanReport).isEmpty()) return false;
+    qInfo("Task comparison and scan page jump passed, including changed source rejection.");
+    QDir sampleWorkspace = QFileInfo(sampleDone.value("directory").toString()).absoluteDir();
+    if (!sampleWorkspace.cdUp() || !sampleWorkspace.dirName().startsWith("Omnora-workflow-sample-") ||
+        !QFileInfo::exists(sampleWorkspace.filePath("0/review.txt")))
+        return false;
+    source.close();
+    controller.clearHistory();
+    if (!controller.jobs().isEmpty() || QFileInfo::exists(sampleWorkspace.absolutePath()) ||
+        QFileInfo::exists(sampleOutput.absoluteFilePath()) || !QFileInfo::exists(originalOutput.absoluteFilePath()) ||
+        !source.open(QIODevice::ReadOnly) || source.readAll() != "Omnora review") {
+        qWarning("Sample workspace cleanup did not preserve the source and regular output while clearing history.");
+        return false;
+    }
+    qInfo("Sample history cleanup passed: snapshots and sample output removed; source and regular output preserved.");
     qInfo("Workflow approval checks passed: pending state, stale credential rejection, and same-task resume.");
     return true;
 }
@@ -3121,6 +3288,30 @@ static bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Cont
     const auto unknown = files.filePath("unrecognised.omnora-ui-test");
     QImage photo(80, 56, QImage::Format_RGB32);
     photo.fill(QColor("#8364B1"));
+    if (qEnvironmentVariableIntValue("OMNORA_VERIFY_TEST_CLIPBOARD") == 1) {
+        auto *button = dropArea->findChild<QObject *>("pasteClipboardButton");
+        auto *clipboard = QGuiApplication::clipboard();
+        if (!button || !clipboard || !go("showCategory", QStringLiteral("常用")))
+            return reportFailure("clipboard input controls");
+        const auto cleanup = qScopeGuard([&] { clipboard->clear(); window.setProperty("inputs", engine.toScriptValue(QVariantList{})); });
+        window.setProperty("inputs", engine.toScriptValue(QVariantList{}));
+        const auto before = controller.jobs().size();
+        const auto sample = QStringLiteral("剪贴板测试：纯文本");
+        clipboard->setText(sample);
+        if (!QMetaObject::invokeMethod(button, "clicked")) return reportFailure("paste clipboard text");
+        const auto pastedText = window.property("inputs").toVariant().toList();
+        QFile pasted(pastedText.value(0).toString());
+        if (pastedText.size() != 1 || !pasted.open(QIODevice::ReadOnly) || pasted.readAll() != sample.toUtf8())
+            return reportFailure("check UTF-8 clipboard copy");
+        clipboard->setImage(photo);
+        if (!QMetaObject::invokeMethod(button, "clicked")) return reportFailure("paste clipboard image");
+        const auto pastedFiles = window.property("inputs").toVariant().toList();
+        const QImage pastedImage(pastedFiles.value(1).toString());
+        if (pastedFiles.size() != 2 || pastedImage.size() != photo.size() ||
+            pastedImage.pixelColor(0, 0) != photo.pixelColor(0, 0) || controller.jobs().size() != before)
+            return reportFailure("verify PNG clipboard copy without running a task");
+        qInfo("Clipboard UI checks passed: explicit paste of UTF-8 and PNG as temporary inputs.");
+    }
     if (!photo.save(first) || !photo.save(second)) return reportFailure("write PNG fixtures");
     QFile other(unknown);
     if (!other.open(QIODevice::WriteOnly) || other.write("unrecognised") != 12)
@@ -3156,7 +3347,23 @@ static bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Cont
     if (advanced->isVisible() && (!QMetaObject::invokeMethod(advanced, "clicked") ||
                                  !window.property("advancedExpanded").toBool()))
         return reportFailure("expand advanced parameters");
-    output->setProperty("text", files.filePath("output"));
+    auto *preflight = root->findChild<QObject *>("jobPreflightButton");
+    auto *preflightSummary = root->findChild<QObject *>("jobPreflightSummary");
+    const auto beforePreflight = controller.jobs().size();
+    output->setProperty("text", first); // Existing file, not an output directory.
+    if (!preflight || !preflightSummary || !preflight->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(preflight, "clicked") ||
+        window.property("currentJobPreflight").property("error").toVariant().toString().isEmpty() ||
+        !QMetaObject::invokeMethod(run, "clicked") || controller.jobs().size() != beforePreflight)
+        return reportFailure("job preflight rejects a file as destination without creating a job");
+    const auto destination = files.filePath("output");
+    output->setProperty("text", destination);
+    if (preflightSummary->property("visible").toBool() ||
+        !QMetaObject::invokeMethod(preflight, "clicked") ||
+        !window.property("currentJobPreflight").property("error").toVariant().toString().isEmpty() ||
+        !window.property("currentJobPreflight").property("estimateKnown").toBool() ||
+        QFileInfo::exists(destination) || controller.jobs().size() != beforePreflight)
+        return reportFailure("job preflight refresh is read-only and sums known inputs");
     if (!invokeQml(window, "setParam", {QJSValue("format"), QJSValue("jpg")}) ||
         !capture("04-convert-workbench") || !runTask(controller, [&] {
             return run->isEnabled() && QMetaObject::invokeMethod(run, "clicked");
@@ -3191,15 +3398,28 @@ static bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Cont
     if (!save || !invokeQml(editor, "open") ||
         !waitForVerification([&] { return entries.property("count").toInt() >= 2 && editor.property("opened").toBool(); }))
         return reportFailure("open favourites editor");
+    // Offscreen windows need one polished frame before synthetic pointer delivery.
+    QEventLoop settleFavoritePopup;
+    QTimer::singleShot(60, &settleFavoritePopup, &QEventLoop::quit);
+    settleFavoritePopup.exec();
     const auto item = entries.property("itemAtIndex").callWithInstance(entries, {QJSValue(0)});
     auto *handle = qobject_cast<QQuickItem *>(item.property("dragHandle").toQObject());
-    if (!handle) return reportFailure("find favourite drag handle");
+    const auto usage = editor.property("usageLabel").callWithInstance(editor, {QJSValue("toolId"), QJSValue("image.convert")});
+    if (!handle || usage.isError() || !usage.toString().contains(QStringLiteral("条完成记录"))) {
+        qWarning().noquote() << "Favourite usage fixture:" << usage.toString() << task.value("toolId").toString();
+        return reportFailure("find favourite drag handle and recorded successful conversion");
+    }
+    if (!waitForVerification([&] { return handle->isVisible() && handle->width() > 20 && handle->height() > 20; }))
+        return reportFailure("layout favourite drag handle");
     const auto start = handle->mapToScene(QPointF(handle->width() / 2, handle->height() / 2));
     const auto sendMouse = [&](QEvent::Type type, QPointF point, Qt::MouseButton button, Qt::MouseButtons buttons) {
         QMouseEvent event(type, point, view->mapToGlobal(point), button, buttons, Qt::NoModifier);
         QCoreApplication::sendEvent(view, &event);
     };
     sendMouse(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    auto *grab = handle->findChild<QObject *>("favoriteReorderPointer");
+    if (!grab || !grab->property("pressed").toBool())
+        return reportFailure("favourite drag handle did not receive synthetic press");
     for (int offset : {10, 20, 32, 42})
         sendMouse(QEvent::MouseMove, start + QPointF{0, qreal(offset)}, Qt::NoButton, Qt::LeftButton);
     sendMouse(QEvent::MouseButtonRelease, start + QPointF{0, 42}, Qt::LeftButton, Qt::NoButton);
@@ -3760,6 +3980,12 @@ static bool verifyLibraryWorkflow(QQmlApplicationEngine &engine, QObject *root, 
     if (!invokeQml(view, "previewSavedWorkflow", {engine.toScriptValue(plan), scope}) ||
         !preview->property("visible").toBool() || !ready() || controller.jobs().size() != jobsBefore ||
         QFileInfo::exists(destination)) return fail("preview the saved graph without submitting or writing output");
+    auto *summary = preview->findChild<QObject *>("workflowPreviewSummary");
+    if (!summary || !summary->property("visible").toBool() ||
+        previewView.property("summary").property("routed").toInt() != 2 ||
+        previewView.property("summary").property("no_tool_route").toInt() != 0 ||
+        previewView.property("summary").property("uncertain").toInt() != 0)
+        return fail("show exact source counts above the node details");
     QHash<QString, QVariantMap> rows;
     for (const auto &item : previewView.property("rows").toVariant().toList())
         rows.insert(item.toMap().value("id").toString(), item.toMap());
@@ -3775,6 +4001,80 @@ static bool verifyLibraryWorkflow(QQmlApplicationEngine &engine, QObject *root, 
     const auto click = [](QObject *control) {
         return control->property("enabled").toBool() && QMetaObject::invokeMethod(control, "clicked");
     };
+    auto *remember = preview->findChild<QObject *>("rememberLibraryWorkflow");
+    const auto filePath = plan.toLocalFile();
+    const auto favoritePath = QDir::fromNativeSeparators(filePath);
+    const auto other = controller.createLibrary(QStringLiteral("另一资料库")).value("id").toString();
+    if (!remember || !click(remember) || !preview->property("remembered").toBool() || other.isEmpty() ||
+        controller.libraryWorkflow(id, favoritePath).contains("error") ||
+        !controller.libraryWorkflow(other, favoritePath).contains("error") ||
+        controller.jobs().size() != jobsBefore || !invokeQml(previewView, "close"))
+        return fail("remember the previewed file in its library only");
+    const auto notesAsset = members().value(1).toMap().value("assetId").toString();
+    auto *favoritesButton = library->findChild<QObject *>("openLibraryFavoriteWorkflows");
+    auto *favoritesDialog = library->findChild<QObject *>("libraryFavoriteWorkflows");
+    if (!invokeQml(view, "selectMember", {notesAsset, false}) || !favoritesButton || !favoritesDialog ||
+        !click(favoritesButton) || !favoritesDialog->property("visible").toBool() ||
+        !invokeQml(view, "openFavoriteWorkflow", {favoritePath}) || !ready() ||
+        previewView.property("files").property("length").toInt() != 1 ||
+        previewView.property("summary").property("routed").toInt() != 1 || controller.jobs().size() != jobsBefore)
+        return fail("favorite and summary use current selection and do not submit");
+    QFile changedPlan(filePath);
+    if (!changedPlan.open(QIODevice::Append) || changedPlan.write(" ") != 1)
+        return fail("modify the saved workflow after preview");
+    changedPlan.close();
+    if (!click(run) || preview->property("ready").toBool() ||
+        !preview->property("notice").toString().contains(QStringLiteral("已变化")) ||
+        controller.jobs().size() != jobsBefore || !invokeQml(previewView, "scan") || !ready())
+        return fail("require a new preview when the saved file changes");
+    const auto relocatedPath = QDir::fromNativeSeparators(files.filePath(QStringLiteral("转存 工作流.json")));
+    const auto relocatedUrl = QUrl::fromLocalFile(relocatedPath);
+    const auto wrongUrl = QUrl::fromLocalFile(files.filePath(QStringLiteral("另一工作流.json")));
+    auto wrongGraph = graph;
+    wrongGraph.replace(QStringLiteral("jpg"), QStringLiteral("png"));
+    if (!controller.rememberLibraryWorkflow(other, plan).isEmpty() || !controller.writeWorkflow(wrongUrl, wrongGraph) ||
+        !QFile::rename(filePath, relocatedPath) || !click(run) || preview->property("ready").toBool() ||
+        !preview->property("notice").toString().contains(favoritePath) || controller.jobs().size() != jobsBefore ||
+        !controller.libraryWorkflow(id, favoritePath).contains("error") || !invokeQml(previewView, "close") ||
+        !click(favoritesButton)) return fail("missing favorite blocks execution");
+    // Editing a per-library display label must also work for a missing file.
+    auto *labelDialog = library->findChild<QObject *>("libraryFavoriteLabelEditor");
+    auto *labelInput = library->findChild<QObject *>("libraryFavoriteLabelInput");
+    auto *saveLabel = library->findChild<QObject *>("saveLibraryFavoriteLabel");
+    const auto displayName = [&](const QString &path) {
+        return view.property("favoriteDisplayName").callWithInstance(view, {path}).toString();
+    };
+    const auto rename = [&](const QString &path, const QString &value) {
+        if (!labelDialog || !labelInput || !saveLabel || !invokeQml(view, "openFavoriteLabel", {path}) ||
+            !labelDialog->property("visible").toBool() || !labelInput->setProperty("text", value)) return false;
+        return click(saveLabel) && !labelDialog->property("visible").toBool();
+    };
+    const auto alias = QStringLiteral("学习资料整理");
+    if (displayName(favoritePath) != QFileInfo(favoritePath).fileName() ||
+        !rename(favoritePath, alias) || displayName(favoritePath) != alias ||
+        QFileInfo::exists(filePath) || controller.jobs().size() != jobsBefore)
+        return fail("edit a missing favorite label without moving or executing the file");
+    const auto relocate = [&](const QString &libraryId, const QUrl &candidate) {
+        const auto result = view.property("finishRelocateWorkflow").callWithInstance(view,
+            {libraryId, favoritePath, engine.toScriptValue(candidate)});
+        return !result.isError() && result.toBool();
+    };
+    if (relocate(other, relocatedUrl) || relocate(id, wrongUrl) ||
+        !library->property("message").toString().contains(QStringLiteral("不一致")) ||
+        !view.property("savedWorkflows").toVariant().toStringList().contains(favoritePath) ||
+        controller.jobs().size() != jobsBefore || QFileInfo::exists(destination))
+        return fail("reject a stale library or unrelated graph without altering the favorite or running it");
+    if (!relocate(id, relocatedUrl) || controller.libraryWorkflow(id, relocatedPath).contains("error") ||
+        !controller.libraryWorkflow(id, favoritePath).contains("error") ||
+        !controller.forgetLibraryWorkflow(other, favoritePath).isEmpty() ||
+        preview->property("visible").toBool() || controller.jobs().size() != jobsBefore || QFileInfo::exists(destination))
+        return fail("repair in place, preserve another library and never preview or run implicitly");
+    if (displayName(relocatedPath) != alias || !rename(relocatedPath, {}) ||
+        displayName(relocatedPath) != QFileInfo(relocatedPath).fileName() || controller.jobs().size() != jobsBefore)
+        return fail("preserve a label on relocation, then restore the new filename");
+    if (!invokeQml(view, "selectMember", {notesAsset, true}) ||
+        !invokeQml(view, "openFavoriteWorkflow", {relocatedPath}) || !ready())
+        return fail("explicitly reopen relocated favorite with both selected members");
     if (!QFile::rename(image, moved) || !click(run)) return fail("move an input and attempt to run");
     if (preview->property("ready").toBool() || !preview->property("notice").toString().contains(image) ||
         controller.jobs().size() != jobsBefore) return fail("reject the stale selection before creating a task");
@@ -3809,8 +4109,37 @@ static bool verifyLibraryWorkflow(QQmlApplicationEngine &engine, QObject *root, 
         if (item.value("kind") != "artifact" || item.value("taskId") != task.value("taskId"))
             return fail("preserve workflow task provenance");
     }
-    if (!invokeQml(view, "close") || !controller.removeLibrary(id).isEmpty()) return fail("finish the library workflow fixture");
-    qInfo("Library workflow passed: saved graph preview, file-type branches, stale input rejection, real outputs and artifact intake.");
+    auto *palette = root->findChild<QObject *>("commandPalette");
+    if (!palette || !invokeQml(view, "close") ||
+        !controller.setLibraryWorkflowLabel(id, relocatedPath, alias).isEmpty())
+        return fail("prepare named workflow command");
+    auto paletteView = engine.newQObject(palette);
+    const auto findFavorite = [&](const QString &query) {
+        if (!invokeQml(paletteView, "show", {query})) return false;
+        const auto match = paletteView.property("matches").property(0);
+        if (match.property("kind").toString() != "workflowFavorite" || match.property("libraryId").toString() != id ||
+            match.property("path").toString() != relocatedPath || !invokeQml(paletteView, "activate")) return false;
+        return view.property("selectedId").toString() == id && favoritesDialog->property("visible").toBool() &&
+            favoritesDialog->property("highlightedPath").toString() == relocatedPath &&
+            !preview->property("visible").toBool() && controller.jobs().size() == jobsBefore + 1;
+    };
+    if (!findFavorite(alias) || !invokeQml(view, "close") ||
+        !findFavorite(QFileInfo(relocatedPath).completeBaseName()))
+        return fail("open the exact library favorite by alias or basename without previewing or starting a task");
+    auto *comparison = library->findChild<QObject *>("libraryComparison");
+    if (!comparison || !controller.addLibraryMembers(other, {image}, {}, {}).isEmpty())
+        return fail("prepare real library comparison");
+    auto comparisonView = engine.newQObject(comparison);
+    if (!invokeQml(engine.newQObject(favoritesDialog), "close") ||
+        !invokeQml(comparisonView, "open") ||
+        !invokeQml(comparisonView, "reviewReferences", {other}) ||
+        comparisonView.property("comparisonResult").property("intersection").toInt() != 1 ||
+        comparisonView.property("samples").property("length").toInt() != 5 ||
+        !invokeQml(comparisonView, "close") || controller.jobs().size() != jobsBefore + 1)
+        return fail("view intersection and differences without submitting work");
+    if (!invokeQml(view, "close") || !controller.removeLibrary(id).isEmpty() || !controller.removeLibrary(other).isEmpty())
+        return fail("finish the library workflow fixture");
+    qInfo("Library workflow passed: command palette, summary, labels, relocation, actual outputs, artifact intake and reference comparison.");
     return true;
 }
 
@@ -3955,6 +4284,7 @@ int main(int argc, char **argv)
     const bool verifyNativeMode = options.contains("--verify-native-plugins");
     const bool verifyImagePrivacyMode = options.contains("--verify-image-privacy");
     const bool verifyUiMode = options.contains("--verify-ui");
+    const bool verifyLibraryWorkflowMode = options.contains("--verify-library-workflow");
     const bool verifyTaskQueue = options.contains("--verify-queue");
     const bool verifyTray = options.contains("--verify-tray");
 #ifdef Q_OS_WIN
@@ -3964,7 +4294,8 @@ int main(int argc, char **argv)
 #endif
     const bool showPresets = options.contains("--quick-presets");
     const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime ||
-                        verifyNativeMode || verifyImagePrivacyMode || verifyUiMode || verifyTaskQueue || verifyReadingSoak || verifyTray;
+                        verifyNativeMode || verifyImagePrivacyMode || verifyUiMode || verifyLibraryWorkflowMode ||
+                        verifyTaskQueue || verifyReadingSoak || verifyTray;
     const QString quickTool = options.contains("--quick-office") ? "doc.pdf" :
                               options.contains("--quick-photo") ? "image.compress" :
                               options.contains("--quick-pdf") ? "pdf.merge" :
@@ -4125,6 +4456,10 @@ int main(int argc, char **argv)
                 return;
             }
             auto *root = engine.rootObjects().constFirst();
+            if (verifyLibraryWorkflowMode) {
+                app.exit(verifyLibraryWorkflow(engine, root, controller) ? 0 : 14);
+                return;
+            }
             if (verifyUiMode) {
                 app.exit(verifyWorkspaceUi(engine, root, controller) ? 0 : 13);
                 return;

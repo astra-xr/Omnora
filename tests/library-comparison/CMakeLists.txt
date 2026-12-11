@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.21)
+project(omnora_library_comparison_tests LANGUAGES CXX)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Sql)
+set(DESKTOP "${CMAKE_CURRENT_SOURCE_DIR}/../../desktop")
+add_executable(comparison_tests comparison.cpp
+  "${DESKTOP}/librarycomparison.cpp" "${DESKTOP}/projectcatalog.cpp"
+  "${DESKTOP}/taskstore.cpp" "${DESKTOP}/committedoutput.cpp")
+target_compile_features(comparison_tests PRIVATE cxx_std_20)
+target_include_directories(comparison_tests PRIVATE "${DESKTOP}")
+target_link_libraries(comparison_tests PRIVATE Qt6::Core Qt6::Sql)
+if(MSVC)
+    target_compile_options(comparison_tests PRIVATE /utf-8)
+endif()
+enable_testing()
+add_test(NAME library_comparison_and_lineage COMMAND comparison_tests)

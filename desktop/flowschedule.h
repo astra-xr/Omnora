@@ -15,6 +15,7 @@ public:
     explicit FlowSchedule(const QString &directory);
     QVariantMap settings() const;
     QString configure(const QVariantMap &configuration);
+    QString snooze(const QString &id, qint64 until, qint64 now);
     QString action(const QString &id, const QString &operation);
     QString poll(const Submit &submit, qint64 now, const IsQueued &isQueued = {});
     void resetObservations() { m_candidates.clear(); }

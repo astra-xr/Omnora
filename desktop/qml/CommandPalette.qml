@@ -14,11 +14,14 @@ SurfaceDialog {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     header: null
     property var entries: []
+    property var favoriteEntries: []
+    signal openingPalette()
     property string query: ""
-    readonly property var matches: ToolSearch.rank(entries, query)
+    readonly property var matches: ToolSearch.rank(query.trim() ? entries.concat(favoriteEntries) : entries, query)
     signal chosen(var entry)
 
     function show(initialQuery) {
+        openingPalette()
         input.text = initialQuery
         open()
     }
@@ -54,7 +57,7 @@ SurfaceDialog {
                 id: input
                 objectName: "commandInput"
                 Layout.fillWidth: true
-                placeholderText: "搜索工具、工作台和操作"
+                placeholderText: "搜索工具、工作台或工作流收藏"
                 Accessible.name: placeholderText
                 selectByMouse: true
                 onTextChanged: pane.query = text
@@ -91,7 +94,7 @@ SurfaceDialog {
             Label {
                 anchors.centerIn: parent
                 visible: list.count === 0
-                text: "没有匹配的工具或操作"
+                text: "没有匹配的结果"
                 color: Theme.muted
             }
         }

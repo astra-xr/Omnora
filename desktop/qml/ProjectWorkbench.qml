@@ -24,6 +24,7 @@ SurfaceDialog {
     property var searchIssues: []
     property string searchMessage: ""
     property var taskTrace: ({})
+    property var lineageBackstack: []
     readonly property var selected: controller.projects.find(item => item.id === selectedId) || null
     readonly property string activeName: (controller.projects.find(item => item.id === controller.activeProject) || {}).name || ""
     title: "本地项目管理"
@@ -135,15 +136,28 @@ SurfaceDialog {
         searchMessage = status
     }
 
-    function showTaskTrace(taskId) {
+    function showTaskTrace(taskId, follow) {
         const next = controller.projectTaskTrace(selectedId, taskId)
         if (next.error) {
             message = next.error
+            traceDialog.notice = next.error
             return false
         }
+        if (follow && taskTrace.taskId)
+            lineageBackstack = lineageBackstack.concat([taskTrace.taskId]).slice(-30)
+        else if (!follow)
+            lineageBackstack = []
         taskTrace = next
+        traceDialog.notice = ""
+        traceEntries.positionViewAtBeginning()
         traceDialog.open()
         return true
+    }
+
+    function backInLineage() {
+        const history = lineageBackstack.slice(0, -1)
+        if (lineageBackstack.length && showTaskTrace(lineageBackstack[lineageBackstack.length - 1], false))
+            lineageBackstack = history
     }
 
     function previewTraceFile(path) {
@@ -245,7 +259,8 @@ SurfaceDialog {
     SurfaceDialog {
         id: traceDialog
         objectName: "projectTaskTrace"
-        title: "任务来源与产物"
+        title: "任务来源与产物血缘"
+        property string notice: ""
         anchors.centerIn: Overlay.overlay
         width: Math.min(parent.width - 32, 760)
         height: Math.min(parent.height - 32, 530)
@@ -319,12 +334,29 @@ SurfaceDialog {
                             text: "当前位置不可用"
                             color: Theme.warning
                         }
+                        Label {
+                            visible: !traceEntry.isInput && (traceEntry.modelData.consumers || []).length === 0
+                            text: "当前项目历史没有记录此产物被后续任务使用"
+                            color: Theme.secondary
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                        Repeater {
+                            model: traceEntry.modelData.consumers || []
+                            GlowButton {
+                                required property var modelData
+                                text: "使用此产物 · " + (modelData.title || modelData.taskId)
+                                compact: true
+                                Layout.fillWidth: true
+                                onClicked: pane.showTaskTrace(modelData.taskId, true)
+                            }
+                        }
                     }
                     GlowButton {
                         text: "查看生成任务"
                         compact: true
                         visible: !!traceEntry.modelData.producerTitle
-                        onClicked: pane.showTaskTrace(traceEntry.modelData.producerTaskId)
+                        onClicked: pane.showTaskTrace(traceEntry.modelData.producerTaskId, true)
                     }
                     GlowButton {
                         text: "预览"
@@ -336,7 +368,13 @@ SurfaceDialog {
             }
         }
         footer: RowLayout {
-            Item { Layout.fillWidth: true }
+            GlowButton { text: "返回上一任务"; enabled: pane.lineageBackstack.length > 0; onClicked: pane.backInLineage() }
+            Label {
+                Layout.fillWidth: true
+                text: traceDialog.notice || "仅显示本项目仍保存的明确来源，不按相同文件名推断"
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+            }
             GlowButton { text: "关闭"; onClicked: traceDialog.close() }
         }
     }

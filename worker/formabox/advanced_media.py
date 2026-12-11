@@ -135,3 +135,9 @@ def center_cut(ctx, inputs, params):
                                         '-c:a', 'pcm_s16le'])
 
     return batch(ctx, inputs, 'wav', convert)
+
+# Embedded PGS OCR registers with the existing media tools.
+from . import pgs_ocr as _pgs_ocr
+
+# Optional, explicitly supplied ONNX model inference.
+from . import vocal_onnx as _vocal_onnx

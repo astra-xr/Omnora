@@ -31,8 +31,10 @@ def encode(im,fmt,q,*,icc_profile=None):
         options['icc_profile'] = icc_profile
     im.save(data,format=fmt,**options); return data.getvalue()
 
-def compressed_image(ctx, im, fmt, quality, target, *, icc_profile=None):
+def compressed_image(ctx, im, fmt, quality, target, *, icc_profile=None,
+                     permit_oversize=False, allow_resize=True):
     data = encode(im, fmt, quality, icc_profile=icc_profile)
+    smallest = data
     for _ in range(30):
         if not target or len(data) <= target:
             return data
@@ -43,19 +45,25 @@ def compressed_image(ctx, im, fmt, quality, target, *, icc_profile=None):
                 ctx.check()
                 middle = (low + high) // 2
                 candidate = encode(im, fmt, middle, icc_profile=icc_profile)
+                if len(candidate) < len(smallest):
+                    smallest = candidate
                 if len(candidate) <= target:
                     best, low = candidate, middle + 1
                 else:
                     high = middle - 1
             if best is not None:
                 return best
-        if im.size == (1, 1):
+        if not allow_resize or im.size == (1, 1):
             break
         ctx.check()
         im = im.resize((max(1, int(im.width * .8)), max(1, int(im.height * .8))), Image.Resampling.LANCZOS)
         data = encode(im, fmt, quality, icc_profile=icc_profile)
+        if len(data) < len(smallest):
+            smallest = data
     if len(data) <= target:
         return data
+    if permit_oversize:
+        return smallest
     raise ValueError('无法达到指定大小')
 
 def each(ctx,inputs,fn):
@@ -79,20 +87,48 @@ def convert(ctx,inputs,p):
         out=ctx.path(f'{i+1:04d}-{f.stem}.{ext}'); out.write_bytes(encode(load(f),FORMATS[ext],q)); return out
     return each(ctx,inputs,one)
 
-@tool('image.compress','图片','图片压缩',[param('format','输出格式','jpg','choice',['jpg','webp','png','avif']),quality(),param('target_kib','目标 KiB（0=仅质量）','0','number')],engines=['Pillow'])
-def compress(ctx,inputs,p):
-    ext=choice(p,'format',('jpg','webp','png','avif')); fmt=FORMATS[ext]; q=integer(p,'quality',1,100); target=integer(p,'target_kib',0,10**7)*1024
-    def one(f,i):
+@tool('image.compress', '图片', '图片压缩', [
+    param('format', '输出格式', 'jpg', 'choice', ['jpg', 'webp', 'png', 'avif']),
+    quality(), param('target_kib', '目标 KiB（0=仅质量）', '0', 'number'),
+    param('keep_dimensions', '保持像素尺寸（可能超出目标）', 'false', 'bool'),
+    param('keep_oversize', '保留超出目标的最小尝试结果', 'false', 'bool'),
+    param('retry_sources', '重试原图校验', '', 'internal')], engines=['Pillow'])
+def compress(ctx, inputs, p):
+    ext = choice(p, 'format', ('jpg', 'webp', 'png', 'avif'))
+    fmt = FORMATS[ext]
+    q = integer(p, 'quality', 1, 100)
+    target = integer(p, 'target_kib', 0, 10**7) * 1024
+    permit_oversize = truth(p['keep_oversize']) or truth(p['keep_dimensions'])
+    originals = p['retry_sources']
+    if originals != '':
+        if not isinstance(originals, list) or not 1 <= len(originals) <= 256 or len(originals) != len(inputs):
+            raise ValueError('重试原图校验无效')
+        if any(not isinstance(item, dict) or set(item) != {'bytes', 'modified_ms'} or
+               any(type(value) is not int for value in item.values()) for item in originals):
+            raise ValueError('重试原图校验无效')
+
+    def one(f, i):
+        before = f.stat()
+        stamp = dict(bytes=before.st_size, modified_ms=before.st_mtime_ns // 1_000_000)
+        if originals and originals[i] != stamp:
+            raise ValueError(f'{f.name}: 原图自压缩后已变化，请手动重新添加')
         with load(f) as im:
             try:
-                data = compressed_image(ctx, im, fmt, q, target)
+                data = compressed_image(ctx, im, fmt, q, target, permit_oversize=permit_oversize,
+                                        allow_resize=not truth(p['keep_dimensions']))
             except ValueError as error:
                 raise ValueError(f'{f.name}: {error}') from error
+        after = f.stat()
+        if (not os.path.samestat(before, after) or before.st_mtime_ns != after.st_mtime_ns
+                or before.st_size != after.st_size):
+            raise ValueError(f'{f.name}: 处理时原图已变化，请重新添加')
         out = ctx.path(f'{i+1:04d}-{f.stem}.{ext}')
         out.write_bytes(data)
-        ctx.result_details[out] = dict(original_bytes=f.stat().st_size, target_bytes=target)
+        detail = ctx.result_details[out] = dict(original_bytes=before.st_size, target_bytes=target)
+        if target and len(data) > target:
+            detail['image_target_retry'] = dict(path=str(display_path(f)), format=ext, **stamp)
         return out
-    return each(ctx,inputs,one)
+    return each(ctx, inputs, one)
 
 @tool('image.resize','图片','图片缩放',[param('width','最大宽度','1920','number'),param('height','最大高度','1080','number'),param('keep_ratio','保持比例','true','bool')])
 def resize(ctx,inputs,p):

@@ -156,8 +156,8 @@ def office(ctx,inputs,p,timeout=300):
     return office_export(ctx, inputs, 'pdf', timeout)
 
 
-def office_export(ctx, inputs, target_format, timeout=300):
-    engine=office_engine()
+def office_export(ctx, inputs, target_format, timeout=300, *, executable=None):
+    engine=executable or office_engine()
     if not engine: raise MissingDependency('未找到 LibreOffice')
     out=[]
     for i,f in enumerate(inputs):

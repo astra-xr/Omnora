@@ -72,6 +72,44 @@ function closeMatch(word, label) {
     return false
 }
 
+// Catalog paths are already canonicalized by ProjectCatalog. Keep equal names
+// in distinct libraries (or directories); only collapse duplicate identities.
+function workflowFavoriteCommands(libraries) {
+    const entries = []
+    const seen = new Set()
+    for (const library of libraries || []) {
+        const labels = library.workflowLabels || {}
+        for (const path of library.savedWorkflows || []) {
+            const id = JSON.stringify([library.id, path])
+            if (!path || seen.has(id))
+                continue
+            seen.add(id)
+            const fileName = path.substring(path.lastIndexOf("/") + 1)
+            const label = labels[path] || fileName
+            entries.push({
+                id, kind: "workflowFavorite", glyph: "star", label, fileName,
+                category: "工作流收藏 · " + library.name + (label === fileName ? "" : " · " + fileName),
+                libraryId: library.id, path
+            })
+        }
+    }
+    return entries
+}
+
+function workflowFavoriteScore(entry, text, words) {
+    const label = normalized(entry.label)
+    const fileName = normalized(entry.fileName)
+    let score = label === text ? 48 : fileName === text ? 45 : 0
+    for (const word of words) {
+        const weight = label.startsWith(word) ? 23 : label.includes(word) ? 19 :
+                       fileName.startsWith(word) ? 18 : fileName.includes(word) ? 16 : 0
+        if (!weight)
+            return 0
+        score += weight
+    }
+    return score
+}
+
 function rank(entries, query) {
     const text = normalized(query)
     if (!text)
@@ -81,6 +119,13 @@ function rank(entries, query) {
     const hits = []
     for (let index = 0; index < entries.length; index++) {
         const entry = entries[index]
+        if (entry.kind === "workflowFavorite") {
+            // A filename such as scan.json can look like a tool identifier.
+            const score = workflowFavoriteScore(entry, text, words)
+            if (score)
+                hits.push({entry, score, index})
+            continue
+        }
         const id = normalized(entry.id)
         if (code) {
             if (id.startsWith(text))

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 3.0.2 LANGUAGES CXX)
+project(Omnora VERSION 3.0.3 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -58,6 +58,7 @@ endif()
 qt_add_executable(Omnora WIN32
     desktop/main.cpp
     desktop/controller.cpp desktop/controller.h
+    desktop/clipboardinput.cpp
     desktop/committedoutput.cpp desktop/committedoutput.h
     desktop/engineregistry.cpp desktop/engineregistry.h
     desktop/inspectionrunner.cpp desktop/inspectionrunner.h
@@ -83,12 +84,13 @@ if(WIN32)
     endforeach()
 endif()
 target_sources(Omnora PRIVATE desktop/projectcatalog.cpp desktop/projectcatalog.h)
+target_sources(Omnora PRIVATE desktop/librarycomparison.cpp desktop/librarycomparison.h)
 target_sources(Omnora PRIVATE desktop/extensionstore.cpp desktop/extensionstore.h)
 target_sources(Omnora PRIVATE desktop/flowschedule.cpp desktop/flowschedule.h)
 qt_add_resources(Omnora "flow_templates" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox"
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox/flow_templates.json")
 set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml CommandPalette.qml ToolSearch.js TaskList.qml AppearanceSettings.qml FileDrop.qml
-    GlowButton.qml PdfWorkbench.qml EngineSettings.qml TaskResults.qml TaskHistory.qml RenamePreview.qml StudioPreview.qml
+    GlowButton.qml PdfWorkbench.qml EngineSettings.qml TaskResults.qml TaskComparison.qml TaskHistory.qml RenamePreview.qml StudioPreview.qml
     Favorites.qml ImageWorkbench.qml ImageComparePane.qml PdfReader.qml PdfReadingPage.qml ToolWorkspace.qml MediaStudio.qml
     DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml LibraryReferenceCheck.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowPreview.qml FlowRules.qml
     ExtensionManager.qml NativeExtensionManager.qml NativePluginCatalog.qml ImagePrivacy.qml)

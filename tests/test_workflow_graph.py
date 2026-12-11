@@ -189,6 +189,7 @@ def test_preview_routes_real_pdf_without_creating_outputs(tmp_path):
                                 str(Path(workflow.__file__).parent.parent), os.environ.get('PYTHONPATH'))))})
     assert result.returncode == 0, (result.stdout + result.stderr).decode('utf-8', errors='replace')
     preview = json.loads(result.stdout.decode('utf-8').splitlines()[-1])['result']
+    assert preview['summary'] == {'routed': 2, 'no_tool_route': 1, 'uncertain': 0}
     nodes = {node['id']: node for node in preview['nodes']}
     assert nodes['scan']['files'] == [str(scan)]
     assert nodes['hash']['pending'] == 1
@@ -198,6 +199,27 @@ def test_preview_routes_real_pdf_without_creating_outputs(tmp_path):
     output = execute(request, lambda *args, **kwargs: None)
     hashes = json.loads(Path(output['files'][0]).read_text(encoding='utf-8'))
     assert str(scan.name) in json.dumps(hashes)
+
+
+def test_preview_summary_counts_all_sources_once_and_keeps_approval_uncertain(tmp_path):
+    from formabox.flow_preview import preview_workflow
+    files = [tmp_path / f"item-{index}.txt" for index in range(16)]
+    gated, excluded = tmp_path / 'gate.md', tmp_path / 'excluded.bin'
+    for path in [*files, gated, excluded]:
+        path.write_text('fixture', encoding='utf-8')
+    request = graph_request([*files, gated, excluded], tmp_path / 'out',
+                            filter_node('docs', 'txt'),
+                            tool_node('hash', 'file.hash', 'docs'),
+                            tool_node('repeat', 'file.hash', 'docs'),
+                            filter_node('gate', 'md'),
+                            tool_node('gate-hash', 'file.hash', 'gate'),
+                            {'id': 'review', 'kind': 'approval', 'from': ['gate-hash']},
+                            tool_node('after', 'file.hash', 'review'))
+    result = preview_workflow(request, {})
+    assert result['inputs'] == 18
+    assert result['summary'] == {'routed': 16, 'no_tool_route': 1, 'uncertain': 1}
+    assert len(result['nodes'][0]['files']) == 12
+    assert not Path(request['output']).exists()
 
 
 def test_retry_repairs_failed_unit_and_preserves_other_branch(tmp_path, monkeypatch):

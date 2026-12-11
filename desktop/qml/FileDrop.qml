@@ -8,6 +8,8 @@ Rectangle {
     required property var controller
     required property int count
     property bool prominent: false
+    property bool allowClipboard: false
+    signal clipboardRequested()
     signal filesRequested()
     signal folderRequested()
     signal imported(var urls)
@@ -52,6 +54,14 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             GlowButton { text: "选择文件"; primary: pane.prominent; compact: !pane.prominent; onClicked: pane.filesRequested() }
             GlowButton { text: "选择文件夹"; quiet: true; compact: !pane.prominent; onClicked: pane.folderRequested() }
+            GlowButton {
+                objectName: "pasteClipboardButton"
+                text: "粘贴图片或文字"
+                visible: pane.allowClipboard
+                quiet: true
+                compact: true
+                onClicked: pane.clipboardRequested()
+            }
         }
     }
 }

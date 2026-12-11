@@ -65,6 +65,27 @@
         "default": "0",
         "kind": "number",
         "choices": []
+      },
+      {
+        "key": "keep_dimensions",
+        "label": "保持像素尺寸（可能超出目标）",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "keep_oversize",
+        "label": "保留超出目标的最小尝试结果",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "retry_sources",
+        "label": "重试原图校验",
+        "default": "",
+        "kind": "internal",
+        "choices": []
       }
     ],
     "minimum": 1,
@@ -446,11 +467,22 @@
     "id": "pdf.from_images",
     "category": "PDF",
     "label": "图片转 PDF",
-    "params": [],
+    "params": [
+      {
+        "key": "page_map",
+        "label": "附带 PDF 页码对照表",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
     "minimum": 1,
     "maximum": 0,
-    "description": "",
-    "engines": []
+    "description": "按输入顺序组合图片，多页 TIFF 按原帧顺序展开；可保存逐页对照。",
+    "engines": [
+      "Pillow",
+      "pypdf"
+    ]
   },
   {
     "id": "pdf.compose",
@@ -1198,6 +1230,13 @@
       {
         "key": "expected_plan",
         "label": "预览校验值",
+        "default": "",
+        "kind": "internal",
+        "choices": []
+      },
+      {
+        "key": "manual_names",
+        "label": "逐项自定义文件名",
         "default": "",
         "kind": "internal",
         "choices": []
@@ -2324,7 +2363,7 @@
     ],
     "minimum": 1,
     "maximum": 8,
-    "description": "提取正文、按源页分页，可选扫描 OCR 或尝试重建原生文字表格。复杂公式、多栏、图片和扫描表格需另行排版。",
+    "description": "提取正文并按源页分页，可选扫描 OCR 或重建规则对齐的文字表格；复杂公式、不规则多栏、图片和扫描表格需另行排版。",
     "engines": [
       "pypdfium2"
     ]
@@ -3006,6 +3045,69 @@
     ]
   },
   {
+    "id": "subtitle.pgs_ocr",
+    "category": "字幕",
+    "label": "PGS 图像字幕识别为 SRT",
+    "params": [
+      {
+        "key": "stream",
+        "label": "字幕轨道序号，从 0 开始",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "language",
+        "label": "Tesseract 语言",
+        "default": "eng",
+        "kind": "choice",
+        "choices": [
+          "eng",
+          "chi_sim",
+          "chi_tra",
+          "jpn",
+          "kor",
+          "chi_sim+eng"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "选择视频内的 PGS 图像字幕轨道，用本地 Tesseract 识别并输出 SRT。请校对识别结果。",
+    "engines": [
+      "ffmpeg",
+      "tesseract",
+      "Pillow"
+    ]
+  },
+  {
+    "id": "audio.vocal_onnx",
+    "category": "音频",
+    "label": "本地模型分离人声与伴奏",
+    "params": [
+      {
+        "key": "sha256",
+        "label": "模型 SHA-256",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "chunk_seconds",
+        "label": "模型时窗秒数（动态输入时使用）",
+        "default": "6",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "同时选择一份音视频和一份可信、自包含的波形 ONNX 人声模型。校验 SHA-256 后本地 CPU 推理、不下载模型。仅支持 44.1kHz 双声道 [1,2,采样点] 进出模型。",
+    "engines": [
+      "ffmpeg"
+    ]
+  },
+  {
     "id": "file.index",
     "category": "文件",
     "label": "建立本地资料索引",
@@ -3384,5 +3486,360 @@
     "engines": [
       "Pillow"
     ]
+  },
+  {
+    "id": "privacy.xlsx_text",
+    "category": "隐私",
+    "label": "XLSX 单表正文脱敏",
+    "params": [
+      {
+        "key": "worksheet",
+        "label": "工作表完整名称",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "columns",
+        "label": "列字母，用逗号分隔，例如 A,C,AA",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "terms",
+        "label": "需要遮盖的原文，用 | 分隔",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "numbers",
+        "label": "遮盖匹配的手机号、身份证号和车牌",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "preview",
+        "label": "仅生成检查报告，不生成工作簿副本",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "仅遮盖指定工作表与列的普通文本。公式、未选列及其他工作表不脱敏；富文本跳过。隐藏内容、批注与元数据不保证清除；报告不含原文。",
+    "engines": [
+      "openpyxl"
+    ]
+  },
+  {
+    "id": "data.csv_quality",
+    "category": "文档",
+    "label": "CSV 导入体检",
+    "params": [
+      {
+        "key": "delimiter",
+        "label": "分隔符",
+        "default": "逗号",
+        "kind": "choice",
+        "choices": [
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      },
+      {
+        "key": "header",
+        "label": "首条记录是表头",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "只读检查列数不齐、同列混用日期外形、整数文本前导零；不推断或转换值，报告只含计数与位置。",
+    "engines": []
+  },
+  {
+    "id": "pdf.annotations_markdown",
+    "category": "PDF",
+    "label": "PDF 批注导出 Markdown",
+    "params": [],
+    "minimum": 1,
+    "maximum": 10,
+    "description": "将已写入 PDF 的批注类型、页码和便签文字导出为纯文本 Markdown。不提取高亮对应的正文，也不改原 PDF。",
+    "engines": [
+      "pypdfium2"
+    ]
+  },
+  {
+    "id": "file.copy_tree",
+    "category": "文件",
+    "label": "保留目录结构复制",
+    "params": [],
+    "minimum": 1,
+    "maximum": 0,
+    "description": "复制选中文件和目录，保留相对目录结构和空文件夹，跳过万象内部任务回执。不改原件。",
+    "engines": []
+  },
+  {
+    "id": "file.zip_handoff",
+    "category": "文件",
+    "label": "打包 ZIP 交付与 SHA-256 清单",
+    "params": [],
+    "minimum": 1,
+    "maximum": 0,
+    "description": "保留相对目录结构，把 SHA-256 和字节数写入 ZIP 内的清单。不记录源文件绝对路径，跳过万象内部任务回执。",
+    "engines": []
+  },
+  {
+    "id": "subtitle.align_dual",
+    "category": "字幕",
+    "label": "双语字幕时间对齐",
+    "params": [
+      {
+        "key": "minimum_ms",
+        "label": "最小重叠毫秒",
+        "default": "1",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "按输入顺序，依时间重叠一对一配对 SRT / VTT 字幕。双语字幕分两行，未配对条目单独列出。",
+    "engines": []
+  },
+  {
+    "id": "audio.podcast_chapters",
+    "category": "音频",
+    "label": "播客章节标记导出",
+    "params": [
+      {
+        "key": "markers",
+        "label": "每行「时间 章节名」；从 0 开始，或用分号隔开",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "从音轨波形标记选定起点，导出章节文本及 FFmetadata；只读取媒体时长，不改写或重新编码音频。",
+    "engines": [
+      "ffmpeg"
+    ]
+  },
+  {
+    "id": "image.print_proof",
+    "category": "图片",
+    "label": "实际尺寸打印打样 PDF",
+    "params": [
+      {
+        "key": "width_mm",
+        "label": "成品宽度 mm",
+        "default": "100",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "height_mm",
+        "label": "成品高度 mm",
+        "default": "150",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "dpi",
+        "label": "图片栅格 DPI",
+        "default": "200",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 12,
+    "description": "按指定成品毫米尺寸等比排版；每张图片一页，向外附裁切线与精确 10 mm 核尺。打印时选 100% 或实际大小。",
+    "engines": [
+      "Pillow",
+      "pypdf"
+    ]
+  },
+  {
+    "id": "pdf.study_editions",
+    "category": "PDF",
+    "label": "PDF 练习版与答案版",
+    "params": [
+      {
+        "key": "answer_pages",
+        "label": "明确填写答案原页，如 3,5-6",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "按明确填写的整页页码分出答案版，其余原页为练习版。不会识别页内答案、删除或修改原件。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "pdf.study_split_suggest",
+    "category": "PDF",
+    "label": "PDF 空白页与纸张变化拆分预览",
+    "params": [],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "只生成 JSON 建议。空白判断是结构判断，不识别扫描白纸。核对后可手动将页码组用于 PDF 按组拆分。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "pdf.study_outline_suggest",
+    "category": "PDF",
+    "label": "PDF 按书签层级拆分预览",
+    "params": [
+      {
+        "key": "depth",
+        "label": "仅使用这一层书签（顶层 = 1）",
+        "default": "1",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "只生成 JSON 预览，保留书签前置页。核对后可手动将页码组用于 PDF 按组拆分。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "folder.sync_plan",
+    "category": "文件",
+    "label": "目录差异 → 生成安全复制计划",
+    "params": [],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "先选择来源、再选择目标。列出缺失、相同及冲突文件，不修改两个目录。",
+    "engines": []
+  },
+  {
+    "id": "folder.sync_apply",
+    "category": "文件",
+    "label": "按计划导出复制包",
+    "params": [
+      {
+        "key": "include_updates",
+        "label": "在独立复制包中也包含内容有变化的文件",
+        "default": false,
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "选择已审阅的同步计划 JSON。只向独立输出包复制；不就地写入、不覆盖、不删除。",
+    "engines": []
+  },
+  {
+    "id": "pdf.binding_check",
+    "category": "PDF",
+    "label": "PDF 纸张与装订检查",
+    "params": [
+      {
+        "key": "pages",
+        "label": "待检查的源页（空=全部，最多150页）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "edge",
+        "label": "首面装订边",
+        "default": "left",
+        "kind": "choice",
+        "choices": [
+          "left",
+          "right",
+          "top",
+          "bottom"
+        ]
+      },
+      {
+        "key": "duplex",
+        "label": "双面印刷偶数页镜像装订边",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "margin_mm",
+        "label": "装订提示范围（毫米）",
+        "default": "12",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "只报告纸型、方向和疑似贴近装订边的可见内容，不移动或裁切页面。",
+    "engines": [
+      "pypdfium2",
+      "Pillow"
+    ]
+  },
+  {
+    "id": "pdf.scan_quality",
+    "category": "PDF",
+    "label": "PDF 扫描质量初筛",
+    "params": [
+      {
+        "key": "pages",
+        "label": "待检查的源页（空=全部，最多150页）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "osd",
+        "label": "可选：用本地 OCR 估计倒置/侧转（至多20页）",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "报告疑似曝光、低细节和纸面方向异常。可选 OCR 方向建议，不自动修复。",
+    "engines": [
+      "pypdfium2",
+      "Pillow"
+    ]
+  },
+  {
+    "id": "subtitle.audit_health",
+    "category": "字幕",
+    "label": "字幕健康检查",
+    "params": [
+      {
+        "key": "max_cps",
+        "label": "最大可读字符 / 秒",
+        "default": "20",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 12,
+    "description": "只读审计 SRT / WebVTT，按原始时间和行号报告空字幕、重叠、倒序和阅读速度超标。",
+    "engines": []
   }
 ]
