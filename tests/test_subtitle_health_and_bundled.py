@@ -48,7 +48,7 @@ def test_actual_short_probe_with_fixture_resolver(monkeypatch):
 
 def test_actual_worker_bundled_command():
     p=subprocess.run([sys.executable,'-m','formabox','check-bundled-engines'],
-                     capture_output=True,text=True,check=True,timeout=120)
+                     capture_output=True,encoding='utf-8',check=True,timeout=120)
     states=json.loads(p.stdout)['result']
     assert all(v['bundled'] for v in states.values())
     if sys.platform!='win32': assert {v['status'] for v in states.values()}=={'missing'}
