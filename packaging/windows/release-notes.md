@@ -12,4 +12,4 @@
 
 ### Windows 验收
 
-本机后端 267 项通过、2 项因符号链接权限跳过。10 项 CTest 和四项桌面主自检通过。软件渲染和 D3D11 均完成 240 页 PDF 的 20 轮打开和释放。独立 Native 安装通过 3.0.2 升级、锁定回滚、解锁重试及卸载，任务编号、两条历史事件及产物摘要保留。正式安装包由 GitHub Actions 另行构建并验证。[3.0.4 验收记录](https://github.com/astra-xr/Omnora/blob/v3.0.4/docs/maintenance/RELEASE-3.0.4.md)
+本机后端 267 项通过、2 项因符号链接权限跳过。10 项 CTest 和四项桌面主自检通过。软件渲染和 D3D11 均完成 240 页 PDF 的 20 轮打开和释放。独立 Native 安装通过 3.0.2 升级、锁定回滚、解锁重试及卸载，任务编号、两条历史事件及产物摘要保留。正式 Windows 安装包由 GitHub Actions 另行构建，升级验证使用历史公开安装包，覆盖 3.0.3。[3.0.4 验收记录](https://github.com/astra-xr/Omnora/blob/v3.0.4/docs/maintenance/RELEASE-3.0.4.md)
