@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 3.0.4 LANGUAGES CXX)
+project(Omnora VERSION 3.0.5 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -57,9 +57,12 @@ if(WIN32)
 endif()
 qt_add_executable(Omnora WIN32
     desktop/main.cpp
+    desktop/qml/visual/LabOptics.cpp desktop/qml/visual/LabOptics.h
     desktop/desktopselftest.h desktop/desktopselftest_helpers.h
     desktop/desktopselftest_ui.cpp desktop/desktopselftest_runtime.cpp desktop/desktopselftest_library.cpp
+    desktop/desktopselftest_visual.cpp
     desktop/controller.cpp desktop/controller.h
+    desktop/desktopwallpaper.cpp desktop/desktopwallpaper.h
     desktop/clipboardinput.cpp
     desktop/committedoutput.cpp desktop/committedoutput.h
     desktop/engineregistry.cpp desktop/engineregistry.h
@@ -86,7 +89,7 @@ qt_add_resources(Omnora "branding"
     FILES "${branding_dir}/formabox.png")
 if(WIN32)
     target_sources(Omnora PRIVATE desktop/windowframe_win.cpp desktop/windowframe_win.h)
-    target_link_libraries(Omnora PRIVATE dwmapi comctl32)
+    target_link_libraries(Omnora PRIVATE dwmapi comctl32 user32 psapi)
     set(icon_resource "${CMAKE_CURRENT_BINARY_DIR}/formabox.rc")
     configure_file("${branding_dir}/formabox.rc" "${icon_resource}" @ONLY)
     set_source_files_properties("${icon_resource}" PROPERTIES
@@ -102,16 +105,21 @@ target_sources(Omnora PRIVATE desktop/extensionstore.cpp desktop/extensionstore.
 target_sources(Omnora PRIVATE desktop/flowschedule.cpp desktop/flowschedule.h)
 qt_add_resources(Omnora "flow_templates" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox"
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox/flow_templates.json")
-set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml CommandPalette.qml ToolSearch.js ToolNavigation.js TaskList.qml AppearanceSettings.qml FileDrop.qml
+set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml CommandPalette.qml ToolSearch.js ToolNavigation.js AllToolsState.js AllToolsCatalogPane.qml AllToolsCanvas.qml TaskList.qml AppearanceSettings.qml FileDrop.qml
     GlowButton.qml PdfWorkbench.qml EngineSettings.qml TaskResults.qml TaskComparison.qml TaskHistory.qml RenamePreview.qml StudioPreview.qml
-    Favorites.qml ImageWorkbench.qml ImageComparePane.qml PdfReader.qml PdfReadingPage.qml ToolWorkspace.qml MediaStudio.qml
+    Favorites.qml ImageWorkbench.qml ImageComparePane.qml PdfReader.qml PdfReaderNavigation.js PdfDraftSnapshot.js PdfSearchScopeDialog.qml PdfPageSubsetDialog.qml PdfPageSelection.js PdfReadingPage.qml ToolWorkspace.qml MediaStudio.qml
     DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml LibraryReferenceCheck.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowPreview.qml FlowRules.qml
-    ExtensionManager.qml NativeExtensionManager.qml NativePluginCatalog.qml ImagePrivacy.qml)
+    ExtensionManager.qml NativeExtensionManager.qml NativePluginCatalog.qml ImagePrivacy.qml
+    visual/LabMaterial.qml visual/ProductionVisuals.qml visual/ProductionSurface.qml
+    visual/ProductionTabTray.qml)
 set_source_files_properties(desktop/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 foreach(qml IN LISTS omnora_qml)
     set_source_files_properties("desktop/qml/${qml}" PROPERTIES QT_RESOURCE_ALIAS "${qml}")
 endforeach()
 list(TRANSFORM omnora_qml PREPEND "desktop/qml/")
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
+    qt_policy(SET QTP0004 NEW)
+endif()
 qt_add_qml_module(Omnora URI Omnora VERSION 1.0 QML_FILES ${omnora_qml})
 target_link_libraries(Omnora PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Sql Qt6::Widgets)
 target_compile_definitions(Omnora PRIVATE OMNORA_VERSION="${PROJECT_VERSION}")

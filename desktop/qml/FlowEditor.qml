@@ -628,7 +628,7 @@ SurfaceDialog {
             Layout.fillWidth: true
             spacing: 5
             GlowButton { text: "模板"; onClicked: flowTemplates.open()
-                Menu {
+                SurfaceMenu {
                     id: flowTemplates
                     MenuItem { text: "PDF 与照片示例"; onTriggered: editor.template() }
                     MenuItem { text: "学习资料归档"; onTriggered: editor.load(editor.controller.flowTemplate("study")) }
@@ -639,7 +639,7 @@ SurfaceDialog {
             }
             GlowButton {
                 text: "添加节点"; enabled: editor.nodes.length < 32; onClicked: nodeKinds.open()
-                Menu {
+                SurfaceMenu {
                     id: nodeKinds
                     MenuItem { text: "条件"; onTriggered: editor.add("filter") }
                     MenuItem { text: "处理工具"; onTriggered: editor.add("tool") }

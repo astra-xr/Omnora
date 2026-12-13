@@ -13,6 +13,11 @@ QtObject {
     readonly property color border: dark ? "#30313A" : "#E2E4EB"
     readonly property int radius: 8
     readonly property int gutter: 24
+    // Shared chrome geometry only. The window owns live material / motion state.
+    readonly property int controlRadius: 9
+    readonly property int panelRadius: 16
+    readonly property int popupRadius: 14
+    readonly property color focusRim: dark ? "#BCB2FC" : "#6556B8"
     readonly property color brand: dark ? "#8274D9" : "#7063CF"
     readonly property color emphasis: dark ? "#A69BFF" : "#5747A9"
     readonly property color primary: dark ? "#6556B8" : "#6658BF"

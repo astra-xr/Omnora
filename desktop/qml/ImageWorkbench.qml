@@ -100,7 +100,17 @@ SurfaceDialog {
         message = error || "已导出到输出目录，任务中心可查看结果"
     }
 
+    function confirmWallpaper() {
+        if (!currentPreview || !controller.desktopWallpaperSupported())
+            return
+        wallpaperConfirmation.candidateRevision = revision
+        wallpaperImage.source = preview.after
+        wallpaperSize.text = preview.width + " × " + preview.height + " 像素"
+        wallpaperConfirmation.open()
+    }
+
     onClosed: {
+        wallpaperConfirmation.close()
         debounce.stop()
         controller.clearWorkbench("image")
         pending = false
@@ -130,6 +140,60 @@ SurfaceDialog {
                 pane.displayedRevision = revision
                 pane.preview = result
                 frame.to = result.frames
+            }
+        }
+    }
+    SurfaceDialog {
+        id: wallpaperConfirmation
+        objectName: "wallpaperConfirmation"
+        property int candidateRevision: -1
+        title: "设为 Windows 桌面壁纸"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(490, parent ? parent.width - 32 : 490)
+        closePolicy: Popup.CloseOnEscape
+        onClosed: {
+            candidateRevision = -1
+            wallpaperImage.source = ""
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Image {
+                id: wallpaperImage
+                Layout.fillWidth: true
+                Layout.preferredHeight: 220
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                cache: false
+            }
+            Label {
+                id: wallpaperSize
+                Layout.fillWidth: true
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "将当前编辑结果设为桌面背景，沿用系统显示方式。万象保留本机副本，不改原图；透明区域会填充为深色。不设置锁屏，也不支持单独选某块显示器。"
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                GlowButton { text: "取消"; onClicked: wallpaperConfirmation.close() }
+                GlowButton {
+                    objectName: "wallpaperConfirmApply"
+                    text: "确认设置"
+                    primary: true
+                    enabled: pane.visible && pane.currentPreview && wallpaperImage.status === Image.Ready
+                             && wallpaperConfirmation.candidateRevision === pane.revision
+                    onClicked: {
+                        if (!enabled)
+                            return
+                        const error = pane.controller.applyImageWorkbenchWallpaper(wallpaperConfirmation.candidateRevision)
+                        pane.message = error || "已设为桌面壁纸；可在 Windows 个性化中换回"
+                        wallpaperConfirmation.close()
+                    }
+                }
             }
         }
     }
@@ -326,6 +390,13 @@ SurfaceDialog {
                         + (pane.preview.target ? " · 已达到目标" : "") : "")
             }
             GlowButton { text: "输出目录"; onClicked: outputDialog.open() }
+            GlowButton {
+                objectName: "wallpaperOpenConfirm"
+                text: "设为壁纸"
+                visible: pane.controller.desktopWallpaperSupported()
+                enabled: pane.currentPreview
+                onClicked: pane.confirmWallpaper()
+            }
             GlowButton { text: "导出预览文件"; primary: true; enabled: pane.currentPreview; onClicked: pane.exportImage() }
             GlowButton { text: "关闭"; onClicked: pane.close() }
         }

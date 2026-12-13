@@ -8,24 +8,24 @@ const workspaces = [
     {id: "pages", label: "PDF 页面工作台", glyph: "file", section: "PDF", shortcut: 0, route: "pages"},
     {id: "pdf", label: "PDF 转换与 OCR", section: "PDF", shortcut: 2, tools: [
         "pdf.docx", "pdf.scan_library", "pdf.table_xlsx", "pdf.ocr", "pdf.ocr_layout", "pdf.clean_scan",
-        "pdf.visual_docx", "pdf.text_compare", "pdf.compare", "pdf.render", "pdf.text", "pdf.from_images"]},
+        "pdf.visual_docx", "pdf.text_compare", "pdf.compare", "pdf.render", "pdf.text", "pdf.from_images", "pdf.duplex_interleave", "pdf.split_parity", "pdf.page_labels_index", "pdf.reverse_pages", "pdf.insert_separators", "pdf.duplicate_page_report"]},
     {id: "video", label: "视频工作台", section: "视频", shortcut: 0, tools: [
         "video.timeline", "video.convert", "video.target_size", "video.trim", "video.frames",
         "video.contact_sheet", "video.gif", "video.remux", "subtitle.extract", "subtitle.embed", "subtitle.image_ocr"]},
     {id: "audio", label: "音频与字幕", section: "音频", shortcut: 0, tools: [
         "audio.timeline", "subtitle.edit", "audio.transcribe", "audio.silence", "audio.convert", "audio.volume",
         "audio.denoise", "audio.concat", "audio.split", "audio.mix", "audio.tags", "audio.center_cut",
-        "subtitle.extract", "subtitle.embed", "subtitle.convert", "subtitle.shift"]},
+        "subtitle.extract", "subtitle.embed", "subtitle.convert", "subtitle.shift", "subtitle.audit_health", "subtitle.split_at", "subtitle.merge_duplicates", "subtitle.clip_range", "subtitle.join_segments"]},
     {id: "documents", label: "文档工作台", section: "办公文档", shortcut: 0, tools: [
         "doc.markdown", "doc.pdf", "doc.office_convert", "doc.epub", "doc.sheet_to_word", "doc.epub_pdf",
-        "doc.template", "text.encoding", "text.diff", "text.clean"]},
+        "doc.template", "text.encoding", "text.diff", "text.clean", "text.join_with_index", "text.extract_lines", "text.number_lines", "text.find_context"]},
     {id: "data", label: "数据与开发者工具", section: "文本与数据", shortcut: 0, tools: [
         "data.convert", "data.table", "text.detect_encoding", "text.regex", "text.diff", "text.encoding",
-        "data.json", "data.csv_json", "data.json_csv", "file.hash"]},
+        "data.json", "data.csv_json", "data.json_csv", "data.csv_compare", "data.csv_append_rows", "data.csv_split_rows", "data.csv_duplicate_keys", "data.csv_column_profile", "data.json_extract_pointer", "data.json_compare", "file.hash"]},
     {id: "files", label: "文件与归档", section: "文件管理", shortcut: 0, tools: [
         "file.dedupe_collection", "file.similar_images", "file.rename", "file.archive", "file.inspect_asset",
         "file.duplicates", "file.compare", "file.large", "file.empty_dirs", "file.zip", "file.unzip",
-        "file.index", "file.index_search", "file.identify", "file.organize", "file.organize_undo", "file.compare_versions"]},
+        "file.index", "file.index_search", "file.identify", "file.organize", "file.organize_undo", "file.compare_versions", "folder.tree_inventory", "folder.extension_summary", "folder.file_hash_manifest"]},
     {id: "privacy", label: "隐私工具", section: "隐私与安全", shortcut: 0, tools: [
         "privacy.doc_metadata", "image.privacy_clean", "privacy.assist", "privacy.docx_text", "pdf.redact",
         "privacy.image_clean", "privacy.image_redact", "privacy.encrypt", "privacy.decrypt", "privacy.image_info"]},
@@ -49,6 +49,18 @@ function imageSuffixes() {
 
 function previewToolIds() {
     return previewTools.slice()
+}
+
+function toolSection(tool) {
+    if (tool.category === "PDF") return "PDF"
+    if (tool.category === "图片") return "图片"
+    if (tool.id.startsWith("doc.")) return "办公文档"
+    if (tool.category === "视频") return "视频"
+    if (tool.category === "音频") return "音频"
+    if (tool.category === "文件") return "文件管理"
+    if (/^(text|data)\./.test(tool.id)) return "文本与数据"
+    if (tool.category === "隐私") return "隐私与安全"
+    return "其他工具"
 }
 
 function toolIcon(id) {
@@ -103,14 +115,17 @@ const recommendationRules = [
     {formats: workbenchImages, tools: suffixes => ["image.compress", "image.convert", "pdf.from_images"]
         .concat(suffixes.every(suffix => suffix !== "ico") ? ["image.privacy_clean"] : [])
         .concat(suffixes.every(suffix => suffix === "tif" || suffix === "tiff") ? ["image.tiff_pages"] : [])
-        .concat(["image.ocr", "image.id_photo", "image.region_ocr", "image.denoise"])},
+        .concat(["image.ocr", "image.id_photo", "image.region_ocr", "image.denoise", "image.contact_sheet", "image.trim_border", "image.palette", "image.resolution_audit", "image.pad_canvas", "image.tile_split"])
+        .concat(suffixes.every(suffix => suffix === "png") ? ["image.tile_join"] : [])},
     {formats: ["pdf"], tools: (_, count) => (count > 1 ? ["pdf.merge"] : []).concat([
         "pdf.scan_library", "pdf.compose", "pdf.compress_target", "pdf.text", "pdf.number", "pdf.watermark",
-        "pdf.crop", "pdf.clean_scan", "pdf.compare", "pdf.docx", "pdf.ocr_layout", "pdf.text_compare"])},
+        "pdf.crop", "pdf.clean_scan", "pdf.compare", "pdf.docx", "pdf.ocr_layout", "pdf.text_compare", "pdf.reverse_pages"])
+        .concat(count === 2 ? ["pdf.duplex_interleave"] : count === 1 ? ["pdf.split_parity", "pdf.page_labels_index", "pdf.insert_separators", "pdf.duplicate_page_report"] : [])},
     {formats: ["pdf"].concat(workbenchImages), tools: ["pdf.compose"]},
     {formats: video, tools: ["video.convert", "video.target_size", "video.frames", "audio.convert",
         "video.timeline", "subtitle.extract", "video.remux"]},
-    {formats: ["srt", "vtt"], tools: ["subtitle.convert", "subtitle.shift", "subtitle.transcript", "subtitle.edit"]},
+    {formats: ["srt", "vtt"], tools: (suffixes, count) => ["subtitle.convert", "subtitle.shift", "subtitle.transcript", "subtitle.edit", "subtitle.audit_health", "subtitle.split_at", "subtitle.merge_duplicates", "subtitle.clip_range"]
+        .concat(count >= 2 && suffixes.every(suffix => suffix === "srt") ? ["subtitle.join_segments"] : [])},
     {formats: audio, tools: (suffixes, count) => ["audio.convert", "audio.concat", "audio.silence",
         "audio.transcribe", "audio.timeline", "audio.mix"].concat(
         count === 1 && ["mp3", "m4a", "flac"].includes(suffixes[0]) ? ["audio.tags"] : [])},
@@ -119,9 +134,19 @@ const recommendationRules = [
     {formats: ["sqlite"], tools: ["file.index_search"]},
     {formats: ["zip", "7z", "tar", "tgz", "gz"], tools: suffixes =>
         suffixes.every(suffix => suffix === "zip") ? ["file.archive", "file.unzip"] : ["file.archive"]},
-    {formats: ["csv", "tsv", "json", "xml", "yaml", "yml"], tools: ["data.convert"]},
-    {formats: [""], suffixCount: 1, tools: ["folder.batch", "file.index"]},
-    {formats: ["txt"], tools: ["text.clean", "text.encoding"]}
+    {formats: ["csv", "tsv", "json", "xml", "yaml", "yml"], tools: (suffixes, count) => {
+        if (count >= 2 && suffixes.every(suffix => suffix === "csv"))
+            return (count === 2 ? ["data.csv_compare"] : []).concat(["data.csv_append_rows", "data.convert"])
+        if (count === 2 && suffixes.every(suffix => suffix === "json"))
+            return ["data.json_compare", "data.convert"]
+        if (count === 1 && (suffixes[0] === "csv" || suffixes[0] === "tsv"))
+            return ["data.convert", "data.csv_split_rows", "data.csv_duplicate_keys", "data.csv_column_profile"]
+        if (count === 1 && suffixes[0] === "json")
+            return ["data.convert", "data.json_extract_pointer"]
+        return ["data.convert"]
+    }},
+    {formats: [""], suffixCount: 1, tools: ["folder.batch", "file.index", "folder.tree_inventory", "folder.extension_summary", "folder.file_hash_manifest"]},
+    {formats: ["txt"], tools: (_, count) => ["text.clean", "text.encoding"].concat(count >= 2 ? ["text.join_with_index"] : ["text.extract_lines", "text.number_lines", "text.find_context"])}
 ]
 
 function recommendations(suffixes, count, tools) {

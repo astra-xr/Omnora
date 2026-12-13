@@ -1,5 +1,9 @@
 # 当前进度
 
+## 3.0.5 · 2026-12-13
+
+正式玻璃界面、172 项工具和 PDF 复习包已进入 Windows 发行流程。本机 Release 构建及三项桌面自检通过。[3.0.5 验收记录](RELEASE-3.0.5.md)
+
 ## 3.0.4 发布验收
 
 **3.0.4 已公开发布。** 正式安装、11 组旧版升级回滚、常规 CI 和 GitHub Pages 部署均通过。干净 Windows 的交互注册安装和实机休眠仍待现场验证。[3.0.4 验收记录](RELEASE-3.0.4.md) · [公开 Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.4)

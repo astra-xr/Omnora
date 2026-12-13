@@ -38,6 +38,7 @@ public:
     void previewReader(const QVariantMap &request);
     void clearWorkbench(const QString &kind);
     SavedPreview savePdfCompression(const QString &output) const;
+    QString imageExportForWallpaper(int revision) const;
     SavedPreview saveWorkbench(const QString &kind, const QString &output, int revision) const;
 
 signals:
@@ -46,7 +47,7 @@ signals:
     void renamePreviewReady(QVariantList rows, QString plan, QString error);
     void studioPreviewReady(QVariantMap preview, QString error);
     void imageWorkbenchReady(int revision, QVariantMap preview, QString error);
-    void pdfReaderReady(QString action, QVariantMap result, QString error);
+    void pdfReaderReady(QString action, QVariantMap result, QString error, QString requestId);
 
 private:
     bool makeBatch(std::unique_ptr<QTemporaryDir> &root);
@@ -74,7 +75,13 @@ private:
     QString m_imageInput;
     QString m_readerInput;
     qint64 m_readerSize = 0;
+    qint64 m_readerNotesSize = 0;
+    qint64 m_readerMatchPagesSize = 0;
+    qint64 m_readerBundleSize = 0;
     int m_imageRevision = -1;
     QList<int> m_readerCache;
+    QString m_readerSourcePath;
+    QString m_readerSourceSignature;
+    bool m_discardReaderPending = false;
     bool m_discardPending = false;
 };

@@ -1,10 +1,12 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import "visual" as Visual
 import QtQuick.Layouts
 
-Rectangle {
+Visual.ProductionSurface {
     id: pane
+    property var visualUi: Window.window?.visualUi || null
     required property var controller
     required property int count
     property bool prominent: false
@@ -14,10 +16,17 @@ Rectangle {
     signal folderRequested()
     signal imported(var urls)
     implicitHeight: prominent ? 208 : 104
-    radius: 13
-    color: target.containsDrag ? Theme.selection : Theme.surface
-    border.color: target.containsDrag ? Theme.emphasis : Theme.border
-    Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 120 } }
+    visuals: pane.visualUi
+    kind: prominent ? "panel" : "content"
+    dark: Theme.dark
+    radius: pane.visualUi?.effectsEnabled ? Theme.panelRadius : 13
+    fillColor: target.containsDrag ? Theme.selection : Theme.surface
+    borderColor: target.containsDrag ? Theme.emphasis : Theme.border
+    active: target.containsDrag
+    Behavior on fillColor {
+        enabled: !Theme.reduceMotion && !pane.visualUi?.effectsEnabled
+        ColorAnimation { duration: 120 }
+    }
 
     DropArea {
         id: target

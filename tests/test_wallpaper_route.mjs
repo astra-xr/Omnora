@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const ui = fs.readFileSync(new URL('../desktop/qml/ImageWorkbench.qml', import.meta.url), 'utf8');
+const open = ui.slice(ui.indexOf('function confirmWallpaper()'), ui.indexOf('onClosed:'));
+const modal = ui.slice(ui.indexOf('id: wallpaperConfirmation'), ui.indexOf('id: sourceDialog'));
+assert.match(open, /candidateRevision = revision/);
+assert.match(open, /wallpaperImage.source = preview.after/);
+assert.doesNotMatch(open, /applyImageWorkbenchWallpaper/);
+assert.match(modal, /candidateRevision === pane.revision/);
+assert.match(modal, /wallpaperImage.status === Image.Ready/);
+assert.match(modal, /text: "取消"; onClicked: wallpaperConfirmation.close\(\)/);
+assert.match(modal, /if \(!enabled\)\s*return\s*const error = pane.controller.applyImageWorkbenchWallpaper\(wallpaperConfirmation.candidateRevision\)/);
+assert.equal([...ui.matchAll(/applyImageWorkbenchWallpaper\(/g)].length, 1);
+assert.match(ui, /visible: pane.controller.desktopWallpaperSupported\(\)/);

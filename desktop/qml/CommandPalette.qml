@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import "visual" as Visual
 import QtQuick.Layouts
 import "ToolSearch.js" as ToolSearch
 
@@ -60,6 +61,17 @@ SurfaceDialog {
                 placeholderText: "搜索工具、工作台或工作流收藏"
                 Accessible.name: placeholderText
                 selectByMouse: true
+                background: Visual.ProductionSurface {
+                    visuals: pane.visualUi
+                    kind: "search"
+                    dark: Theme.dark
+                    radius: Theme.controlRadius
+                    fillColor: Theme.surface
+                    borderColor: input.activeFocus ? Theme.focusRim : Theme.border
+                    focused: input.activeFocus
+                    hovered: input.hovered
+                    interactive: true
+                }
                 onTextChanged: pane.query = text
                 Keys.onDownPressed: pane.step(1)
                 Keys.onUpPressed: pane.step(-1)

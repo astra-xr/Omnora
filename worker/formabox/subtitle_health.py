@@ -1,7 +1,7 @@
 """Non-mutating SRT / VTT readability audit, including malformed empty cues."""
 import json
 import unicodedata
-from .core import extended_path, number, param, tool
+from .core import extended_path, integer, number, param, tool
 from .subtitles import MAX_FILE_BYTES, TIMING, convert_text, parse_time, text_blocks
 
 
@@ -12,9 +12,17 @@ def readable_count(text):
 
 @tool('subtitle.audit_health','字幕','字幕健康检查',[
     param('max_cps','最大可读字符 / 秒','20','number'),
-],maximum=12,description='只读审计 SRT / WebVTT，按原始时间和行号报告空字幕、重叠、倒序和阅读速度超标。')
+    param('min_duration_ms','最短显示时长（毫秒，0 关闭）','0','number'),
+    param('max_duration_ms','最长显示时长（毫秒，0 关闭）','0','number'),
+    param('min_gap_ms','最小相邻间隔（毫秒，0 关闭）','0','number'),
+],maximum=12,description='只读审计 SRT / WebVTT。检查空字幕、重叠、倒序和阅读速度，也可检查显示时长及字幕间隔。')
 def audit_subtitles(ctx, inputs, params):
     limit=number(params,'max_cps',1,100)
+    timing_limits = {key: integer(params, key, 0, 600_000) if key in params else 0
+                     for key in ('min_duration_ms','max_duration_ms','min_gap_ms')}
+    min_duration, max_duration, min_gap = timing_limits.values()
+    if min_duration and max_duration and min_duration > max_duration:
+        raise ValueError('最短显示时长不能大于最长显示时长')
     reports=[]
     for path in inputs:
         kind=path.suffix.lower()[1:]
@@ -63,16 +71,24 @@ def audit_subtitles(ctx, inputs, params):
             if stop<=start:
                 issue('nonpositive_duration')
                 continue
+            duration = stop - start
+            if min_duration and duration < min_duration:
+                issue('duration_too_short', duration_ms=duration)
+            if max_duration and duration > max_duration:
+                issue('duration_too_long', duration_ms=duration)
             valid_intervals.append((start,stop,record))
-            rate=1000*chars/(stop-start)
+            rate=1000*chars/duration
             if rate>limit:
                 issue('reading_speed',chars=chars,chars_per_second=round(rate,3))
         # Sorted chronological sweep catches overlaps even in a badly reordered source.
         active_end=-1
         active_cue=None
         for start,end,record in sorted(valid_intervals,key=lambda x:(x[0],x[2]['cue'])):
+            ctx.check()
             if start<active_end:
                 issues.append(dict(record,code='overlap',with_cue=active_cue,overlap_ms=min(end,active_end)-start))
+            elif active_cue is not None and min_gap and start - active_end < min_gap:
+                issues.append(dict(record,code='gap_too_short',with_cue=active_cue,gap_ms=start-active_end))
             if end>active_end:
                 active_end, active_cue=end,record['cue']
         counts={}
@@ -81,5 +97,8 @@ def audit_subtitles(ctx, inputs, params):
         reports.append(dict(file=path.name,cues=cue_count,counts=counts,issues=sorted(issues,key=lambda x:x['cue'])))
     output=ctx.path('字幕健康报告.json')
     with output.open('x',encoding='utf-8') as report:
-        json.dump({'max_chars_per_second':limit,'files':reports},report,ensure_ascii=False,indent=2)
+        result = {'max_chars_per_second': limit, 'files': reports}
+        if any(timing_limits.values()):
+            result['timing_limits_ms'] = timing_limits
+        json.dump(result,report,ensure_ascii=False,indent=2)
     return [output]

@@ -5,6 +5,7 @@ import QtQuick.Layouts
 SurfaceDialog {
     id: pane
     required property var controller
+    signal taskSubmitted(string taskId)
     signal indexedPdfRequested(string path, int page)
     property string toolId: ""
     property var paths: []
@@ -249,7 +250,12 @@ SurfaceDialog {
             params.fingerprint = fingerprint
         if (toolId === "folder.batch")
             params.fingerprint = fingerprint
-        controller.submit(toolId, paths, params, outputDirectory)
+        const submitted = controller.submit(toolId, paths, params, outputDirectory)
+        if (!submitted) {
+            note = "未能提交任务，请检查输入和输出目录"
+            return
+        }
+        taskSubmitted(submitted)
         close()
     }
 

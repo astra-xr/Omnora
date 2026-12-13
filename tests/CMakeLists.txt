@@ -23,3 +23,9 @@ add_omnora_desktop_test(verify_task_completion verify_task_completion.cpp
     "${DESKTOP}/taskcompletion.cpp" "${DESKTOP}/taskresultoutputs.cpp" "${DESKTOP}/committedoutput.cpp")
 add_omnora_desktop_test(verify_task_worker_lifecycle verify_task_worker_lifecycle.cpp "${DESKTOP}/taskworkerlifecycle.cpp")
 add_subdirectory(library-comparison)
+
+add_omnora_desktop_test(verify_desktop_wallpaper verify_desktop_wallpaper.cpp "${DESKTOP}/desktopwallpaper.cpp")
+target_link_libraries(verify_desktop_wallpaper PRIVATE Qt6::Gui)
+if(WIN32)
+    target_link_libraries(verify_desktop_wallpaper PRIVATE user32)
+endif()

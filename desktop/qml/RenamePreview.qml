@@ -6,6 +6,7 @@ import QtQuick.Layouts
 SurfaceDialog {
     id: dialog
     required property var controller
+    signal taskSubmitted(string taskId)
     property var rows: []
     property var inputs: []
     property var options: ({})
@@ -69,14 +70,21 @@ SurfaceDialog {
         if (!applicable)
             return
         const confirmed = Object.assign({}, options, {expected_plan: planId})
+        let taskId = ""
         if (presetIdentity) {
             if (!controller.submitPreset(presetIdentity, "file.rename", [], inputs, confirmed, destination)) {
                 notice = "未能启动重命名预设"
                 return
             }
+            taskId = controller.jobs[controller.jobs.length - 1]?.taskId || ""
         } else {
-            controller.submit("file.rename", inputs, confirmed, destination)
+            taskId = controller.submit("file.rename", inputs, confirmed, destination)
         }
+        if (!taskId) {
+            notice = "未能提交重命名任务"
+            return
+        }
+        taskSubmitted(taskId)
         close()
     }
 

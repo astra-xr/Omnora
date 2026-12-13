@@ -12,6 +12,8 @@ const test = new Function(`
     const actions = [];
     let denial = '';
     let workflowNotice = '', jobPreflightFingerprint = '', jobPreflightResult = null, params = {};
+    let selectedReady = true, inputCountValid = true, incompatibleSelection = false;
+    let inlineMarkdown = false, workspaceMarkdownDraft = '', workspaceJobId = '';
     let selected = {id: 'image.convert', params: []}, hasStudioPreview = false;
     const inputs = ['/input.png'], output = {text: '/result'}, jobPreflightKey = 'snapshot';
     const presetManager = {visible: true, notice: '', close() { this.visible = false; }};
@@ -29,7 +31,7 @@ const test = new Function(`
             actions.push(['inspect', ids, paths, destination]);
             return denial ? {error: denial} : {};
         },
-        submit(...args) { actions.push(['submit', ...args]); },
+        submit(...args) { actions.push(['submit', ...args]); return 'job-identity'; },
         submitPreset(...args) { actions.push(['preset', ...args]); return true; }
     };
     ${between('inspectSubmission', 'jobPreflightText')}
@@ -38,6 +40,8 @@ const test = new Function(`
     return {actions, runPreset, submitSelected, presetManager,
         setDenial(value) { denial = value; },
         select(tool, preview) { selected = tool; hasStudioPreview = preview; },
+        setConflict(value) { incompatibleSelection = value; },
+        jobId() { return workspaceJobId; },
         current() { return [workflowNotice, jobPreflightResult, jobPreflightFingerprint]; }};
 `)();
 const custom = {tool: 'image.convert', params: {format: 'png'}};
@@ -62,3 +66,12 @@ assert.deepEqual(test.actions.splice(0)[1], ['rename', 'test identity']);
 test.select({id: 'pdf.compress', params: []}, true);
 test.submitSelected();
 assert.deepEqual(test.actions.splice(0), [['studio']]);
+
+test.select({id: 'image.convert', params: []}, false);
+test.setConflict(true);
+test.submitSelected();
+assert.deepEqual(test.actions.splice(0), []);
+test.setConflict(false);
+test.submitSelected();
+assert.deepEqual(test.actions.splice(0).map(call=>call[0]), ['inspect','submit']);
+assert.equal(test.jobId(), 'job-identity');

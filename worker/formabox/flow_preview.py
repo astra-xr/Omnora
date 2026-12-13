@@ -25,6 +25,10 @@ def accepted_formats(tool):
         return IMAGE
     if tool == 'subtitle.embed':
         return SUBTITLE | VIDEO
+    if tool == 'image.tile_join':
+        return frozenset({'png'})
+    if tool == 'subtitle.join_segments':
+        return frozenset({'srt'})
     if tool == 'image.animation':
         return frozenset({'gif', 'webp', 'png'})
     if tool == 'audio.tags':
@@ -37,6 +41,12 @@ def accepted_formats(tool):
         return frozenset({'docx'})
     if tool == 'file.index_search':
         return frozenset({'sqlite'})
+    if tool in {'data.csv_compare', 'data.csv_split_rows', 'data.csv_duplicate_keys', 'data.csv_column_profile'}:
+        return frozenset({'csv', 'tsv'})
+    if tool in {'text.extract_lines', 'text.number_lines', 'text.find_context'}:
+        return frozenset({'txt'})
+    if tool in {'data.json_extract_pointer', 'data.json_compare'}:
+        return frozenset({'json'})
     if tool == 'doc.pdf':
         return frozenset('docx doc xlsx xls pptx ppt odt ods odp rtf'.split())
     prefix = tool.split('.', 1)[0]
@@ -49,21 +59,32 @@ def output_format(tool, params):
         return None  # A PDF plus a JSON sidecar is not a single known downstream format.
     if tool in {'pdf.merge', 'pdf.split', 'pdf.ocr', 'pdf.compress', 'pdf.compress_target',
                 'pdf.from_images', 'pdf.compose', 'pdf.select', 'pdf.clean_scan', 'pdf.split_groups',
-                'pdf.number', 'pdf.watermark', 'pdf.crop', 'doc.pdf', 'doc.epub_pdf'}:
+                'pdf.number', 'pdf.watermark', 'pdf.crop', 'doc.pdf', 'doc.epub_pdf', 'pdf.split_parity', 'pdf.reverse_pages', 'pdf.insert_separators'}:
         return 'pdf'
     if tool in {'doc.sheet_to_word', 'privacy.docx_text', 'pdf.visual_docx'}:
         return 'docx'
     if tool in {'pdf.render', 'video.frames', 'video.snapshot', 'image.chroma_key', 'image.denoise',
-                'image.subject_cutout', 'image.super_resolution'}:
+                'image.subject_cutout', 'image.super_resolution', 'image.pad_canvas', 'image.tile_join'}:
         return 'png'
-    if tool in {'image.ocr', 'pdf.text', 'subtitle.transcript'}:
+    if tool in {'image.ocr', 'pdf.text', 'subtitle.transcript', 'text.extract_lines', 'text.number_lines'}:
         return 'txt'
+    if tool == 'data.csv_split_rows':
+        return 'csv'
+    if tool == 'image.tile_split':
+        return 'png' if str(params.get('include_index', 'true')).lower() in ('false', '0', 'no', 'off') else None
+    if tool == 'image.palette':
+        return 'json' if str(params.get('swatch', 'true')).lower() in ('false', '0', 'no', 'off') else None
+    if tool in {'subtitle.merge_duplicates', 'subtitle.clip_range'}:
+        return None  # Emits its input format, which can be SRT or WebVTT.
     if tool == 'video.gif':
         return 'gif'
     if tool in {'file.hash', 'image.qr_scan', 'file.index_search', 'file.compare_versions',
-                'pdf.binding_check', 'pdf.scan_quality', 'subtitle.audit_health'}:
+                'pdf.binding_check', 'pdf.scan_quality', 'subtitle.audit_health', 'data.csv_compare', 'image.resolution_audit',
+                'pdf.page_labels_index', 'data.csv_duplicate_keys', 'data.csv_column_profile',
+                'data.json_extract_pointer', 'data.json_compare', 'folder.extension_summary', 'folder.file_hash_manifest',
+                'pdf.duplicate_page_report', 'text.find_context'}:
         return 'json'
-    if tool == 'subtitle.image_ocr':
+    if tool in {'subtitle.image_ocr', 'subtitle.join_segments'}:
         return 'srt'
     if tool == 'file.index':
         return 'sqlite'

@@ -1,10 +1,15 @@
 import QtQuick
 import QtQuick.Controls
+import "visual" as Visual
 
 Button {
     id: control
+    property var visualUi: Window.window?.visualUi || null
     property bool selected: false
     property bool primary: false
+    // Faux-glass highlights are reserved for actions, not every dense list row.
+    property string materialRole: primary || highlighted ? "primary" : "control"
+    property bool showSelectedSurface: true
     property bool destructive: false
     property bool centered: true
     property bool compact: false
@@ -69,17 +74,28 @@ Button {
             }
         }
     }
-    background: Rectangle {
-        radius: Theme.radius
-        border.width: control.visualFocus ? 2 : control.quiet && !control.selected ? 0 : 1
-        border.color: control.visualFocus ? Theme.emphasis : control.filled ? Theme.primary : Theme.border
-        color: control.filled ? (control.down ? Qt.darker(Theme.primary, 1.14)
-                                              : control.hovered ? Qt.lighter(Theme.primary, 1.11) : Theme.primary)
-             : control.down || control.selected ? Theme.selection
-             : control.hovered || control.visualFocus ? Theme.hover
-             : control.quiet ? "transparent" : Theme.surface
-        Behavior on color {
-            enabled: !Theme.reduceMotion
+    background: Visual.ProductionSurface {
+        visuals: control.visualUi
+        kind: control.materialRole
+        dark: control.dark
+        radius: control.visualUi?.effectsEnabled ? Theme.controlRadius : Theme.radius
+        hovered: control.hovered
+        pressed: control.down
+        focused: control.visualFocus
+        strokeWidth: control.visualFocus ? 2 : 1
+        active: control.selected && control.showSelectedSurface
+        interactive: control.enabled && (!control.quiet || control.selected && control.showSelectedSurface
+                                        || control.hovered || control.down || control.visualFocus)
+        borderColor: control.visualFocus ? Theme.focusRim
+                     : control.quiet && (!control.selected || !control.showSelectedSurface) ? "transparent"
+                     : control.filled ? Theme.primary : Theme.border
+        fillColor: control.filled ? (control.down ? Qt.darker(Theme.primary, 1.14)
+                                                  : control.hovered ? Qt.lighter(Theme.primary, 1.11) : Theme.primary)
+                 : control.down || (control.selected && control.showSelectedSurface) ? Theme.selection
+                 : control.hovered || control.visualFocus ? Theme.hover
+                 : control.quiet ? "transparent" : Theme.surface
+        Behavior on fillColor {
+            enabled: !Theme.reduceMotion && !control.visualUi?.effectsEnabled
             ColorAnimation { duration: control.down ? 100 : 120 }
         }
     }

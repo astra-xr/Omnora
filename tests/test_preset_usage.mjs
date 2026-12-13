@@ -17,7 +17,7 @@ const ctx = vm.createContext({
     Qt: {formatDateTime: date => String(date.getTime())},
     applicable: true,
     presetIdentity: 'one', inputs: ['first'], options: {}, planId: 'plan', destination: 'dir',
-    close: () => calls.push('close'),
+    close: () => calls.push('close'), taskSubmitted: id => calls.push(id),
 });
 vm.runInContext(method('Favorites', 'usageLabel'), ctx);
 assert.match(ctx.usageLabel('toolId', 'image.compress'), /2 条.*100$/);
@@ -36,7 +36,7 @@ assert.notEqual(identityCtx.presetIdentity(preset), identityCtx.presetIdentity({
     ...preset, params: {quality: '90', format: 'jpg'},
 }));
 
-ctx.controller.submitPreset = (...args) => { calls.push(JSON.stringify(args)); return true; };
+ctx.controller.submitPreset = (...args) => { calls.push(JSON.stringify(args)); ctx.controller.jobs.push({taskId:'queued'}); return true; };
 vm.runInContext(method('RenamePreview', 'submitPreview'), ctx);
 ctx.applicable = false;
 ctx.submitPreview();
@@ -44,5 +44,6 @@ assert.deepEqual(calls, []);
 ctx.applicable = true;
 ctx.submitPreview();
 assert.deepEqual(JSON.parse(calls[0]), ['one', 'file.rename', [], ['first'], {expected_plan: 'plan'}, 'dir']);
-assert.equal(calls[1], 'close');
+assert.equal(calls[1], 'queued');
+assert.equal(calls[2], 'close');
 console.log('PASS: saved completion evidence and confirmed preset usage');

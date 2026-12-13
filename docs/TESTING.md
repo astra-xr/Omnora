@@ -1,5 +1,9 @@
 # 实际测试记录
 
+## 3.0.5 Windows
+
+正式玻璃界面、工作台、运行时和 3 项实际任务通过本机验收。Worker 去重汇总 629 通过、7 跳过。[3.0.5 验收记录](maintenance/RELEASE-3.0.5.md)
+
 ## 3.0.4 · GitHub 正式发布验收
 
 正式标签 `v3.0.4` 指向 `4ea8055`。GitHub Windows 发布后端 265 通过、0 失败、4 跳过，CTest 10 通过、0 失败。正式安装包逐工具实跑 139 通过、0 失败，HEIC 和 ONNX 分轨缺少可选组件。11 组公开旧版的升级和回滚全部通过，包含 3.0.3。常规 CI 四项全部通过。[发布工作流](https://github.com/astra-xr/Omnora/actions/runs/48828854475) · [常规 CI](https://github.com/astra-xr/Omnora/actions/runs/48828854554)

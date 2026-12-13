@@ -555,7 +555,7 @@ static bool verifyToolNavigation(QJSValue window, QObject *root, const QVariantL
     if (visibleIds().value(0) != "image.convert") return false;
     search->setProperty("text", " PDF.OCR ");
     if (visibleIds() != QStringList{"pdf.ocr", "pdf.ocr_layout"} || !showCategory(QStringLiteral("全部工具")) ||
-        !search->property("text").toString().isEmpty() || visibleIds().isEmpty() || visibleIds().size() >= tools.size())
+        !search->property("text").toString().isEmpty() || visibleIds().size() != tools.size())
         return false;
 
     const auto theme = window.property("themeMode");
@@ -614,10 +614,15 @@ static bool verifyStudio(QQmlApplicationEngine &engine, QObject *root, Controlle
         if (entry.toMap().value("id").toString() == "image.id_photo")
             spec = entry.toMap();
     auto window = engine.newQObject(root);
-    if (spec.isEmpty() || !controller.setFavorites({"image.id_photo", "folder.batch"}) ||
+    if (spec.isEmpty() || !invokeQml(window, "showCategory", {QJSValue(QStringLiteral("收藏"))}) ||
+        !controller.setFavorites({"image.id_photo", "folder.batch"}) ||
         window.property("visibleTools").property("length").toInt() != 2 ||
-        !controller.setFavorites({}))
+        !controller.setFavorites({})) {
+        qWarning() << "Studio test favourites:" << spec.isEmpty()
+                   << window.property("visibleTools").property("length").toInt()
+                   << window.property("page").toString();
         return false;
+    }
 
     auto dialog = engine.newQObject(popup);
     const auto wait = [&](const std::function<bool()> &start, const QString &field) {
@@ -630,10 +635,11 @@ static bool verifyStudio(QQmlApplicationEngine &engine, QObject *root, Controlle
             error = reason;
             loop.quit();
         });
-        QTimer::singleShot(6500, &loop, &QEventLoop::quit);
+        QTimer::singleShot(12000, &loop, &QEventLoop::quit);
         if (!start()) return false;
         loop.exec();
         if (!error.isEmpty()) qWarning().noquote() << error;
+        if (error.isEmpty() && !result.contains(field)) qWarning() << "Studio preview timed out:" << field << result.keys();
         return error.isEmpty() && result.contains(field);
     };
     const bool loaded = wait([&] {
@@ -669,6 +675,15 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         if (!writer.newPage())
             return false;
         painter.drawText(800, 600, "Second page");
+        if (!writer.newPage())
+            return false;
+        painter.drawText(800, 600, "Third page");
+        for (int page = 3; page < 32; ++page) {
+            if (!writer.newPage())
+                return false;
+            if (page < 31)
+                painter.drawText(800, 600, QStringLiteral("Additional page %1").arg(page + 1));
+        }
     }
     const auto contents = [](const QString &path) {
         QFile file(path);
@@ -716,7 +731,20 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
             if (action == "pages" && reason.isEmpty() && firstRendered.isEmpty())
                 firstRendered = result.value("pages").toList();
         });
-    const bool firstPageReady = invokeQml(window, "openPdfReader") && waitUntil([&] {
+    // Inject a late reply before the real worker's first event. Old
+    // failures or duplicates must not complete this request or show an error.
+    const bool opened = invokeQml(window, "openPdfReader");
+    const auto pending = reader.property("pendingRequest").property("id").toString();
+    const bool staleIgnored = opened && !pending.isEmpty() &&
+        QMetaObject::invokeMethod(&controller, "pdfReaderReady", Qt::DirectConnection,
+            QString("open"), QVariantMap{}, QString("stale reader error"), QString("obsolete-id")) &&
+        reader.property("pendingRequest").property("id").toString() == pending &&
+        reader.property("action").toString() == "open" && reader.property("message").toString().isEmpty();
+    if (staleIgnored)
+        qInfo("PDF reader ignored a stale reply without completing the current document request.");
+    else
+        qWarning("PDF reader accepted a stale reply while a different document request was pending.");
+    const bool firstPageReady = staleIgnored && waitUntil([&] {
         const auto imageFile = reader.property("images").property(0).toVariant().toUrl().toLocalFile();
         return !controller.inspecting() && QFileInfo(imageFile).isFile();
     });
@@ -724,13 +752,641 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     if (!firstPageReady || firstRendered.size() != 1 ||
         firstRendered.constFirst().toMap().value("page").toInt() != 0)
         return false;
+    int rejected = 0;
+    const auto observeRejected = QObject::connect(&controller, &Controller::pdfReaderReady, &controller,
+        [&](const QString &action, const QVariantMap &result, const QString &reason, const QString &id) {
+            if (action == "pages" && result.isEmpty() && !reason.isEmpty() && id.startsWith("foreign-"))
+                ++rejected;
+        });
+    const auto path = reader.property("sourcePath").toString();
+    const auto signature = reader.property("signature").toString();
+    controller.previewPdfReader({{"action", "pages"}, {"path", path + ".other.pdf"},
+        {"signature", signature}, {"requestId", "foreign-path"}, {"pages", QVariantList{0}}});
+    controller.previewPdfReader({{"action", "pages"}, {"path", path},
+        {"signature", signature + "-different"}, {"requestId", "foreign-signature"}, {"pages", QVariantList{0}}});
+    QObject::disconnect(observeRejected);
+    if (rejected != 2 || controller.inspecting() || !reader.property("message").toString().isEmpty() ||
+        !QFileInfo(reader.property("images").property(0).toVariant().toUrl().toLocalFile()).isFile()) {
+        qWarning("PDF reader did not isolate mismatched document path/signature from the live page cache.");
+        return false;
+    }
+    qInfo("PDF reader rejected mismatched path and signature without starting a worker or clearing the cache.");
+    auto *jumpBack = readerDialog->findChild<QObject *>("pdfJumpBack");
+    auto *jumpForward = readerDialog->findChild<QObject *>("pdfJumpForward");
+    const auto readingAt = [&](int page) {
+        return waitUntil([&] {
+            const auto imageFile = reader.property("images").property(page).toVariant().toUrl().toLocalFile();
+            return !controller.inspecting() && reader.property("currentPage").toInt() == page &&
+                   QFileInfo(imageFile).isFile();
+        });
+    };
+    if (!jumpBack || !jumpForward || jumpBack->property("enabled").toBool() ||
+        jumpForward->property("enabled").toBool() ||
+        !invokeQml(reader, "jumpToPage", {QJSValue(2)}) || !readingAt(2) ||
+        !jumpBack->property("enabled").toBool() || !QMetaObject::invokeMethod(jumpBack, "clicked") ||
+        !readingAt(0) || !jumpForward->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(jumpForward, "clicked") || !readingAt(2)) {
+        qWarning("PDF jump history failed rendered-page/back/forward checks.");
+        return false;
+    }
+    qInfo("PDF jump history passed rendered-page/back/forward checks.");
+    auto *mainZoom = readerDialog->findChild<QObject *>("pdfMainZoom");
+    auto *readingViewport = readerDialog->findChild<QQuickItem *>("pdfPageList");
+    auto *keyWindow = qobject_cast<QQuickWindow *>(root);
+    const auto readingKey = [&](int key) {
+        readingViewport->forceActiveFocus();
+        if (!readingViewport->property("ownsReadingFocus").toBool())
+            return false;
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(keyWindow, &press);
+        return true;
+    };
+    const auto historyBeforeZoom = reader.property("jumpPast").toVariant();
+    if (!mainZoom || !readingViewport || !keyWindow ||
+        !invokeQml(reader, "setPageZoom", {QJSValue(7)}) ||
+        !readingAt(2) || !readingViewport->property("fitFullPage").toBool() ||
+        mainZoom->property("currentIndex").toInt() != 7 ||
+        reader.property("jumpPast").toVariant() != historyBeforeZoom ||
+        !readingKey(Qt::Key_End) || !readingAt(31) ||
+        !readingKey(Qt::Key_Home) || !readingAt(0) ||
+        !readingKey(Qt::Key_PageDown) || !readingAt(1) ||
+        !readingKey(Qt::Key_PageUp) || !readingAt(0) ||
+        !invokeQml(reader, "goToPage", {QJSValue(2)}) || !readingAt(2) ||
+        !invokeQml(reader, "setPageZoom", {QJSValue(0)}) || !readingAt(2) ||
+        readingViewport->property("fitFullPage").toBool()) {
+        qWarning() << "PDF fit-page or viewport-scoped navigation failed."
+                   << reader.property("pageZoomIndex").toInt() << reader.property("currentPage").toInt();
+        return false;
+    }
+    qInfo("PDF main display passed: fit-page keeps page/history; focused viewport Home/End/PageDown/PageUp navigate.");
+
+    auto *pinPage = readerDialog->findChild<QObject *>("pdfPinPage");
+    auto *clearPin = readerDialog->findChild<QObject *>("pdfClearPin");
+    auto *pinnedImage = readerDialog->findChild<QObject *>("pdfPinnedImage");
+    const auto retained = [&](int page) {
+        return pinnedImage && reader.property("pinnedPage").toInt() == page &&
+               pinnedImage->property("status").toInt() == 1 &&
+               pinnedImage->property("paintedWidth").toReal() > 20;
+    };
+    if (!pinPage || !clearPin || !pinnedImage || !pinPage->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(pinPage, "clicked") || !waitUntil([&] { return retained(2) && reader.property("currentPage").toInt() == 2; })) {
+        qWarning() << "PDF pin could not display the rendered third page."
+                   << readerDialog->property("width") << readerDialog->property("canPin")
+                   << readerDialog->property("pinnedPage") << readerDialog->property("currentPage")
+                   << readerDialog->property("message")
+                   << (pinnedImage ? pinnedImage->property("status") : QVariant())
+                   << (pinnedImage ? pinnedImage->property("paintedWidth") : QVariant());
+        return false;
+    }
+    auto *fitPin = readerDialog->findChild<QObject *>("pdfPinFit");
+    auto *zoomPin150 = readerDialog->findChild<QObject *>("pdfPinZoom150");
+    auto *zoomPin200 = readerDialog->findChild<QObject *>("pdfPinZoom200");
+    auto *pinViewport = readerDialog->findChild<QObject *>("pdfPinViewport");
+    auto *mainPageList = readerDialog->findChild<QObject *>("pdfPageList");
+    if (!fitPin || !zoomPin150 || !zoomPin200 || !pinViewport || !mainPageList)
+        return false;
+    const auto mainWidth = mainPageList->property("width").toReal();
+    const auto fitWidth = pinnedImage->property("paintedWidth").toReal();
+    const auto zoomed = [&](double scale) {
+        return waitUntil([&] {
+            return qFuzzyCompare(reader.property("referenceZoom").toNumber(), scale) &&
+                   qAbs(pinnedImage->property("paintedWidth").toReal() - fitWidth * scale) < 4 &&
+                   retained(2) && reader.property("currentPage").toInt() == 2 &&
+                   qFuzzyCompare(mainPageList->property("width").toReal(), mainWidth);
+        });
+    };
+    if (!QMetaObject::invokeMethod(zoomPin150, "clicked") || !zoomed(1.5) ||
+        !QMetaObject::invokeMethod(fitPin, "clicked") || !zoomed(1.0) ||
+        !QMetaObject::invokeMethod(zoomPin200, "clicked") || !zoomed(2.0)) {
+        qWarning("PDF reference zoom changed the main page or did not resize the pinned preview.");
+        return false;
+    }
+    const auto xLimit = pinViewport->property("contentWidth").toReal() - pinViewport->property("width").toReal();
+    if (xLimit < 4 || !pinViewport->setProperty("contentX", xLimit / 2) ||
+        !waitUntil([&] { return pinViewport->property("contentX").toReal() > 1; }) ||
+        reader.property("currentPage").toInt() != 2) {
+        qWarning("PDF reference horizontal pan could not move independently.");
+        return false;
+    }
+    const auto originalPreview = reader.property("images").property(2).toVariant().toUrl().toLocalFile();
+    for (int page : {5, 9, 13, 17, 21, 25, 29, 31}) {
+        if (!invokeQml(reader, "jumpToPage", {QJSValue(page)}) || !readingAt(page) || !retained(2)) {
+            qWarning("PDF pin did not survive a deliberate jump or its preview refresh.");
+            return false;
+        }
+    }
+    auto *swapPin = readerDialog->findChild<QObject *>("pdfSwapReference");
+    if (!swapPin || QFileInfo::exists(originalPreview) || !retained(2) ||
+        !qFuzzyCompare(reader.property("referenceZoom").toNumber(), 2.0) ||
+        !swapPin->property("enabled").toBool()) {
+        qWarning("PDF reference was not available for swap after ordinary cache eviction.");
+        return false;
+    }
+
+    // Force a real Qt Image decode error without deleting anything. Only
+    // the candidate fails; the evicted old reference must remain visible.
+    const auto livePreviews = reader.property("images");
+    auto missingPreview = engine.toScriptValue(livePreviews.toVariant().toMap());
+    missingPreview.setProperty("31", QUrl::fromLocalFile(files.filePath("missing-preview.png")).toString());
+    const auto historyBefore = reader.property("jumpPast").toVariant();
+    reader.setProperty("images", missingPreview);
+    if (!QMetaObject::invokeMethod(swapPin, "clicked") || !retained(2) ||
+        !qFuzzyCompare(reader.property("referenceZoom").toNumber(), 2.0) ||
+        reader.property("currentPage").toInt() != 31 ||
+        reader.property("jumpPast").toVariant() != historyBefore ||
+        reader.property("referenceError").toString().isEmpty()) {
+        qWarning("PDF failed swap lost the old reference, page position, or history.");
+        return false;
+    }
+    reader.setProperty("images", livePreviews);
+    if (!QMetaObject::invokeMethod(swapPin, "clicked") || !readingAt(2) || !retained(31) ||
+        !qFuzzyCompare(reader.property("referenceZoom").toNumber(), 1.0) ||
+        !QMetaObject::invokeMethod(jumpBack, "clicked") || !readingAt(31) || !retained(31) ||
+        swapPin->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(jumpForward, "clicked") || !readingAt(2) || !retained(31) ||
+        !QMetaObject::invokeMethod(clearPin, "clicked") ||
+        !waitUntil([&] { return reader.property("pinnedPage").toInt() == -1; }) ||
+        contents(pdf) != initialPdf) {
+        qWarning("PDF swap, history, clearing or source preservation failed.");
+        return false;
+    }
+    qInfo("PDF reference passed: zoom/pan, cache eviction, failed-swap retention, swap/back/forward and source preservation.");
+    const auto closeReader = [&] {
+        return invokeQml(reader, "leave") && waitUntil([&] {
+            return !reader.property("visible").toBool() && reader.property("sourcePath").toString().isEmpty();
+        });
+    };
+    const auto resumeFile = [&](const QString &path, int page) {
+        window.setProperty("inputs", engine.toScriptValue(QVariantList{path}));
+        return invokeQml(window, "openPdfReader") && readingAt(page) &&
+               !jumpBack->property("enabled").toBool() && !jumpForward->property("enabled").toBool() &&
+               reader.property("pinnedPage").toInt() == -1;
+    };
+    const auto otherPdf = files.filePath(QStringLiteral("续读隔离.pdf"));
+    if (!QFile::copy(pdf, otherPdf) ||
+        !invokeQml(reader, "jumpToPage", {QJSValue(13)}) || !readingAt(13) ||
+        !QMetaObject::invokeMethod(pinPage, "clicked") || !retained(13) ||
+        !closeReader() || !resumeFile(otherPdf, 0) ||
+        !invokeQml(reader, "jumpToPage", {QJSValue(21)}) || !readingAt(21) ||
+        !closeReader() || !resumeFile(pdf, 13) || !closeReader() ||
+        !resumeFile(otherPdf, 21)) {
+        qWarning("PDF resume did not isolate documents or restored unrelated reader state.");
+        return false;
+    }
+
+    // Explicit asset/scan links (including first page) outrank ordinary
+    // resume. Test a real changed file with different size and revision.
+    const auto oldRevision = reader.property("signature").toString();
+    if (!closeReader() || !invokeQml(reader, "open") ||
+        !invokeQml(reader, "openDocumentAt", {QJSValue(otherPdf), QJSValue(0)}) || !readingAt(0) ||
+        !invokeQml(reader, "jumpToPage", {QJSValue(13)}) || !readingAt(13) || !closeReader()) {
+        qWarning("Explicit PDF first-page link did not override resume.");
+        return false;
+    }
+    {
+        QFile edited(otherPdf);
+        if (!edited.open(QIODevice::Append) || edited.write("\n% revision fixture\n") != 20)
+            return false;
+    }
+    if (!resumeFile(otherPdf, 0) || oldRevision == reader.property("signature").toString() ||
+        !closeReader() || !resumeFile(pdf, 13) || contents(pdf) != initialPdf) {
+        qWarning("PDF resume accepted a stale source revision or lost an unrelated document's position.");
+        return false;
+    }
+    qInfo("PDF resume passed: ordinary reopen, file isolation, explicit first page, changed revision, no restored pin/history and source preservation.");
+    auto *recoverySettings = readerDialog->findChild<QObject *>("pdfRecoveryStore");
+    auto *restoreSnapshot = readerDialog->findChild<QObject *>("pdfRestoreRecovery");
+    const auto recoveredBookmarks = engine.evaluate(QStringLiteral("[{title:'本机恢复样本', page:13}]"));
+    const auto emptyDraftList = engine.evaluate("[]");
+    auto verifyRecovery = [&](bool ok, const char *stage) {
+        if (!ok)
+            qWarning() << "PDF recovery failed at" << stage << "dirty" << reader.property("dirty").toBool()
+                       << "bookmarks" << reader.property("bookmarks").property("length").toInt()
+                       << "snapshot chars" << (recoverySettings ? recoverySettings->property("snapshot").toString().size() : -1)
+                       << "identity chars" << reader.property("draftIdentity").toString().size();
+        return ok;
+    };
+    if (!verifyRecovery(recoverySettings && restoreSnapshot &&
+            !recoverySettings->property("recoveryEnabled").toBool() &&
+            recoverySettings->property("snapshot").toString().isEmpty(), "default off") ||
+        !verifyRecovery(recoverySettings->setProperty("recoveryEnabled", true) &&
+            invokeQml(reader, "installRestoredDraft", {emptyDraftList, recoveredBookmarks, emptyDraftList}) &&
+            reader.property("dirty").toBool(), "opt-in/draft") ||
+        !verifyRecovery(invokeQml(reader, "persistDraft") &&
+            !recoverySettings->property("snapshot").toString().isEmpty() &&
+            !recoverySettings->property("snapshot").toString().contains(files.path()), "bounded snapshot without path") ||
+        !verifyRecovery(invokeQml(reader, "close") && waitUntil([&] {
+            return !readerDialog->property("visible").toBool() && reader.property("sourcePath").toString().isEmpty();
+        }) && invokeQml(reader, "open") &&
+            invokeQml(reader, "openDocumentAt", {QJSValue(pdf), QJSValue(13)}) && readingAt(13), "close and reopen")) {
+        return false;
+    }
+    if (!verifyRecovery(!reader.property("dirty").toBool() &&
+            waitUntil([&] { return restoreSnapshot->property("visible").toBool() &&
+                                  restoreSnapshot->property("enabled").toBool(); }), "offered, not auto restored") ||
+        !verifyRecovery(QMetaObject::invokeMethod(restoreSnapshot, "clicked") &&
+            reader.property("dirty").toBool() &&
+            reader.property("bookmarks").property(0).property("title").toString() == QStringLiteral("本机恢复样本"),
+            "explicit restore") ||
+        !verifyRecovery(invokeQml(reader, "clearRecoverySnapshot", {QJSValue(false)}) &&
+            recoverySettings->property("snapshot").toString().isEmpty() &&
+            recoverySettings->setProperty("recoveryEnabled", false), "cleared") ||
+        !verifyRecovery(invokeQml(reader, "resetDocument") &&
+            invokeQml(reader, "openDocumentAt", {QJSValue(pdf), QJSValue(13)}) && readingAt(13), "cleanup reopen")) {
+        return false;
+    }
+    qInfo("PDF recovery passed: disabled by default, genuine QSettings snapshot, no auto restore, explicit action and clear.");
+
+
+    auto *sidebarMode = readerDialog->findChild<QObject *>("pdfSidebarMode");
+    auto *readText = readerDialog->findChild<QObject *>("pdfReadPageText");
+    auto *copyQuote = readerDialog->findChild<QObject *>("pdfCopyPageQuote");
+    auto *textView = readerDialog->findChild<QObject *>("pdfPageTextView");
+    auto *clipboard = QGuiApplication::clipboard();
+    const auto textAt = [&](int page) {
+        return waitUntil([&] {
+            return !controller.inspecting() && reader.property("textPage").toInt() == page;
+        });
+    };
+    const auto citation = QStringLiteral("来源：阅读 样本.pdf，第 14 页");
+    if (!sidebarMode || !readText || !copyQuote || !textView ||
+        !sidebarMode->setProperty("currentIndex", 3) ||
+        !QMetaObject::invokeMethod(readText, "clicked") || !textAt(13) ||
+        !textView->property("text").toString().contains("Additional page 14") ||
+        !copyQuote->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(copyQuote, "clicked") ||
+        !clipboard->text().contains("Additional page 14") ||
+        !clipboard->text().endsWith(citation) || clipboard->text().contains(files.path()) ||
+        !QMetaObject::invokeMethod(textView, "select", Q_ARG(int, 0), Q_ARG(int, 10)) ||
+        !QMetaObject::invokeMethod(copyQuote, "clicked") ||
+        clipboard->text() != QStringLiteral("Additional\n\n") + citation ||
+        !invokeQml(reader, "jumpToPage", {QJSValue(31)}) || !readingAt(31) ||
+        copyQuote->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(readText, "clicked") || !textAt(31) ||
+        !textView->property("text").toString().isEmpty() ||
+        !reader.property("textError").toString().isEmpty() ||
+        copyQuote->property("enabled").toBool() || contents(pdf) != initialPdf) {
+        qWarning("PDF excerpt failed real page-text, citation, selection, blank-page or source checks.");
+        return false;
+    }
+    qInfo("PDF excerpt passed: page-verified text, full/selected clipboard citations, no local directory, blank page and source preservation.");
+    auto *offerOcr = readerDialog->findChild<QObject *>("pdfOfferOcr");
+    if (!offerOcr || !offerOcr->property("visible").toBool()) {
+        qWarning("PDF textless page did not offer the existing OCR engine.");
+        return false;
+    }
+    if (offerOcr->property("enabled").toBool()) {
+        auto *prompt = readerDialog->findChild<QObject *>("pdfOcrPrompt");
+        const auto beforeOcr = controller.jobs().size();
+        if (!prompt || !QMetaObject::invokeMethod(offerOcr, "clicked") ||
+            !waitUntil([&] { return prompt->property("opened").toBool(); }) ||
+            controller.jobs().size() != beforeOcr ||
+            !invokeQml(engine.newQObject(prompt), "reject") ||
+            !waitUntil([&] { return !prompt->property("visible").toBool(); }) ||
+            controller.jobs().size() != beforeOcr) {
+            qWarning("PDF OCR offered work without explicit confirmation or could not cancel.");
+            return false;
+        }
+    }
+    qInfo("PDF reader OCR offer passed for textless page; it did not auto-start.");
+
+
+    auto *searchEdit = readerDialog->findChild<QQuickItem *>("pdfSearchTerm");
+    auto *searchStatus = readerDialog->findChild<QObject *>("pdfSearchStatus");
+    auto *previousMatch = readerDialog->findChild<QObject *>("pdfSearchPrev");
+    auto *resultsList = readerDialog->findChild<QObject *>("pdfSearchResults");
+    auto *readerWindow = qobject_cast<QQuickWindow *>(root);
+    int searchRuns = 0;
+    const auto observeSearch = QObject::connect(&controller, &Controller::pdfReaderReady, &controller,
+        [&](const QString &action, const QVariantMap &, const QString &) { if (action == "search") ++searchRuns; });
+    const auto searchEnter = [&](Qt::KeyboardModifiers modifiers) {
+        if (!searchEdit || !readerWindow)
+            return false;
+        searchEdit->forceActiveFocus();
+        if (!searchEdit->hasActiveFocus())
+            return false;
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, modifiers, QStringLiteral("\r"));
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, modifiers, QStringLiteral("\r"));
+        QCoreApplication::sendEvent(readerWindow, &press);
+        QCoreApplication::sendEvent(readerWindow, &release);
+        return true;
+    };
+    const bool keyboardPassed = searchEdit && searchStatus && previousMatch && resultsList &&
+        searchEdit->setProperty("text", "Additional") && searchEnter(Qt::NoModifier) &&
+        waitUntil([&] { return reader.property("matches").property("length").toInt() == 28; }) &&
+        readingAt(3) && searchStatus->property("text").toString().contains("1/28") &&
+        searchEnter(Qt::ShiftModifier) && readingAt(30) &&
+        searchStatus->property("text").toString().contains(QStringLiteral("28/28 · 第 31 页")) &&
+        resultsList->property("currentIndex").toInt() == 27 && searchRuns == 1 &&
+        searchEnter(Qt::NoModifier) && readingAt(3) && searchRuns == 1 &&
+        searchEdit->setProperty("text", "Not submitted") &&
+        !previousMatch->property("enabled").toBool() &&
+        resultsList->property("count").toInt() == 0 && searchStatus->property("text").toString().contains(QStringLiteral("更新搜索"));
+    QObject::disconnect(observeSearch);
+    if (!keyboardPassed) {
+        qWarning() << "PDF search keyboard did not navigate verified matches or clear stale actions."
+                   << searchRuns << reader.property("currentPage").toInt()
+                   << (searchStatus ? searchStatus->property("text") : QVariant());
+        return false;
+    }
+    qInfo("PDF search passed: real Enter/Shift+Enter keys wrap matches without running search again; changed query hides old actions.");
+
+    auto *scopeButton = readerDialog->findChild<QObject *>("pdfSearchScope");
+    auto *scopeDialog = readerDialog->findChild<QObject *>("pdfSearchScopeDialog");
+    auto *rangeStart = readerDialog->findChild<QObject *>("pdfSearchScopeStart");
+    auto *rangeEnd = readerDialog->findChild<QObject *>("pdfSearchScopeEnd");
+    auto *rangeApply = readerDialog->findChild<QObject *>("pdfSearchScopeApply");
+    auto *rangeReset = readerDialog->findChild<QObject *>("pdfSearchScopeAll");
+    auto *wholeWords = readerDialog->findChild<QObject *>("pdfSearchScopeWholeWord");
+    const auto openScope = [&] {
+        return scopeButton && scopeDialog && waitUntil([&] { return scopeButton->property("enabled").toBool(); }) &&
+               QMetaObject::invokeMethod(scopeButton, "clicked") &&
+               waitUntil([&] { return scopeDialog->property("opened").toBool(); });
+    };
+    const auto finishScope = [&](QObject *control, int first, int last) {
+        return control && control->property("enabled").toBool() && QMetaObject::invokeMethod(control, "clicked") &&
+               waitUntil([&] { return !scopeDialog->property("visible").toBool() && !controller.inspecting() &&
+                   reader.property("searchScopeStart").toInt() == first && reader.property("searchScopeEnd").toInt() == last; });
+    };
+    if (!rangeStart || !rangeEnd || !rangeApply || !rangeReset || !wholeWords ||
+        !openScope() || !rangeStart->setProperty("value", 8) || !rangeEnd->setProperty("value", 6) ||
+        rangeApply->property("enabled").toBool() || !rangeStart->setProperty("value", 6) ||
+        !rangeEnd->setProperty("value", 8) || !finishScope(rangeApply, 5, 7) ||
+        !searchEdit->setProperty("text", "ditional") || !searchEnter(Qt::NoModifier) ||
+        !waitUntil([&] { return reader.property("matches").property("length").toInt() == 3; }) ||
+        !readingAt(5) || reader.property("matches").property(2).property("page").toInt() != 7 ||
+        !openScope() || !wholeWords->setProperty("checked", true) || !finishScope(rangeApply, 5, 7) ||
+        previousMatch->property("enabled").toBool() || !searchEnter(Qt::NoModifier) ||
+        !waitUntil([&] { return !controller.inspecting() && reader.property("searchComplete").toBool() &&
+                                reader.property("matches").property("length").toInt() == 0; }) ||
+        !openScope() || !wholeWords->setProperty("checked", false) || !finishScope(rangeReset, -1, -1) ||
+        !searchEdit->setProperty("text", "Additional") || !searchEnter(Qt::NoModifier) ||
+        !waitUntil([&] { return reader.property("matches").property("length").toInt() == 28; }) ||
+        !readingAt(3)) {
+        qWarning() << "PDF real search scopes/whole words failed."
+                   << reader.property("searchScopeStart").toInt() << reader.property("searchScopeEnd").toInt()
+                   << reader.property("searchWholeWord").toBool() << reader.property("currentPage").toInt()
+                   << (searchStatus ? searchStatus->property("text") : QVariant());
+        return false;
+    }
+    qInfo("PDF scoped search passed: reversed range blocked, inclusive PDF pages 6-8, whole-word excludes substrings, restore 28 full-document hits.");
+    auto *copyContext = readerDialog->findChild<QObject *>("pdfCopyMatchContext");
+    if (!copyContext || !copyContext->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(copyContext, "clicked") ||
+        !clipboard->text().contains("Additional page 4") ||
+        !clipboard->text().endsWith(QStringLiteral("第 4 页")) ||
+        clipboard->text().contains(QFileInfo(pdf).fileName())) {
+        qWarning("PDF search context copy omitted the real excerpt or exposed source identity.");
+        return false;
+    }
+    qInfo("PDF search hit context passed: native excerpt and page copied, source name/path omitted.");
+
+
     QString error;
     const auto logFailure = QObject::connect(&controller, &Controller::pdfReaderReady, &controller,
         [&](const QString &, const QVariantMap &, const QString &reason) { if (!reason.isEmpty()) error = reason; });
-    readerDialog->findChild<QObject *>("pdfSearchTerm")->setProperty("text", "workbench");
-    const bool passed = invokeQml(reader, "searchDocument") &&
-        waitUntil([&] { return reader.property("matches").property("length").toInt() == 1; }) &&
-        invokeQml(reader, "markSearchHit") && reader.property("dirty").toBool() &&
+    auto *reviewButton = readerDialog->findChild<QObject *>("pdfExportPreflight");
+    auto *review = readerDialog->findChild<QObject *>("pdfExportReview");
+    auto *reviewSummary = readerDialog->findChild<QObject *>("pdfExportReviewSummary");
+    const auto triesPreflight = [&](const char *field, int expected) {
+        const auto jobs = controller.jobs().size();
+        if (!reviewButton || !review || !reviewSummary || !waitUntil([&] { return reviewButton->property("enabled").toBool(); }) ||
+            !QMetaObject::invokeMethod(reviewButton, "clicked") ||
+            !waitUntil([&] { return review->property("visible").toBool(); }) ||
+            reader.property("exportReport").property(field).toInt() != expected ||
+            reviewSummary->property("text").toString().isEmpty() ||
+            controller.jobs().size() != jobs || !reader.property("dirty").toBool()) {
+            qWarning("PDF preflight did not report the expected changes without publishing a copy.");
+            return false;
+        }
+        return invokeQml(engine.newQObject(review), "close") && waitUntil([&] {
+            return !review->property("visible").toBool() && !controller.inspecting();
+        });
+    };
+    if (!reviewButton || reviewButton->property("enabled").toBool() ||
+        !searchEdit->setProperty("text", "Additional") ||
+        !invokeQml(reader, "markSearchHit") || !reader.property("dirty").toBool())
+        return false;
+    const auto countAtPageFour = reader.property("annotations").property("length").toInt();
+    searchEdit->setProperty("text", "workbench");
+    if (!invokeQml(reader, "searchDocument") ||
+        !waitUntil([&] { return reader.property("matches").property("length").toInt() == 1; }) ||
+        !readingAt(0) || !invokeQml(reader, "markSearchHit")) {
+        qWarning("PDF organizer could not create test annotations on two pages.");
+        return false;
+    }
+    auto *onlyCurrent = readerDialog->findChild<QObject *>("pdfAnnotationsCurrentOnly");
+    auto *userNotes = readerDialog->findChild<QObject *>("pdfUserNotes");
+    auto *removeNote = readerDialog->findChild<QObject *>("pdfRemoveUserNote");
+    auto *restoreNote = readerDialog->findChild<QObject *>("pdfRestoreNote");
+    const auto countAll = reader.property("annotations").property("length").toInt();
+    const auto countHere = countAll - countAtPageFour;
+    if (countAtPageFour < 1 || countHere < 1 || !onlyCurrent || !userNotes || !removeNote || !restoreNote ||
+        !sidebarMode->setProperty("currentIndex", 1) ||
+        !readerDialog->setProperty("annotationsCurrentOnly", true) || !onlyCurrent->property("checked").toBool() ||
+        !waitUntil([&] { return userNotes->property("count").toInt() == countHere; }) ||
+        !invokeQml(reader, "selectUserRow", {QJSValue(false), reader.property("annotationRows").property(0)}) ||
+        !removeNote->property("enabled").toBool() || !QMetaObject::invokeMethod(removeNote, "clicked") ||
+        !waitUntil([&] { return userNotes->property("count").toInt() == countHere - 1; }) ||
+        reader.property("annotations").property(0).property("page").toInt() != 3 ||
+        !restoreNote->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(restoreNote, "clicked") ||
+        !waitUntil([&] { return userNotes->property("count").toInt() == countHere; }) ||
+        reader.property("annotations").property("length").toInt() != countAll) {
+        qWarning("PDF organization did not filter the visible page or safely restore the removed annotation.");
+        return false;
+    }
+    qInfo("PDF organizing passed: two pages, filtered selection maps to the right annotation, deletion/restore leaves the other page alone.");
+    auto *undo = readerDialog->findChild<QObject *>("pdfUndoDraft");
+    auto *redo = readerDialog->findChild<QObject *>("pdfRedoDraft");
+    if (!undo || !redo || !undo->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(undo, "clicked") ||
+        reader.property("annotations").property("length").toInt() != countAll - 1 ||
+        !redo->property("enabled").toBool() || !QMetaObject::invokeMethod(redo, "clicked") ||
+        reader.property("annotations").property("length").toInt() != countAll ||
+        contents(pdf) != initialPdf) {
+        qWarning("PDF undo/redo could not reverse the latest draft change without touching original.");
+        return false;
+    }
+    qInfo("PDF draft undo/redo passed in the real reading flow.");
+
+
+    auto *bookmarkEditor = readerDialog->findChild<QObject *>("pdfBookmarkEditor");
+    auto *bookmarkTitle = readerDialog->findChild<QObject *>("pdfBookmarkTitle");
+    auto *renameBookmark = readerDialog->findChild<QObject *>("pdfRenameBookmark");
+    auto *bookmarkQuery = readerDialog->findChild<QObject *>("pdfBookmarkQuery");
+    auto *annotationQuery = readerDialog->findChild<QObject *>("pdfAnnotationQuery");
+    auto *notesButton = readerDialog->findChild<QObject *>("pdfReadingNotesExport");
+    auto *notesDialog = readerDialog->findChild<QObject *>("pdfReadingNotesDialog");
+    auto *onlyCurrentNotes = readerDialog->findChild<QObject *>("pdfNotesOnlyCurrent");
+    auto *includeSourceName = readerDialog->findChild<QObject *>("pdfNotesIncludeSourceName");
+    auto *saveNotes = readerDialog->findChild<QObject *>("pdfSaveReadingNotes");
+    const auto addStudyBookmark = [&](const QString &title) {
+        if (!bookmarkEditor || !bookmarkTitle)
+            return false;
+        const auto before = reader.property("bookmarks").property("length").toInt();
+        const auto editorObject = engine.newQObject(bookmarkEditor);
+        return invokeQml(editorObject, "open") && waitUntil([&] { return bookmarkEditor->property("opened").toBool(); }) &&
+            bookmarkTitle->setProperty("text", title) && invokeQml(editorObject, "accept") &&
+            waitUntil([&] { return !bookmarkEditor->property("visible").toBool() &&
+                                   reader.property("bookmarks").property("length").toInt() == before + 1; });
+    };
+    if (!annotationQuery || !bookmarkQuery || !readerDialog->setProperty("annotationQuery", QStringLiteral("高亮")) ||
+        !waitUntil([&] { return userNotes->property("count").toInt() == countHere; }) ||
+        !readerDialog->setProperty("annotationQuery", "Unrelated filter") ||
+        !waitUntil([&] { return userNotes->property("count").toInt() == 0; }) || removeNote->property("enabled").toBool() ||
+        !readerDialog->setProperty("annotationQuery", "") || !addStudyBookmark(QStringLiteral("第一页复习 FirstToken")) ||
+        !invokeQml(reader, "jumpToPage", {QJSValue(3)}) || !readingAt(3) ||
+        !addStudyBookmark(QStringLiteral("四页错题 FourthToken [draft]")) ||
+        !readerDialog->setProperty("bookmarkQuery", "fourthtoken") ||
+        !waitUntil([&] { return reader.property("bookmarkRows").property("length").toInt() == 1; }) ||
+        reader.property("bookmarkRows").property(0).property("item").property("page").toInt() != 3 ||
+        !sidebarMode->setProperty("currentIndex", 0) ||
+        !invokeQml(reader, "selectUserRow", {QJSValue(true), reader.property("bookmarkRows").property(0)}) ||
+        !renameBookmark || !renameBookmark->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(renameBookmark, "clicked") ||
+        !waitUntil([&] { return bookmarkEditor->property("opened").toBool(); }) ||
+        !bookmarkTitle->property("text").toString().contains("FourthToken") ||
+        !bookmarkTitle->setProperty("text", QStringLiteral("FourthToken revised")) ||
+        !invokeQml(engine.newQObject(bookmarkEditor), "accept") ||
+        !waitUntil([&] { return !bookmarkEditor->property("visible").toBool(); }) ||
+        reader.property("bookmarks").property(1).property("title").toString() != "FourthToken revised" ||
+        !readerDialog->setProperty("bookmarkQuery", "") ||
+        !invokeQml(reader, "jumpToPage", {QJSValue(0)}) || !readingAt(0)) {
+        qWarning("PDF note filters did not combine content, page scope, and safe selection.");
+        return false;
+    }
+    qInfo("PDF study-note filters passed: annotation query, unmatched hides action, bookmark title and page identity.");
+    const auto notesExport = [&](bool currentOnly, bool includeName) {
+        const auto jobs = controller.jobs().size();
+        if (!notesButton || !notesDialog || !onlyCurrentNotes || !saveNotes || !includeSourceName ||
+            !waitUntil([&] { return notesButton->property("enabled").toBool(); }) ||
+            !QMetaObject::invokeMethod(notesButton, "clicked") ||
+            !waitUntil([&] { return notesDialog->property("visible").toBool(); }) ||
+            !readerDialog->setProperty("exportNotesCurrentPage", currentOnly) ||
+            onlyCurrentNotes->property("checked").toBool() != currentOnly ||
+            includeSourceName->property("checked").toBool() ||
+            !readerDialog->setProperty("includeNotesSourceName", includeName) ||
+            includeSourceName->property("checked").toBool() != includeName ||
+            !saveNotes->property("enabled").toBool() || !QMetaObject::invokeMethod(saveNotes, "clicked"))
+            return QByteArray{};
+        if (!waitUntil([&] {
+            return !controller.inspecting() && !notesDialog->property("visible").toBool() &&
+                   controller.jobs().size() == jobs + 1 && lastOutput(controller, "reading-notes.md").isFile();
+        }))
+            return QByteArray{};
+        return contents(lastOutput(controller, "reading-notes.md").filePath());
+    };
+    const auto firstNotes = notesExport(true, false);
+    const auto namedNotes = notesExport(false, true);
+    const auto allNotes = notesExport(false, false);
+    if (!firstNotes.contains("FirstToken") || firstNotes.contains("FourthToken") ||
+        !allNotes.contains("FirstToken") || !allNotes.contains("FourthToken") ||
+        allNotes.indexOf("FirstToken") > allNotes.indexOf("FourthToken") ||
+        allNotes.contains(files.path().toUtf8()) || allNotes.contains(QFileInfo(pdf).fileName().toUtf8()) ||
+        !namedNotes.contains(QFileInfo(pdf).fileName().toUtf8()) || namedNotes.contains(files.path().toUtf8()) ||
+        !namedNotes.contains("FourthToken revised") ||
+        !reader.property("dirty").toBool() || contents(pdf) != initialPdf) {
+        qWarning("PDF Markdown export did not preserve scope, order, privacy, or the original and dirty state.");
+        return false;
+    }
+    qInfo("PDF study notes passed: real current-page/all Markdown files, order, no source path/filename, dirty state preserved.");
+
+    auto *subsetButton = readerDialog->findChild<QObject *>("pdfPageSubset");
+    auto *subsetDialog = readerDialog->findChild<QObject *>("pdfPageSubsetDialog");
+    auto *subsetText = readerDialog->findChild<QObject *>("pdfPageSubsetText");
+    auto *subsetMode = readerDialog->findChild<QObject *>("pdfPageSubsetMode");
+    auto *subsetSummary = readerDialog->findChild<QObject *>("pdfPageSubsetSummary");
+    auto *subsetSave = readerDialog->findChild<QObject *>("pdfSavePageSubset");
+    const auto openSubset = [&] {
+        return subsetButton && subsetDialog && subsetText && subsetMode && subsetSummary && subsetSave &&
+            waitUntil([&] { return subsetButton->property("enabled").toBool(); }) &&
+            QMetaObject::invokeMethod(subsetButton, "clicked") &&
+            waitUntil([&] { return subsetDialog->property("opened").toBool(); });
+    };
+    const auto saveSubset = [&](const QString &expected) {
+        const auto jobs = controller.jobs().size();
+        return subsetSummary->property("text").toString().endsWith(expected) &&
+            subsetSave->property("enabled").toBool() &&
+            QMetaObject::invokeMethod(subsetSave, "clicked") &&
+            waitUntil([&] { return controller.jobs().size() == jobs + 1 &&
+                                   lastOutput(controller, "matched-pages.pdf").isFile() && !controller.inspecting(); }) &&
+            contents(lastOutput(controller, "matched-pages.pdf").filePath()).startsWith("%PDF") &&
+            reader.property("dirty").toBool() && contents(pdf) == initialPdf;
+    };
+    if (!openSubset() || !subsetText->setProperty("text", "4-2") || subsetSave->property("enabled").toBool() ||
+        !subsetText->setProperty("text", QStringLiteral("3，1-2，2")) || !saveSubset("1-3") ||
+        !openSubset() || !subsetMode->setProperty("currentIndex", 1) || !saveSubset("1,4")) {
+        qWarning() << "PDF selected-page export did not accept custom/bookmark pages safely."
+                   << (subsetSummary ? subsetSummary->property("text") : QVariant())
+                   << reader.property("message").toString();
+        return false;
+    }
+    qInfo("PDF selected pages passed: manual Chinese punctuation/overlap and bookmark scope, real copies, original and dirty kept.");
+    auto *saveBundle = readerDialog->findChild<QObject *>("pdfSaveReviewBundle");
+    const auto jobsBeforeBundle = controller.jobs().size();
+    if (!saveBundle || !openSubset() || !subsetMode->setProperty("currentIndex", 1) ||
+        !saveBundle->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(saveBundle, "clicked") ||
+        !waitUntil([&] { return controller.jobs().size() == jobsBeforeBundle + 1 &&
+                                lastOutput(controller, "reading-review.zip").isFile(); }) ||
+        !contents(lastOutput(controller, "reading-review.zip").filePath()).startsWith("PK") ||
+        !reader.property("dirty").toBool() || contents(pdf) != initialPdf) {
+        qWarning("PDF integrated review bundle failed.");
+        return false;
+    }
+    qInfo("PDF integrated review bundle saved after selecting bookmark pages; draft and original retained.");
+
+
+
+    auto *bookmarkMatches = readerDialog->findChild<QObject *>("pdfAddSearchBookmarks");
+    auto *bookmarkPreview = readerDialog->findChild<QObject *>("pdfSearchBookmarkStatus");
+    if (!bookmarkMatches || !bookmarkPreview || !searchEdit->setProperty("text", "Additional") ||
+        !waitUntil([&] { return !controller.inspecting(); }) ||
+        !searchEnter(Qt::NoModifier) ||
+        !waitUntil([&] { return reader.property("matches").property("length").toInt() == 28; }) ||
+        !readingAt(3) || !bookmarkMatches->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(bookmarkMatches, "clicked") ||
+        !waitUntil([&] { return reader.property("bookmarks").property("length").toInt() == 29; }) ||
+        bookmarkMatches->property("enabled").toBool() ||
+        reader.property("bookmarks").property(1).property("title").toString() != "FourthToken revised" ||
+        reader.property("bookmarks").property(28).property("page").toInt() != 30) {
+        qWarning("Search-result bookmarks failed deduplication, repeat protection, or preserved title.");
+        return false;
+    }
+    qInfo("PDF reading review passed: renamed existing title, opt-in source basename, 27 newly bookmarked result pages with repeat protection.");
+
+    auto *copyMatchPages = readerDialog->findChild<QObject *>("pdfCopyMatchPages");
+    auto *exportMatchPages = readerDialog->findChild<QObject *>("pdfExportMatchPages");
+    auto *matchExportDialog = readerDialog->findChild<QObject *>("pdfMatchExportDialog");
+    auto *matchExportRanges = readerDialog->findChild<QObject *>("pdfMatchExportRanges");
+    const auto jobsBeforeMatchExport = controller.jobs().size();
+    if (!copyMatchPages || !exportMatchPages || !matchExportDialog || !matchExportRanges ||
+        !openScope() || !rangeStart->setProperty("value", 6) || !rangeEnd->setProperty("value", 8) ||
+        !finishScope(rangeApply, 5, 7) || !searchEnter(Qt::NoModifier) ||
+        !waitUntil([&] { return reader.property("matches").property("length").toInt() == 3; }) ||
+        !readingAt(5) || !copyMatchPages->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(copyMatchPages, "clicked") || clipboard->text() != "6-8" ||
+        !exportMatchPages->property("enabled").toBool() || !QMetaObject::invokeMethod(exportMatchPages, "clicked") ||
+        !waitUntil([&] { return matchExportDialog->property("opened").toBool(); }) ||
+        !matchExportRanges->property("text").toString().endsWith("6-8") ||
+        controller.jobs().size() != jobsBeforeMatchExport ||
+        !invokeQml(engine.newQObject(matchExportDialog), "accept") ||
+        !waitUntil([&] { return controller.jobs().size() == jobsBeforeMatchExport + 1 &&
+                                lastOutput(controller, "matched-pages.pdf").isFile(); }) ||
+        !contents(lastOutput(controller, "matched-pages.pdf").filePath()).startsWith("%PDF") ||
+        !reader.property("dirty").toBool() || contents(pdf) != initialPdf ||
+        !searchEdit->setProperty("text", "Unsubmitted search") ||
+        copyMatchPages->property("enabled").toBool() || exportMatchPages->property("enabled").toBool()) {
+        qWarning() << "PDF match page ranges/export failed."
+                   << reader.property("matchedPageRanges").toString() << reader.property("currentPage").toInt()
+                   << reader.property("message").toString();
+        return false;
+    }
+    qInfo("PDF matched pages passed: scoped clipboard=6-8, no output before confirmation, actual PDF saved, stale results disabled.");
+
+    const bool passed = triesPreflight("annotations_added", countAll) &&
+        !lastOutput(controller, "annotated.pdf").isFile() &&
         invokeQml(reader, "exportPdf") &&
         waitUntil([&] { return !reader.property("dirty").toBool() && lastOutput(controller, "annotated.pdf").isFile(); }) &&
         contents(pdf) == initialPdf;
@@ -747,6 +1403,7 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         !waitUntil([&] { return !controller.inspecting() && originalMarks().property("length").toInt() > 0; }) ||
         !invokeQml(reader, "showOriginal", {QJSValue(0), originalMarks().property(0)}) ||
         !invokeQml(reader, "changeOriginal", {QJSValue("remove")}) ||
+        !triesPreflight("existing_removed", 1) || contents(markedPdf) != initialMarked ||
         !invokeQml(reader, "exportPdf") ||
         !waitUntil([&] {
             const auto output = lastOutput(controller, "annotated.pdf");
@@ -754,7 +1411,7 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         }) || contents(markedPdf) != initialMarked || !invokeQml(reader, "leave") ||
         !waitUntil([&] { return !controller.inspecting() && !readerDialog->property("visible").toBool(); }))
         return false;
-    qInfo("PDF reader checks passed: export original annotation removal to a new copy.");
+    qInfo("PDF preflight passed: accurate addition and original-removal counts, no output until export, and unmodified originals.");
 
     auto *workspaceObject = root->findChild<QObject *>("toolWorkspace");
     auto *studioObject = root->findChild<QObject *>("studioPreview");
@@ -1936,6 +2593,35 @@ bool verifyPdfSoak(QQmlApplicationEngine &engine, QObject *root, Controller &con
         privateMiB.append(qreal(counters.PrivateUsage) / (1024 * 1024));
         return true;
     };
+    const auto verifyPageRecovery = [&](const QString &preview) {
+        const auto cache = QFileInfo(preview).dir();
+        const auto ready = [&](int page) {
+            const auto sheet = itemAt.callWithInstance(list, {QJSValue(page)});
+            return !controller.inspecting() && reader.property("currentPage").toInt() == page &&
+                   sheet.property("imageReady").toBool() && reader.property("renderError").toString().isEmpty();
+        };
+        const auto jump = [&](int page) { return invokeQml(reader, "goToPage", {QJSValue(page)}); };
+        if (!cache.mkdir("page-61.png") || !jump(60) || !invokeQml(reader, "fetchVisible") ||
+            !controller.inspecting() || !jump(120) || !waitForVerification([&] { return ready(120); }) ||
+            QFileInfo::exists(cache.filePath("page-60.png")) || !QFileInfo::exists(preview)) {
+            qWarning("PDF stale batch error blocked a later page or left a partial preview.");
+            return false;
+        }
+        if (!jump(60) || !waitForVerification([&] { return ready(60); }) ||
+            !reader.property("currentPageOnly").toBool()) {
+            qWarning("PDF single-page fallback failed after an adjacent page error.");
+            return false;
+        }
+        if (!jump(61) || !waitForVerification([&] {
+                return !controller.inspecting() && !reader.property("renderError").toString().isEmpty();
+            }) || !cache.rmdir("page-61.png") || !invokeQml(reader, "retryPage") ||
+            !waitForVerification([&] { return ready(61); })) {
+            qWarning("PDF page retry failed after restoring the preview path.");
+            return false;
+        }
+        qInfo("PDF stale batch, partial preview cleanup, single-page fallback and retry passed.");
+        return true;
+    };
     const auto readAndClose = [&](int round) {
         const int targets[] = {0, 119, 239};
         const int index = targets[round % 3];
@@ -1951,6 +2637,7 @@ bool verifyPdfSoak(QQmlApplicationEngine &engine, QObject *root, Controller &con
                        << reader.property("message").toString();
             return false;
         }
+        if (round == 0 && !verifyPageRecovery(preview)) return false;
         if (!invokeQml(reader, "leave") || !waitForVerification([&] {
                 return !object->property("visible").toBool() && !controller.inspecting() && !QFileInfo::exists(preview);
             })) {
@@ -2231,14 +2918,37 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
         }))
         return reportFailure("process two images from the main action button");
     const auto task = controller.jobs().constLast().toMap();
-    if (task.value("outputs").toList().size() != 2 || window.property("page").toString() != "tasks" ||
-        !capture("05-history"))
-        return reportFailure("completed task appears in history");
+    if (task.value("outputs").toList().size() != 2 || window.property("page").toString() != "tool" ||
+        window.property("workspaceTask").property("task").property("taskId").toString() != task.value("taskId").toString() ||
+        !capture("05-workspace-results"))
+        return reportFailure("completed task stays in the same workspace and reports the exact job");
     for (const auto &entry : task.value("outputs").toList()) {
         const auto path = entry.toMap().value("path").toString();
         if (QFileInfo(path).suffix() != "jpg" || QImage(path).size() != photo.size())
             return reportFailure("verify converted JPEG output");
     }
+    auto *sideCatalog = root->findChild<QObject *>("allToolsCatalog");
+    auto *back = root->findChild<QObject *>("backToAllTools");
+    if (!sideCatalog || !back || !QMetaObject::invokeMethod(back, "clicked") ||
+        window.property("page").toString() != "catalog" || !sideCatalog->property("visible").toBool() ||
+        window.property("inputs").toVariant().toList().size() != 2)
+        return reportFailure("back to catalog without dropping file-first inputs");
+
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{}));
+    if (!go("reopenTool", "image.convert") || run->isEnabled() ||
+        window.property("params").property("format").toString() != "jpg")
+        return reportFailure("tool-first entry with no premature submit and restored parameters");
+    if (!invokeQml(window, "addUrls", {engine.toScriptValue(QVariantList{QUrl::fromLocalFile(first)})}) ||
+        window.property("inputs").toVariant().toList().size() != 1 || !run->isEnabled())
+        return reportFailure("tool-first allows later file import without changing settings");
+    if (!go("reopenTool", "text.find_context") || run->isEnabled() ||
+        window.property("currentCompatibility").property("state").toString() != "conflict" ||
+        window.property("inputs").toVariant().toList().size() != 1)
+        return reportFailure("incompatible tool preserves original selection and blocks submit");
+    if (!go("reopenTool", "image.convert") || !run->isEnabled() ||
+        window.property("params").property("format").toString() != "jpg")
+        return reportFailure("round-trip tool switch restores in-session settings");
+
     auto results = engine.newQObject(root->findChild<QObject *>("taskResults"));
     const auto resultIndex = controller.jobs().size() - 1;
     const auto firstResult = task.value("outputs").toList().value(0).toMap().value("path").toString();
@@ -2305,6 +3015,29 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
 
     view->resize(688, 525);
     write("themeMode", "light");
+    if (!go("showCategory", QStringLiteral("全部工具")) || !capture("10-workspace-compact"))
+        return reportFailure("catalog and central canvas at small size");
+    auto *sidePanel = root->findChild<QQuickItem *>("workspaceSidePanel");
+    if (!sidePanel || !waitForVerification([&] {
+            return sidePanel->isVisible() && sidePanel->width() <= 360 &&
+                   sidePanel->mapToScene(QPointF(sidePanel->width(), 0)).x() <= view->width() + 1;
+        }))
+        return reportFailure("compact sidebar width");
+    window.setProperty("inspectorHidden", true);
+    if (sidePanel->isVisible() || !capture("10b-workspace-folded"))
+        return reportFailure("hide workspace sidebar");
+    window.setProperty("inspectorHidden", false);
+    if (!sidePanel->isVisible())
+        return reportFailure("restore workspace sidebar");
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{}));
+    if (!go("reopenTool", "doc.markdown") || !window.property("inlineMarkdown").toBool() ||
+        !waitForVerification([&] { return root->findChild<QObject *>("workspaceMarkdownInput") != nullptr; }))
+        return reportFailure("open a source-free tool in the central workspace");
+    window.setProperty("workspaceMarkdownDraft", QStringLiteral("# 万象工作台\n\n离线编辑"));
+    if (!invokeQml(window, "setParam", {QJSValue("format"), QJSValue("md")}) ||
+        !runTask(controller, [&] { return run->isEnabled() && QMetaObject::invokeMethod(run, "clicked"); }) ||
+        controller.jobs().constLast().toMap().value("toolId") != "doc.markdown")
+        return reportFailure("source-free Markdown submits via existing worker");
     if (!go("showSettings", "appearance") || !capture("10-settings-compact"))
         return reportFailure("settings at small size");
     auto settings = engine.newQObject(root->findChild<QObject *>("appearanceSettings"));

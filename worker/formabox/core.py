@@ -293,6 +293,14 @@ def register_tools():
     from . import sheet_redaction
     from . import annotation_csv_reports, batch_handoff, media_print_extras, pdf_study_editions, sync_copy
     from . import pdf_print_checks, subtitle_health
+    from . import csv_compare, tree_inventory, image_contact_sheet, subtitle_split
+    from . import text_join_with_index, pdf_duplex_interleave, csv_append_rows, image_trim_border
+    from . import image_resolution_audit, csv_split_rows, pdf_split_parity, text_extract_lines, image_palette
+    from . import text_number_lines, image_pad_canvas, csv_duplicate_keys, pdf_page_labels_index, subtitle_merge_duplicates
+    from . import json_extract_pointer, pdf_reverse_pages, csv_column_profile, image_tile_split, subtitle_clip
+    from . import pdf_insert_separators, image_tile_join, subtitle_join_segments
+    from . import extension_summary, json_compare
+    from . import text_find_context, folder_hash_manifest, pdf_duplicate_page_report
 
 def execute(req,progress=emit):
     validate_request(req)

@@ -12,6 +12,7 @@ class QString;
 namespace SelfTest {
 bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool benchmarkPdfPages(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
+bool verifyVisualUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool verifyLibraryWorkflow(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool verifyNativePlugins(QQmlApplicationEngine &engine, QObject *root, Controller &controller);

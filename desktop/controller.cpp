@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "desktopwallpaper.h"
 #include "queuepolicy.h"
 #include "taskcompletion.h"
 #include "taskworkerlifecycle.h"
@@ -543,6 +544,18 @@ QString Controller::savePdfCompression(const QString &output) {
  return recordPreviewExport(previews.savePdfCompression(output), QStringLiteral("PDF 页面工作台"));
 }
 
+bool Controller::desktopWallpaperSupported() const {
+ return DesktopWallpaper::supported();
+}
+
+QString Controller::applyImageWorkbenchWallpaper(int revision) {
+ if (!desktopWallpaperSupported())
+  return QStringLiteral("设置桌面壁纸仅支持 Windows");
+ const auto source = previews.imageExportForWallpaper(revision);
+ return source.isEmpty() ? QStringLiteral("预览已改变或失效，请重新确认")
+                         : DesktopWallpaper::apply(source);
+}
+
 void Controller::previewImageWorkbench(const QString &path, const QVariantMap &edits, int revision) {
  previews.previewImage(path, edits, revision);
 }
@@ -936,12 +949,16 @@ bool Controller::submitPreset(const QString &identity, const QString &tool, cons
  return m_jobs.size() > before;
 }
 
-void Controller::submit(QString tool,QVariantList inputs,QVariantMap params,QString output){
+QString Controller::submit(QString tool,QVariantList inputs,QVariantMap params,QString output){
  const auto spec = toolRegistry.find(tool);
  if(tool.isEmpty() || (inputs.isEmpty() && spec.value("minimum", 1).toInt() != 0) ||
-    output.trimmed().isEmpty()){setStatus(QStringLiteral("请选择工具、输入和输出目录"));return;}
+    output.trimmed().isEmpty()){setStatus(QStringLiteral("请选择工具、输入和输出目录"));return {};}
  const auto title = spec.value("label", tool).toString();
- enqueue(QJsonObject::fromVariantMap({{"tool",tool},{"inputs",inputs},{"params",params},{"output",output}}),title);
+ const auto before = m_jobs.size();
+ const auto taskId = TaskStore::newId();
+ enqueue(QJsonObject::fromVariantMap({{"tool",tool},{"inputs",inputs},{"params",params},{"output",output}}),
+         title, -1, taskId);
+ return m_jobs.size() > before ? taskId : QString{};
 }
 
 QString Controller::submitImageTargetRetry(int index, const QVariantList &outputs, const QString &output)

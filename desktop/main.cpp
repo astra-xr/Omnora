@@ -7,6 +7,7 @@
 #include <QIcon>
 #include <QMenu>
 #include <QQmlApplicationEngine>
+#include "qml/visual/LabOptics.h"
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -55,6 +56,7 @@ int main(int argc, char **argv)
     const bool verifyRecovery = options.contains("--verify-recovery");
     const bool verifyNativeMode = options.contains("--verify-native-plugins");
     const bool verifyImagePrivacyMode = options.contains("--verify-image-privacy");
+    const bool verifyVisualUiMode = options.contains("--verify-visual-ui");
     const bool verifyUiMode = options.contains("--verify-ui");
     const bool benchmarkPdf = options.contains("--bench-pdf-pages");
     const bool verifyLibraryWorkflowMode = options.contains("--verify-library-workflow");
@@ -67,7 +69,7 @@ int main(int argc, char **argv)
 #endif
     const bool showPresets = options.contains("--quick-presets");
     const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime ||
-                        verifyNativeMode || verifyImagePrivacyMode || verifyUiMode || verifyLibraryWorkflowMode ||
+                        verifyNativeMode || verifyImagePrivacyMode || verifyUiMode || verifyVisualUiMode || verifyLibraryWorkflowMode ||
                         verifyTaskQueue || verifyReadingSoak || verifyTray || verifyRecovery || benchmarkPdf;
     const QString quickTool = options.contains("--quick-office") ? "doc.pdf" :
                               options.contains("--quick-photo") ? "image.compress" :
@@ -113,6 +115,7 @@ int main(int argc, char **argv)
 #ifdef Q_OS_WIN
     PowerResumeFilter powerResume([&] { controller.resetFlowObservations(); });
 #endif
+    registerLabOptics();
     QQmlApplicationEngine engine;
     QMenu trayMenu;
     QSystemTrayIcon tray(app.windowIcon());
@@ -237,6 +240,10 @@ int main(int argc, char **argv)
             }
             if (benchmarkPdf) {
                 app.exit(SelfTest::benchmarkPdfPages(engine, root, controller) ? 0 : 16);
+                return;
+            }
+            if (verifyVisualUiMode) {
+                app.exit(SelfTest::verifyVisualUi(engine, root, controller) ? 0 : 17);
                 return;
             }
             if (verifyUiMode) {

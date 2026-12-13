@@ -1,14 +1,19 @@
 import QtQuick
 import QtQuick.Controls
+import "visual" as Visual
 
 Dialog {
     id: surface
+    property var visualUi: background?.Window.window?.visualUi || null
     padding: 16
     spacing: 12
-    background: Rectangle {
-        radius: 13
-        color: Theme.surface
-        border.color: Theme.border
+    background: Visual.ProductionSurface {
+        visuals: surface.visualUi
+        kind: "popover"
+        dark: Theme.dark
+        radius: surface.visualUi?.effectsEnabled ? Theme.popupRadius : 13
+        fillColor: Theme.surface
+        borderColor: Theme.border
     }
     header: Item {
         implicitHeight: surface.title ? 53 : 0

@@ -198,11 +198,13 @@ public:
  Q_INVOKABLE void previewPdfCompression(const QVariantList &inputs, const QString &pages, int targetKiB, int page);
  Q_INVOKABLE void clearPdfCompression();
  Q_INVOKABLE QString savePdfCompression(const QString &output);
+ Q_INVOKABLE bool desktopWallpaperSupported() const;
+ Q_INVOKABLE QString applyImageWorkbenchWallpaper(int revision);
  Q_INVOKABLE void previewImageWorkbench(const QString &path, const QVariantMap &edits, int revision);
  Q_INVOKABLE void previewPdfReader(const QVariantMap &request);
  Q_INVOKABLE void clearWorkbench(const QString &kind);
  Q_INVOKABLE QString saveWorkbench(const QString &kind, const QString &output, int revision = -1);
- Q_INVOKABLE void submit(QString tool,QVariantList inputs,QVariantMap params,QString output);
+ Q_INVOKABLE QString submit(QString tool,QVariantList inputs,QVariantMap params,QString output);
  Q_INVOKABLE QString submitImageTargetRetry(int index, const QVariantList &outputs, const QString &output);
  Q_INVOKABLE QString submitScanRetry(int index, const QString &report, const QVariantList &paths, const QString &output);
  Q_INVOKABLE void submitWorkflow(QVariantList steps,QVariantList inputs,QString output);
@@ -250,7 +252,7 @@ signals:
  void nativePluginsReady(QString action, QVariantMap result, QString error);
  void imagePrivacyReady(QString action, QVariantMap result, QString error);
  void imageWorkbenchReady(int revision, QVariantMap preview, QString error);
- void pdfReaderReady(QString action, QVariantMap result, QString error);
+ void pdfReaderReady(QString action, QVariantMap result, QString error, QString requestId);
  void enginesChecked(QVariantMap results, QString message);
  void pdfPreviewReady(QVariantList pages, QString error);
  void pdfCompressionReady(QVariantMap preview, QString error);

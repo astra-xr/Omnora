@@ -3835,11 +3835,1026 @@
         "default": "20",
         "kind": "number",
         "choices": []
+      },
+      {
+        "key": "min_duration_ms",
+        "label": "最短显示时长（毫秒，0 关闭）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "max_duration_ms",
+        "label": "最长显示时长（毫秒，0 关闭）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "min_gap_ms",
+        "label": "最小相邻间隔（毫秒，0 关闭）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
       }
     ],
     "minimum": 1,
     "maximum": 12,
-    "description": "只读审计 SRT / WebVTT，按原始时间和行号报告空字幕、重叠、倒序和阅读速度超标。",
+    "description": "只读审计 SRT / WebVTT。检查空字幕、重叠、倒序和阅读速度，也可检查显示时长及字幕间隔。",
     "engines": []
+  },
+  {
+    "id": "data.csv_compare",
+    "category": "文档",
+    "label": "CSV 快照对比",
+    "params": [
+      {
+        "key": "key_column",
+        "label": "键列表头（必填、区分大小写）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "delimiter",
+        "label": "两份快照的分隔符",
+        "default": "逗号",
+        "kind": "choice",
+        "choices": [
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      },
+      {
+        "key": "reverse_order",
+        "label": "交换新旧快照",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "old_encoding",
+        "label": "旧快照编码（按交换后顺序）",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "new_encoding",
+        "label": "新快照编码（按交换后顺序）",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "summary_only",
+        "label": "仅统计，不输出键值样本",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "allow_schema_changes",
+        "label": "允许新增或删除列",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "按旧、新顺序选择两份 CSV/TSV（也可交换），按同名唯一键匹配。默认要求表头相同（允许重排列）。允许列变动时只比较共有列；仅统计模式不输出键值样本，表头名称仍可能出现在本地 JSON。",
+    "engines": []
+  },
+  {
+    "id": "folder.tree_inventory",
+    "category": "文件",
+    "label": "目录树清单",
+    "params": [
+      {
+        "key": "depth",
+        "label": "列出深度（1 为直属条目）",
+        "default": "5",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "format",
+        "label": "清单格式",
+        "default": "txt",
+        "kind": "choice",
+        "choices": [
+          "txt",
+          "md"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "导出 TXT / Markdown 相对路径清单。不读取文件内容，跳过链接和重解析点。",
+    "engines": []
+  },
+  {
+    "id": "image.contact_sheet",
+    "category": "图片",
+    "label": "批量图片联系表",
+    "params": [
+      {
+        "key": "columns",
+        "label": "每页列数（1–8）",
+        "default": "4",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "rows",
+        "label": "每页行数（1–12）",
+        "default": "5",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "thumb_width",
+        "label": "缩略图宽度（像素）",
+        "default": "224",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "thumb_height",
+        "label": "缩略图高度（像素）",
+        "default": "164",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "include_names",
+        "label": "索引附原文件名（不含路径）",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 256,
+    "description": "按输入顺序生成分页编号 PNG 联系表与 JSON 索引；默认不记录原文件名和路径，拒绝多帧或损坏图片。",
+    "engines": [
+      "Pillow"
+    ]
+  },
+  {
+    "id": "subtitle.split_at",
+    "category": "字幕",
+    "label": "按切点拆字幕",
+    "params": [
+      {
+        "key": "cuts",
+        "label": "切点（秒或 HH:MM:SS.mmm，用逗号分隔）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "将 SRT 或 WebVTT 按 1–31 个递增切点分段。每段以起点为零，跨边界的普通字幕在两侧裁剪保留；空段不生成文件，编号仍对应原分段。",
+    "engines": []
+  },
+  {
+    "id": "text.join_with_index",
+    "category": "文档",
+    "label": "合并文本与行号索引",
+    "params": [
+      {
+        "key": "encoding",
+        "label": "源文件编码（UTF-16 须有 BOM）",
+        "default": "utf-8",
+        "kind": "choice",
+        "choices": [
+          "utf-8",
+          "gb18030",
+          "utf-16"
+        ]
+      },
+      {
+        "key": "blank_line",
+        "label": "在非空文件之间留一空行",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 32,
+    "description": "按输入顺序合并 TXT，输出 UTF-8 及匿名 JSON 行号索引；源文件不变。",
+    "engines": []
+  },
+  {
+    "id": "pdf.duplex_interleave",
+    "category": "PDF",
+    "label": "双面扫描交错合并",
+    "params": [
+      {
+        "key": "swap_inputs",
+        "label": "交换正反面输入顺序",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "reverse_back",
+        "label": "倒序读取反面页",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "rotate_back",
+        "label": "只将反面页顺时针旋转 180°",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "按正面、反面的顺序添加两份扫描 PDF，交错生成新 PDF。正面可多一页作为末页。保留页面内容和纸型，不带原有书签、附件、批注或交互表单。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "data.csv_append_rows",
+    "category": "文档",
+    "label": "批量 CSV 纵向合并",
+    "params": [
+      {
+        "key": "encoding",
+        "label": "所有输入的编码",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "delimiter",
+        "label": "所有输入的分隔符",
+        "default": "逗号",
+        "kind": "choice",
+        "choices": [
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      },
+      {
+        "key": "allow_new_columns",
+        "label": "不同表头取并集，缺项留空",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "include_report",
+        "label": "生成仅含计数的 JSON 报告",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 32,
+    "description": "按输入顺序纵向合并 CSV/TSV，默认列名集合必须相同，可重排。输出为逗号分隔的 UTF-8 BOM CSV；疑似公式文本会加单引号保护，报告不含路径、表头或单元格内容。",
+    "engines": []
+  },
+  {
+    "id": "image.trim_border",
+    "category": "图片",
+    "label": "图片自动裁边",
+    "params": [
+      {
+        "key": "mode",
+        "label": "边缘类型（transparent=透明，solid=同色）",
+        "default": "transparent",
+        "kind": "choice",
+        "choices": [
+          "transparent",
+          "solid"
+        ]
+      },
+      {
+        "key": "tolerance",
+        "label": "同色边 RGB 容差（0–24）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "margin",
+        "label": "四边等量保留边距（像素）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "include_report",
+        "label": "同时导出裁切框与尺寸 JSON 清单",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 256,
+    "description": "只裁外缘，保留内侧像素及透明通道；同色模式须四角与外框一致，不处理动画、不修改原图。",
+    "engines": [
+      "Pillow"
+    ]
+  },
+  {
+    "id": "image.resolution_audit",
+    "category": "图片",
+    "label": "图片分辨率批量验收",
+    "params": [
+      {
+        "key": "min_width",
+        "label": "最小宽度（像素，0 不限）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "min_height",
+        "label": "最小高度（像素，0 不限）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "max_width",
+        "label": "最大宽度（像素，0 不限）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "max_height",
+        "label": "最大高度（像素，0 不限）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "orientation",
+        "label": "方向要求（any 不限 / landscape 横 / portrait 竖 / square 方）",
+        "default": "any",
+        "kind": "choice",
+        "choices": [
+          "any",
+          "landscape",
+          "portrait",
+          "square"
+        ]
+      },
+      {
+        "key": "include_names",
+        "label": "报告包含原文件名（不含路径）",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 256,
+    "description": "按 EXIF 正向检查单帧图像的像素尺寸和方向；生成匿名 JSON，不解码整张图、不校验图像完整性。",
+    "engines": [
+      "Pillow"
+    ]
+  },
+  {
+    "id": "data.csv_split_rows",
+    "category": "文档",
+    "label": "CSV 按记录拆分",
+    "params": [
+      {
+        "key": "rows_per_part",
+        "label": "每份数据记录数（不含表头）",
+        "default": "1000",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "encoding",
+        "label": "输入编码",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "delimiter",
+        "label": "输入分隔符",
+        "default": "逗号",
+        "kind": "choice",
+        "choices": [
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "按记录拆分 CSV/TSV，所有分片重复表头，保留引号内换行。输出逗号分隔的 UTF-8 BOM CSV，疑似公式文本会加单引号保护。",
+    "engines": []
+  },
+  {
+    "id": "pdf.split_parity",
+    "category": "PDF",
+    "label": "PDF 奇偶页分离",
+    "params": [],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "按原 PDF 的实际页序生成奇数页和偶数页两份 PDF，维持各自顺序。单页仅输出奇数页。不带原目录、附件、批注或交互表单。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "text.extract_lines",
+    "category": "文档",
+    "label": "按行号提取文本",
+    "params": [
+      {
+        "key": "ranges",
+        "label": "行号或范围，例如 2,5-8",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "encoding",
+        "label": "源文件编码（UTF-16 须有 BOM）",
+        "default": "utf-8",
+        "kind": "choice",
+        "choices": [
+          "utf-8",
+          "gb18030",
+          "utf-16"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "从 TXT 中提取选定行，按源文件顺序输出并去除重复范围。保留所选行及原换行，存为新 UTF-8 BOM 文本。",
+    "engines": []
+  },
+  {
+    "id": "image.palette",
+    "category": "图片",
+    "label": "图片主色提取与色卡",
+    "params": [
+      {
+        "key": "colors",
+        "label": "最多提取颜色（2–16）",
+        "default": "6",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "swatch",
+        "label": "同时输出带色值和百分比的 PNG 色卡",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 64,
+    "description": "按可见像素提取主色与 HTML 色值。忽略全透明像素，半透明按不透明度加权；输出 JSON 和可选色卡，不记录来源文件名或路径。",
+    "engines": [
+      "Pillow"
+    ]
+  },
+  {
+    "id": "text.number_lines",
+    "category": "文档",
+    "label": "文本添加行号",
+    "params": [
+      {
+        "key": "start",
+        "label": "起始编号",
+        "default": "1",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "pad",
+        "label": "编号最小位数（左侧补零）",
+        "default": "1",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "separator",
+        "label": "编号后的分隔符",
+        "default": "tab",
+        "kind": "choice",
+        "choices": [
+          "tab",
+          "空格",
+          "冒号"
+        ]
+      },
+      {
+        "key": "blank",
+        "label": "空白行也添加编号",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "encoding",
+        "label": "源文件编码（UTF-16 须有 BOM）",
+        "default": "utf-8",
+        "kind": "choice",
+        "choices": [
+          "utf-8",
+          "gb18030",
+          "utf-16"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "给 TXT 添加物理行号，可选起始编号与分隔符。保留原换行、空白和文本内容，输出新 UTF-8 BOM 文件。",
+    "engines": []
+  },
+  {
+    "id": "image.pad_canvas",
+    "category": "图片",
+    "label": "图片透明补边",
+    "params": [
+      {
+        "key": "width",
+        "label": "画布宽度（像素）",
+        "default": "1080",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "height",
+        "label": "画布高度（像素）",
+        "default": "1080",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "anchor",
+        "label": "对齐位置（center=居中，top/bottom/left/right=贴边）",
+        "default": "center",
+        "kind": "choice",
+        "choices": [
+          "top_left",
+          "top",
+          "top_right",
+          "left",
+          "center",
+          "right",
+          "bottom_left",
+          "bottom",
+          "bottom_right"
+        ]
+      },
+      {
+        "key": "fit",
+        "label": "缩放方式（original=保留原大小，shrink=必要时等比缩小）",
+        "default": "original",
+        "kind": "choice",
+        "choices": [
+          "original",
+          "shrink"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 128,
+    "description": "将图片放进精确尺寸的透明 PNG 画布。默认保持转正后的像素尺寸，放不下会报错；可明确选择等比缩小，不放大、不裁切。",
+    "engines": [
+      "Pillow"
+    ]
+  },
+  {
+    "id": "data.csv_duplicate_keys",
+    "category": "文档",
+    "label": "CSV 组合键重复检查",
+    "params": [
+      {
+        "key": "key_columns",
+        "label": "键列表头 JSON 数组（例如 [\"地区\",\"编号\"]）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "delimiter",
+        "label": "分隔符",
+        "default": "逗号",
+        "kind": "choice",
+        "choices": [
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      },
+      {
+        "key": "encoding",
+        "label": "编码",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "按一列或多列原文组合分组，输出重复数量与行位置；跳过空键，不输出字段或文件名。",
+    "engines": []
+  },
+  {
+    "id": "pdf.page_labels_index",
+    "category": "PDF",
+    "label": "PDF 页码标签索引",
+    "params": [],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "导出实际页序和 PDF 显示标签，例如 i、ii 或 A-1。无标签时用从 1 开始的页序。不读取页面正文或页脚，不记录源文件名或路径；显式标签内容可能包含自定义文本。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "subtitle.merge_duplicates",
+    "category": "字幕",
+    "label": "合并相邻同文字幕",
+    "params": [
+      {
+        "key": "gap_ms",
+        "label": "可填补的最大间隔（毫秒）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "正文及显示设置相同、相邻且相接或重叠时才合并。可指定最多 1000 毫秒的空档，合并后会连续显示。保留 WebVTT 标识、逐字时间码和元数据；有改动时 SRT 重新编号，其他字幕时间不变。",
+    "engines": []
+  },
+  {
+    "id": "data.json_extract_pointer",
+    "category": "文档",
+    "label": "按路径提取 JSON 值",
+    "params": [
+      {
+        "key": "pointer",
+        "label": "JSON Pointer（如 /items/0/name，空=整个文件）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "将指定的对象、数组或单个值另存为 JSON。数组下标从 0 开始；不执行表达式或更改源文件。",
+    "engines": []
+  },
+  {
+    "id": "pdf.reverse_pages",
+    "category": "PDF",
+    "label": "PDF 页序倒转",
+    "params": [
+      {
+        "key": "rotate",
+        "label": "额外顺时针旋转",
+        "default": "0",
+        "kind": "choice",
+        "choices": [
+          "0",
+          "90",
+          "180",
+          "270"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 16,
+    "description": "将每份 PDF 的实际页序首尾反转，分别生成副本而不合并。默认保留原页方向，可额外旋转。保留页面内容和纸型，不带原目录、附件、批注或交互表单。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "data.csv_column_profile",
+    "category": "文档",
+    "label": "CSV 列完整性统计",
+    "params": [
+      {
+        "key": "columns",
+        "label": "表头 JSON 数组（空白代表所有列）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "encoding",
+        "label": "编码",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "delimiter",
+        "label": "分隔符",
+        "default": "逗号",
+        "kind": "choice",
+        "choices": [
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "报告空白、非空、外侧空白、首个空白记录及非空字段字符数范围，不包含列名、文件名或值。",
+    "engines": []
+  },
+  {
+    "id": "image.tile_split",
+    "category": "图片",
+    "label": "图片网格切片",
+    "params": [
+      {
+        "key": "rows",
+        "label": "切成几行（1–16）",
+        "default": "3",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "columns",
+        "label": "切成几列（1–16）",
+        "default": "3",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "include_index",
+        "label": "同时导出切片坐标 JSON（无原图名称）",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "将一张转正后的图片按网格切成 2–128 张 PNG，不缩放；奇数像素均分、各格边长最多相差 1 像素，不遗漏或重叠。",
+    "engines": [
+      "Pillow"
+    ]
+  },
+  {
+    "id": "subtitle.clip_range",
+    "category": "字幕",
+    "label": "截取字幕时间段",
+    "params": [
+      {
+        "key": "start",
+        "label": "开始时间（秒或时间码）",
+        "default": "0",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "end",
+        "label": "结束时间（秒或时间码）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "rebase_to_zero",
+        "label": "将截取起点移到 0 秒",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "保留 SRT/WebVTT 一个时间段内的字幕，跨界普通字幕裁到边界。默认保留原时间轴；可把选区起点移到 0 秒。含 HLS 映射或跨边界逐字时间码的 WebVTT 不处理。",
+    "engines": []
+  },
+  {
+    "id": "pdf.insert_separators",
+    "category": "PDF",
+    "label": "PDF 插入空白分隔页",
+    "params": [
+      {
+        "key": "mode",
+        "label": "插入模式（interval=固定间隔，selected=指定页码）",
+        "default": "interval",
+        "kind": "choice",
+        "choices": [
+          "interval",
+          "selected"
+        ]
+      },
+      {
+        "key": "every_pages",
+        "label": "固定间隔：每几页插入（末尾不加）",
+        "default": "5",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "after_pages",
+        "label": "指定页码：在哪些原页之后插入，如 2,5-7",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "按固定间隔或原 PDF 页码插入空白分隔页。分隔页沿用前一页的纸型、裁切框和方向。原件不改，不带原目录、批注、附件或交互表单。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "image.tile_join",
+    "category": "图片",
+    "label": "图片切片拼回",
+    "params": [
+      {
+        "key": "columns",
+        "label": "列数（0=按切片文件名自动排列；1–16=按选择顺序）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 128,
+    "description": "完整网格的 PNG 切片按行无缝拼回。可自动识别网格切片文件名，或设定列数按选择顺序。列宽与行高允许相差 1 像素，不缩放、不改透明度。",
+    "engines": [
+      "Pillow"
+    ]
+  },
+  {
+    "id": "subtitle.join_segments",
+    "category": "字幕",
+    "label": "按起点拼接 SRT",
+    "params": [
+      {
+        "key": "offsets",
+        "label": "每份起点（秒或时间码，例如 0,12.5）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 16,
+    "description": "按所选文件顺序，为每份 SRT 指定绝对起点并平移原时间码。起点须严格递增，上一份字幕不能越过下一份起点。保留片内空白和重叠，不自动估算片长。",
+    "engines": []
+  },
+  {
+    "id": "folder.extension_summary",
+    "category": "文件",
+    "label": "按扩展名统计空间",
+    "params": [
+      {
+        "key": "top_n",
+        "label": "按逻辑字节数列出前几组（0 为全部）",
+        "default": "20",
+        "kind": "number",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "递归统计普通文件的数量和逻辑大小，硬链接按条目计。跳过链接和重解析点，JSON 不列文件名或路径。",
+    "engines": []
+  },
+  {
+    "id": "data.json_compare",
+    "category": "文档",
+    "label": "JSON 快照对比",
+    "params": [
+      {
+        "key": "swap_inputs",
+        "label": "交换新旧快照",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "summary_only",
+        "label": "仅统计（关闭后路径中的键名可能含隐私）",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "按旧、新顺序选择两份 UTF-8 JSON（各 ≤8 MiB）。忽略对象键序，数组按位置比较。统计增删、值和类型变化，不输出原值；可选最多 100 条 JSON Pointer 路径。",
+    "engines": []
+  },
+  {
+    "id": "text.find_context",
+    "category": "文档",
+    "label": "文本查找与上下文",
+    "params": [
+      {
+        "key": "query",
+        "label": "查找文字（按字面匹配，非正则）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "context",
+        "label": "前后各保留几行（0–20）",
+        "default": "2",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "ignore_case",
+        "label": "忽略大小写",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "encoding",
+        "label": "源文件编码（UTF-16 须有 BOM）",
+        "default": "utf-8",
+        "kind": "choice",
+        "choices": [
+          "utf-8",
+          "gb18030",
+          "utf-16"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "在 TXT 中查找文字，输出命中行号和合并后的上下文 JSON。保留原换行类型；不附带源路径、文件名或查询词，正文片段可能含有隐私。",
+    "engines": []
+  },
+  {
+    "id": "folder.file_hash_manifest",
+    "category": "文件",
+    "label": "目录 SHA-256 校验清单",
+    "params": [],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "读取普通文件计算 SHA-256。生成含相对文件名、大小和摘要的 JSON，不含绝对路径或正文；跳过链接与重解析点。",
+    "engines": []
+  },
+  {
+    "id": "pdf.duplicate_page_report",
+    "category": "PDF",
+    "label": "PDF 疑似重复页检查",
+    "params": [],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "比较同一 PDF 内尺寸、旋转和缩略图像素一致的页面，标记全白缩略图组。仅生成待复核页码报告，不删页。最多 500 页、128 MiB。",
+    "engines": [
+      "pypdf",
+      "pypdfium2",
+      "Pillow"
+    ]
   }
 ]

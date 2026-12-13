@@ -6,6 +6,8 @@ import QtQuick.Shapes
 import QtCore
 import "ToolSearch.js" as ToolSearch
 import "ToolNavigation.js" as ToolNavigation
+import "AllToolsState.js" as AllToolsState
+import "visual" as Visual
 
 ApplicationWindow {
     id: root
@@ -20,10 +22,9 @@ ApplicationWindow {
     readonly property color muted: Theme.muted
     readonly property color accent: Theme.brand
     readonly property color rim: Theme.border
+    readonly property var visualUi: productionVisuals
     property string category: "常用"
     property string page: "home"
-    property string returnPage: "home"
-    property string returnCategory: "常用"
     property string toolViewMode: "grid"
     property string motionMode: "system"
     property bool hoverLight: true
@@ -31,30 +32,53 @@ ApplicationWindow {
     property string historyScope: "all"
     property bool navigationCollapsed: false
     property bool navigationAutomaticallySized: true
-    property bool inspectorRequested: false
     property bool inspectorHidden: false
     property bool advancedExpanded: false
     readonly property bool effectiveCollapsed: navigationAutomaticallySized ? width < 805 : navigationCollapsed
-    readonly property bool inspectorVisible: page === "tool" && !inspectorHidden &&
-                                            (inspectorRequested || selected !== null || steps.length > 0)
+    readonly property bool fileWorkspaceVisible: page === "catalog" || page === "tool"
+    readonly property bool inspectorVisible: fileWorkspaceVisible && !inspectorHidden
+    property real workspacePanelWidth: 340
+    readonly property real panelMaximumWidth: Math.max(242, Math.min(480, width - (effectiveCollapsed ? 52 : 164) - 280))
+    property var parameterDrafts: ({})
+    property string workspaceMarkdownDraft: ""
+    property string workspaceJobId: ""
+    readonly property var workspaceTask: {
+        const list = backend.jobs
+        const index = workspaceJobId ? list.findIndex(row => row.taskId === workspaceJobId) : -1
+        return index >= 0 ? {task: list[index], index: index} : null
+    }
+    readonly property var workspaceInputMetadata: fileWorkspaceVisible ? inputs.map(path => backend.inputMetadata(path)) : []
+    readonly property var workspaceCompatibility: {
+        if (!fileWorkspaceVisible) return ({})
+        const result = {}
+        for (const tool of backend.tools)
+            result[tool.id] = AllToolsState.compatibility(tool, workspaceInputMetadata)
+        return result
+    }
+    readonly property var currentCompatibility: selected && workspaceCompatibility[selected.id] || null
+    readonly property bool incompatibleSelection: currentCompatibility?.state === "conflict"
+    readonly property var workspacePresentation: selected ? AllToolsState.presentation(selected, inputs.length) : null
+    readonly property bool sourceFreeEditor: page === "tool" && !inputs.length && workspacePresentation?.mode === "non-file"
+    readonly property bool inlineMarkdown: sourceFreeEditor && selected?.id === "doc.markdown"
     property bool workflowExpanded: false
     property bool taskCenterExpanded: backend.jobs.some(job => job.canResume === true)
     readonly property string searchQuery: page === "tasks" || page === "settings" || page === "automation" || page === "tool" ?
                                           "" : search.text.trim().toLowerCase()
     readonly property var visibleTools: filterTools(category, searchQuery)
     readonly property var toolSections: [
-        {title: "PDF", icon: "file", test: tool => tool.category === "PDF"},
-        {title: "图片", icon: "image", test: tool => tool.category === "图片"},
-        {title: "办公文档", icon: "file", test: tool => tool.id.startsWith("doc.")},
-        {title: "视频", icon: "video", test: tool => tool.category === "视频"},
-        {title: "音频", icon: "audio", test: tool => tool.category === "音频"},
-        {title: "文件管理", icon: "folder", test: tool => tool.category === "文件"},
-        {title: "文本与数据", icon: "code", test: tool => /^(text|data)\./.test(tool.id)},
-        {title: "隐私与安全", icon: "shield", test: tool => tool.category === "隐私"},
-        {title: "其他工具", icon: "grid", test: tool => true}
+        {title: "PDF", icon: "file"},
+        {title: "图片", icon: "image"},
+        {title: "办公文档", icon: "file"},
+        {title: "视频", icon: "video"},
+        {title: "音频", icon: "audio"},
+        {title: "文件管理", icon: "folder"},
+        {title: "文本与数据", icon: "code"},
+        {title: "隐私与安全", icon: "shield"},
+        {title: "其他工具", icon: "grid"}
     ]
     readonly property var availableSections: toolSections.filter(section =>
         backend.tools.some(tool => sectionFor(tool) === section.title))
+    readonly property var workspaceCategoryEntries: [{title: "全部工具", icon: "grid"}].concat(availableSections)
     readonly property var defaultFavorites: [
         "doc.pdf", "pdf.merge", "pdf.split", "pdf.compress_target", "pdf.ocr", "image.compress",
         "image.convert", "image.ocr", "video.convert", "video.frames", "audio.convert", "file.rename"
@@ -127,6 +151,21 @@ ApplicationWindow {
     readonly property bool workflowReady: workflowTools.length > 0 && workflowTools.every(tool => !!tool)
                                           && workflowMissing.length === 0 && countFits(workflowTools[0])
     color: canvas
+    background: Visual.ProductionVisuals {
+        id: productionVisuals
+        anchors.fill: parent
+        dark: root.dark
+        accent: Theme.brand
+        reduceMotion: Theme.reduceMotion
+        hoverLight: root.hoverLight
+        effectsEnabled: root.visible && root.visibility !== Window.Minimized
+        Rectangle {
+            anchors.fill: parent
+            visible: root.immersiveFrame && root.visibility === Window.Windowed
+            color: "transparent"
+            border.color: root.rim
+        }
+    }
     font.family: desktopFontFamily
     font.pixelSize: 13
     palette.window: canvas
@@ -155,19 +194,11 @@ ApplicationWindow {
     Binding { target: Theme; property: "reduceMotion"; value: root.motionMode === "reduce" || (root.motionMode === "system" && systemReducesMotion) }
     Binding { target: Theme; property: "hoverLight"; value: root.hoverLight }
     onDarkChanged: Theme.dark = dark
+    onPageChanged: if (page !== "tool" && selected) saveToolDraft()
     Component.onCompleted: Theme.dark = dark
-    background: Rectangle {
-        color: root.canvas
-        Rectangle {
-            anchors.fill: parent
-            visible: root.immersiveFrame && root.visibility === Window.Windowed
-            color: "transparent"
-            border.color: root.rim
-        }
-    }
 
     function sectionFor(tool) {
-        return toolSections.find(section => section.test(tool)).title
+        return ToolNavigation.toolSection(tool)
     }
 
     function filterTools(sectionName, query) {
@@ -179,7 +210,7 @@ ApplicationWindow {
                 .map(id => tools.find(tool => tool.id === id)).filter(Boolean)
         if (sectionName === "最近使用")
             return recentToolIds.map(id => tools.find(tool => tool.id === id)).filter(Boolean)
-        return tools.filter(tool => sectionFor(tool) === sectionName)
+        return sectionName === "全部工具" ? tools : tools.filter(tool => sectionFor(tool) === sectionName)
     }
 
     function commandSuggestions() {
@@ -205,8 +236,11 @@ ApplicationWindow {
     }
 
     function showCategory(name) {
-        category = name === "全部工具" ? (availableSections[0]?.title || "PDF") : name
+        if (page === "tool")
+            saveToolDraft()
+        category = name
         page = name === "常用" ? "home" : "catalog"
+        if (page === "catalog") inspectorHidden = false
         search.clear()
     }
 
@@ -390,26 +424,35 @@ ApplicationWindow {
     }
 
     function submitSelected() {
+        if (!selectedReady || !inputCountValid || incompatibleSelection)
+            return
         workflowNotice = ""
         if (selected.id === "file.rename") {
             openRenamePreview()
-        } else if (hasStudioPreview) {
+        } else if (hasStudioPreview && !inlineMarkdown) {
             openStudioPreview()
         } else {
+            if (inlineMarkdown && !workspaceMarkdownDraft.trim()) {
+                workflowNotice = "请先在中央编辑区输入 Markdown 正文"
+                return
+            }
             const preflight = checkSelectedJob()
             if (preflight && preflight.error)
                 return
-            backend.submit(selected.id, inputs, params, output.text)
+            const values = inlineMarkdown ? Object.assign({}, params, {draft: workspaceMarkdownDraft}) : params
+            const id = backend.submit(selected.id, inputs, values, output.text)
+            if (!id) return
+            workspaceJobId = id
             for (const parameter of selected.params)
                 if (parameter.kind === "password")
                     setParam(parameter.key, "")
-            showTasks()
         }
     }
 
     function actionLabel(tool) {
         if (!tool) return "开始处理"
         if (tool.id === "file.rename") return "预览重命名"
+        if (inlineMarkdown) return "导出文档"
         if (hasStudioPreview) return "打开预览"
         if (tool.id.endsWith(".convert") || tool.id === "doc.pdf") return "开始转换"
         if (tool.id.includes("compress")) return "开始压缩"
@@ -431,15 +474,31 @@ ApplicationWindow {
         studioPreview.show(selected, inputs, params, output.text)
     }
 
+    function compatibilityMessage(result) {
+        if (!result) return ""
+        if (result.state === "conflict") {
+            if (result.reason === "missing-engines")
+                return "缺少引擎：" + (result.missingEngines || []).join("、")
+            if (result.reason === "count") return "当前输入数量不适用于此工具，已保留全部文件"
+            if (result.indices && result.indices.length)
+                return "第 " + result.indices.map(i => i + 1).join("、") + " 项输入不兼容，已保留全部文件"
+            return "当前输入与工具不兼容，已保留全部文件"
+        }
+        return result.state === "unknown" && inputs.length ? "此工具未声明完整格式规则，实际以处理引擎校验为准。" : ""
+    }
+
     function recommendationsFor(paths) {
         return paths.length ? ToolNavigation.recommendations(
             Array.from(backend.inputSuffixes(paths)), paths.length, backend.tools) : []
     }
 
     function openWorkbench() {
-        pdfWorkbench.open()
         const suffixes = backend.inputSuffixes(inputs)
-        pdfWorkbench.importPaths(inputs.filter((path, i) => suffixes[i] === "pdf" || workbenchImages.includes(suffixes[i])))
+        const accepted = inputs.filter((path, i) => suffixes[i] === "pdf" || workbenchImages.includes(suffixes[i]))
+        pdfWorkbench.open()
+        pdfWorkbench.importPaths(accepted)
+        if (accepted.length < inputs.length)
+            workflowNotice = "页面工作台只导入 PDF 和支持的图片；其他文件仍留在文件区"
     }
 
     function openPresets() {
@@ -458,6 +517,8 @@ ApplicationWindow {
         const index = suffixes.findIndex(suffix => workbenchImages.includes(suffix) || ["gif", "heic", "heif"].includes(suffix))
         if (index >= 0)
             imageWorkbench.openImage(inputs[index])
+        if (inputs.length > (index >= 0 ? 1 : 0))
+            workflowNotice = "图片工作台一次打开一张支持的图片，其余输入仍保留"
     }
 
     function openPdfReader() {
@@ -465,6 +526,8 @@ ApplicationWindow {
         const index = backend.inputSuffixes(inputs).indexOf("pdf")
         if (index >= 0)
             pdfReader.openDocument(inputs[index])
+        if (inputs.length > (index >= 0 ? 1 : 0))
+            workflowNotice = "PDF 阅读器一次打开一份 PDF，其余输入仍保留"
     }
 
     function showMissingEngines() {
@@ -569,7 +632,9 @@ ApplicationWindow {
     }
 
     function chooseTool(tool) {
-        const route = ToolNavigation.toolEntry(tool)
+        if (!tool)
+            return
+        const route = AllToolsState.presentation(tool, inputs.length).route
         if (route === "imagePrivacy") {
             openPrivacy()
             return
@@ -582,26 +647,45 @@ ApplicationWindow {
             openWorkbench()
             return
         }
-        if (page !== "tool") {
-            returnPage = page
-            returnCategory = category
+        if (page !== "tool" && page !== "catalog")
+            category = "全部工具"
+        if (selected?.id !== tool.id) {
+            saveToolDraft()
+            selected = tool
+            advancedExpanded = false
+            params = AllToolsState.restoreDraft(parameterDrafts, tool)
         }
         page = "tool"
         inspectorHidden = false
-        if (selected && selected.id === tool.id)
-            return
-        selected = tool
-        advancedExpanded = false
-        const defaults = {}
-        for (let parameter of tool.params)
-            defaults[parameter.key] = parameter.default
-        params = defaults
+    }
+
+    function saveToolDraft() {
+        if (!selected) return
+        parameterDrafts = AllToolsState.saveDraft(parameterDrafts, selected, params)
+        const safe = Object.assign({}, params)
+        for (const parameter of selected.params || [])
+            if (parameter.kind === "password" || parameter.kind === "internal")
+                safe[parameter.key] = parameter.default
+        params = safe
     }
 
     function closeTool() {
-        page = returnPage
-        category = returnCategory
-        inspectorRequested = false
+        saveToolDraft()
+        selected = null
+        params = ({})
+        page = "catalog"
+        inspectorHidden = false
+    }
+
+    function useWorkspaceOutputs(index, paths) {
+        const valid = Array.from(backend.useResults(index, paths))
+        if (!valid.length) {
+            workflowNotice = "这批结果已不存在或不可用"
+            return
+        }
+        closeTool()
+        inputs = valid
+        workflowNotice = "已把 " + valid.length + " 项结果设为下一步输入"
     }
 
     function setParam(k,v){let p=Object.assign({},params);p[k]=v;params=p}
@@ -639,7 +723,7 @@ ApplicationWindow {
             if (root.selected) root.selected = backend.tools.find(t => t.id === root.selected.id) || null
         }
     }
-    FileDialog { id: files; fileMode: FileDialog.OpenFiles; onAccepted: root.addUrls(selectedFiles) }
+    FileDialog { id: filesDialog; fileMode: FileDialog.OpenFiles; onAccepted: root.addUrls(selectedFiles) }
     FolderDialog { id: folder; onAccepted: root.addUrls([selectedFolder]) }
     FolderDialog { id: outputFolder; onAccepted: output.text=backend.localPath(selectedFolder) }
     FileDialog {
@@ -695,10 +779,15 @@ ApplicationWindow {
             controller: backend
         }
     }
-    RenamePreview { id: renamePreview; objectName: "renamePreview"; controller: backend }
+    RenamePreview {
+        id: renamePreview
+        objectName: "renamePreview"; controller: backend
+        onTaskSubmitted: id => { if (root.fileWorkspaceVisible) root.workspaceJobId = id }
+    }
     StudioPreview {
         id: studioPreview
         controller: backend
+        onTaskSubmitted: id => { if (root.fileWorkspaceVisible) root.workspaceJobId = id }
         onIndexedPdfRequested: (path, page) => {
             pdfReader.open()
             pdfReader.openDocumentAt(path, page)
@@ -780,6 +869,7 @@ ApplicationWindow {
     TaskHistory { id: taskHistory; objectName: "taskHistory"; controller: backend }
     SurfaceDialog {
         id: presetManager
+        visualUi: root.visualUi
         objectName: "presetManager"
         title: "常用预设"
         anchors.centerIn: Overlay.overlay
@@ -913,6 +1003,7 @@ ApplicationWindow {
     CommandPalette {
         id: commandPalette
         objectName: "commandPalette"
+        visualUi: root.visualUi
         entries: query.trim() ? root.commands : root.commandSuggestions()
         onOpeningPalette: {
             const catalog = backend.libraryView()
@@ -928,6 +1019,7 @@ ApplicationWindow {
     }
     SurfaceDialog {
         id: clearHistoryPrompt
+        visualUi: root.visualUi
         title: "清除任务历史"
         width: Math.min(360, parent.width - 32)
         anchors.centerIn: Overlay.overlay
@@ -959,18 +1051,23 @@ ApplicationWindow {
     }
     header: Item {
         height: 53
-        Rectangle {
+        Visual.ProductionSurface {
+            visuals: root.visualUi
+            kind: "chrome"
             anchors.fill: parent
             anchors.margins: root.visibility === Window.Windowed ? 1 : 0
             anchors.bottomMargin: 0
-            color: Theme.sidebar
+            fillColor: Theme.sidebar
+            radius: 0
             Rectangle {
                 anchors { bottom: parent.bottom; left: parent.left; right: parent.right }
                 height: 1
                 color: Theme.border
             }
         }
-        HoverHandler { id: chromePointer; enabled: Theme.hoverLight }
+        // Keep the existing titlebar pointer response, but let the shared
+        // material carry the resting color and translucency.
+        HoverHandler { id: chromePointer; enabled: Theme.hoverLight; blocking: false }
         Shape {
             anchors.fill: parent
             visible: Theme.hoverLight && chromePointer.hovered
@@ -982,7 +1079,7 @@ ApplicationWindow {
                     centerRadius: 124
                     focalX: centerX
                     focalY: centerY
-                    GradientStop { position: 0; color: Qt.rgba(Theme.brand.r, Theme.brand.g, Theme.brand.b, Theme.dark ? 0.09 : 0.065) }
+                    GradientStop { position: 0; color: Qt.rgba(Theme.brand.r, Theme.brand.g, Theme.brand.b, Theme.dark ? .075 : .052) }
                     GradientStop { position: 1; color: "transparent" }
                 }
                 startX: 0; startY: 0
@@ -1033,13 +1130,11 @@ ApplicationWindow {
                     Label { text: "Omnora"; color: Theme.muted; font.pixelSize: 11 }
                 }
             }
-            Rectangle {
+            ShellSearch {
                 visible: root.page !== "home"
                 Layout.preferredWidth: Math.min(355, root.width * 0.34)
                 Layout.preferredHeight: 33
-                radius: 7
-                color: Theme.canvas
-                border.color: search.activeFocus ? Theme.emphasis : Theme.border
+                hasFocus: search.activeFocus
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 9
@@ -1058,8 +1153,10 @@ ApplicationWindow {
                         selectByMouse: true
                         onTextEdited: {
                             if (root.page !== "catalog") {
-                                root.category = root.availableSections[0]?.title || "PDF"
+                                root.saveToolDraft()
+                                root.category = "全部工具"
                                 root.page = "catalog"
+                                root.inspectorHidden = false
                             }
                         }
                         Keys.onDownPressed: commandPalette.show(text)
@@ -1082,7 +1179,7 @@ ApplicationWindow {
                 centered: false
                 quiet: true
                 onClicked: workbenchMenu.open()
-                Menu {
+                SurfaceMenu {
                     id: workbenchMenu
                     y: parent.height + 3
                     Repeater {
@@ -1096,15 +1193,13 @@ ApplicationWindow {
                 }
             }
             GlowButton {
-                visible: root.page === "tool"
+                visible: root.fileWorkspaceVisible
                 glyph: "panels"; compact: true; quiet: true
                 selected: root.inspectorVisible
                 Accessible.name: "显示或收起属性面板"
                 ToolTip.text: Accessible.name; ToolTip.visible: hovered
                 onClicked: {
-                    root.inspectorRequested = !root.inspectorVisible
-                    if (!root.inspectorRequested) root.inspectorHidden = true
-                    else root.inspectorHidden = false
+                    root.inspectorHidden = root.inspectorVisible
                 }
             }
             RowLayout {
@@ -1160,8 +1255,33 @@ ApplicationWindow {
         }
     }
 
+    // Search keeps the existing native field and shortcut; only its substrate
+    // changes. A paint-only focus ring remains visible over any material.
+    component ShellSearch: Item {
+        id: searchShell
+        property bool hasFocus: false
+        HoverHandler { id: searchPointer; enabled: Theme.hoverLight; blocking: false }
+        Visual.ProductionSurface {
+            anchors.fill: parent
+            visuals: root.visualUi
+            kind: "search"
+            fillColor: Theme.surface
+            borderColor: Theme.border
+            hovered: searchPointer.hovered
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.radius
+            border.color: Theme.emphasis
+            border.width: 1
+            color: "transparent"
+            visible: searchShell.hasFocus
+        }
+    }
+
     component Navigator: GlowButton {
         property string label: ""
+        materialRole: selected ? "navigationSelection" : "control"
         quiet: true
         compact: true
         centered: root.effectiveCollapsed
@@ -1177,12 +1297,15 @@ ApplicationWindow {
         anchors.fill: parent
         anchors.margins: root.immersiveFrame ? 1 : 0
         spacing: 0
-        Rectangle {
+        Visual.ProductionSurface {
             objectName: "primaryNavigation"
             Layout.preferredWidth: root.effectiveCollapsed ? 52 : 164
             Layout.fillHeight: true
             clip: true
-            color: Theme.sidebar
+            visuals: root.visualUi
+            kind: "rail"
+            fillColor: Theme.sidebar
+            radius: 0
             Behavior on Layout.preferredWidth {
                 enabled: !Theme.reduceMotion
                 NumberAnimation { duration: 145; easing.type: Easing.OutCubic }
@@ -1195,10 +1318,10 @@ ApplicationWindow {
                 Navigator { label: "首页"; glyph: "home"; selected: root.page === "home"; onClicked: root.showCategory("常用") }
                 Navigator {
                     label: "全部工具"; glyph: "grid"
-                    selected: root.page === "catalog" && root.category !== "收藏"
+                    selected: root.fileWorkspaceVisible && root.category !== "收藏"
                     onClicked: root.showCategory("全部工具")
                 }
-                Navigator { label: "我的收藏"; glyph: "star"; selected: root.page === "catalog" && root.category === "收藏"; onClicked: root.showCategory("收藏") }
+                Navigator { label: "我的收藏"; glyph: "star"; selected: root.fileWorkspaceVisible && root.category === "收藏"; onClicked: root.showCategory("收藏") }
                 Navigator { label: "自动化"; glyph: "code"; selected: root.page === "automation"; onClicked: root.showAutomation() }
                 Navigator { label: "历史记录"; glyph: "clock"; selected: root.page === "tasks"; onClicked: root.showTasks() }
                 Item { Layout.fillHeight: true }
@@ -1208,8 +1331,10 @@ ApplicationWindow {
 
         StackLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.fillHeight: true
-            currentIndex: ({home: 0, catalog: 0, tool: 1, automation: 2, tasks: 3, settings: 4})[root.page] ?? 0
+            clip: true
+            currentIndex: ({home: 0, catalog: 1, tool: 1, automation: 2, tasks: 3, settings: 4})[root.page] ?? 0
             ScrollView {
                 id: catalog
                 objectName: "cataloguePage"
@@ -1225,13 +1350,11 @@ ApplicationWindow {
                         visible: root.page === "home"
                         text: "工作台"; color: Theme.ink; font.pixelSize: 29; font.weight: Font.DemiBold
                     }
-                    Rectangle {
+                    ShellSearch {
                         visible: root.page === "home"
                         Layout.fillWidth: true
                         Layout.preferredHeight: 48
-                        radius: Theme.radius
-                        color: Theme.surface
-                        border.color: homeSearch.activeFocus ? Theme.emphasis : Theme.border
+                        hasFocus: homeSearch.activeFocus
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 13
@@ -1266,7 +1389,7 @@ ApplicationWindow {
                         controller: backend
                         count: root.inputs.length
                         prominent: true
-                        onFilesRequested: files.open()
+                        onFilesRequested: filesDialog.open()
                         onFolderRequested: folder.open()
                         onClipboardRequested: root.pasteClipboardInput()
                         allowClipboard: true
@@ -1307,7 +1430,7 @@ ApplicationWindow {
                                 text: "更多适用工具"; compact: true; quiet: true
                                 visible: root.suggestions.length > 5
                                 onClicked: suggestedMenu.open()
-                                Menu {
+                                SurfaceMenu {
                                     id: suggestedMenu
                                     Repeater {
                                         model: root.suggestions.slice(5)
@@ -1345,50 +1468,11 @@ ApplicationWindow {
                             quiet: true; compact: true; text: "编辑收藏"
                             onClicked: favorites.open()
                         }
-                        GlowButton {
-                            visible: root.page === "catalog"
-                            quiet: true; compact: true
-                            glyph: root.toolViewMode === "list" ? "grid" : "tasks"
-                            text: root.toolViewMode === "list" ? "网格" : "列表"
-                            onClicked: root.toolViewMode = root.toolViewMode === "list" ? "grid" : "list"
-                        }
-                    }
-                    Flow {
-                        Layout.fillWidth: true
-                        visible: root.page === "catalog" && !root.searchQuery && !["收藏", "最近使用"].includes(root.category)
-                        spacing: 4
-                        Repeater {
-                            model: root.availableSections
-                            delegate: GlowButton {
-                                required property var modelData
-                                text: modelData.title
-                                glyph: modelData.icon
-                                compact: true; quiet: true
-                                selected: root.category === modelData.title
-                                onClicked: root.showCategory(modelData.title)
-                            }
-                        }
-                    }
-                    Flow {
-                        Layout.fillWidth: true
-                        visible: root.page === "catalog" && !root.searchQuery
-                        spacing: 5
-                        Repeater {
-                            model: root.workspacesFor(root.category)
-                            delegate: GlowButton {
-                                required property var modelData
-                                compact: true; quiet: true
-                                glyph: modelData.glyph
-                                text: modelData.label
-                                onClicked: root.openWorkspace(modelData.id)
-                            }
-                        }
                     }
                     GridLayout {
                         id: toolsView
                         Layout.fillWidth: true
-                        columns: root.page === "catalog" && root.toolViewMode === "list" ? 1 :
-                                 width >= 890 ? (root.page === "home" && !root.searchQuery ? 3 : 4) :
+                        columns: width >= 890 ? (root.page === "home" && !root.searchQuery ? 3 : 4) :
                                  width >= 650 ? 3 : width >= 390 ? 2 : 1
                         columnSpacing: 6
                         rowSpacing: 3
@@ -1463,85 +1547,81 @@ ApplicationWindow {
             ColumnLayout {
                 objectName: "toolPage"
                 Layout.fillWidth: true; Layout.fillHeight: true
-                spacing: 11
+                spacing: 5
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.topMargin: 13; Layout.leftMargin: 17; Layout.rightMargin: 17
-                    GlowButton { text: "返回"; glyph: "back"; quiet: true; onClicked: root.closeTool() }
-                    Label {
-                        Layout.fillWidth: true
-                        text: root.selected ? root.selected.label : "工具"
-                        wrapMode: Text.WordWrap; font.pixelSize: 22; font.weight: Font.DemiBold
+                    Layout.leftMargin: 16; Layout.rightMargin: 12; Layout.topMargin: 12
+                    Label { text: "文件工作台"; color: Theme.ink; font.pixelSize: 24; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                    GlowButton {
+                        visible: !root.inspectorVisible
+                        text: "工具面板"; glyph: "panels"; compact: true
+                        onClicked: root.inspectorHidden = false
                     }
                     GlowButton {
-                        glyph: "star"; quiet: true; compact: true
-                        enabled: !!root.selected
-                        selected: !!root.selected && root.featuredTools.includes(root.selected.id)
-                        Accessible.name: selected ? "取消收藏" : "收藏"
-                        ToolTip.text: Accessible.name; ToolTip.visible: hovered
-                        onClicked: root.toggleFavorite(root.selected.id)
+                        text: "编辑收藏"; glyph: "star"; quiet: true; compact: true
+                        onClicked: favorites.open()
                     }
                 }
-                Label {
-                    Layout.fillWidth: true; Layout.leftMargin: 19; Layout.rightMargin: 19
-                    text: root.selected?.description || ""
-                    visible: !!text
-                    wrapMode: Text.WordWrap; color: Theme.secondary
+                Visual.ProductionTabTray {
+                    objectName: "workspaceCategories"
+                    Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.maximumWidth: implicitWidth
+                    Layout.leftMargin: 12; Layout.rightMargin: 12
+                    ui: root.visualUi.ui
+                    labels: root.workspaceCategoryEntries.map(entry => entry.title)
+                    icons: root.workspaceCategoryEntries.map(entry => entry.icon)
+                    buttonNamePrefix: "workspaceCategory-"
+                    currentIndex: root.workspaceCategoryEntries.findIndex(entry => entry.title === root.category)
+                    onChosen: index => root.showCategory(root.workspaceCategoryEntries[index].title)
                 }
-                FileDrop {
-                    Layout.fillWidth: true; Layout.leftMargin: 17; Layout.rightMargin: 17
-                    controller: backend
-                    count: root.inputs.length
-                    onFilesRequested: files.open()
-                    onFolderRequested: folder.open()
-                    onClipboardRequested: root.pasteClipboardInput()
-                    allowClipboard: true
-                    onImported: urls => root.addUrls(urls)
-                }
-                RowLayout {
-                    Layout.fillWidth: true; Layout.leftMargin: 17; Layout.rightMargin: 17
-                    Label { text: "输入文件"; font.weight: Font.DemiBold }
-                    Label { text: root.inputs.length; color: Theme.muted }
-                    Item { Layout.fillWidth: true }
-                    GlowButton { text: "清空"; compact: true; quiet: true; enabled: root.inputs.length > 0; onClicked: root.inputs = [] }
-                }
-                ListView {
-                    id: toolInputs
-                    objectName: "toolInputList"
-                    Layout.fillWidth: true; Layout.fillHeight: true
-                    Layout.leftMargin: 17; Layout.rightMargin: 17; Layout.bottomMargin: 12
-                    clip: true; model: root.inputs
-                    ScrollBar.vertical: ScrollBar {}
-                    delegate: Rectangle {
-                        id: inputRow
-                        required property string modelData
-                        required property int index
-                        readonly property var info: backend.inputMetadata(modelData)
-                        width: toolInputs.width - 5
-                        height: 46; radius: Theme.radius; color: inputHover.hovered ? Theme.hover : "transparent"
-                        HoverHandler { id: inputHover }
-                        RowLayout {
-                            anchors.fill: parent; anchors.leftMargin: 7; anchors.rightMargin: 5
-                            LineIcon { name: inputRow.info.directory ? "folder" : "file" }
-                            ColumnLayout {
-                                Layout.fillWidth: true; spacing: 0
-                                Label {
-                                    Layout.fillWidth: true; elide: Text.ElideMiddle; textFormat: Text.PlainText
-                                    text: inputRow.info.name || inputRow.modelData
-                                    ToolTip.text: inputRow.modelData; ToolTip.visible: truncated && inputHover.hovered
-                                }
-                                Label {
-                                    visible: !!text; Layout.fillWidth: true; elide: Text.ElideRight
-                                    text: inputRow.info.directory ? "文件夹" :
-                                          [inputRow.info.suffix, root.sizeLabel(inputRow.info.bytes)].filter(Boolean).join(" · ")
-                                    color: Theme.muted; font.pixelSize: 11
-                                }
-                            }
-                            GlowButton { text: "预览"; compact: true; quiet: true; visible: !!inputRow.info.file; enabled: !backend.inspecting; onClicked: root.previewInput(inputRow.modelData) }
-                            GlowButton { text: "↑"; compact: true; quiet: true; enabled: inputRow.index > 0; Accessible.name: "上移文件"; onClicked: root.moveInput(inputRow.index, inputRow.index - 1) }
-                            GlowButton { text: "↓"; compact: true; quiet: true; enabled: inputRow.index < root.inputs.length - 1; Accessible.name: "下移文件"; onClicked: root.moveInput(inputRow.index, inputRow.index + 1) }
-                            GlowButton { glyph: "close"; compact: true; quiet: true; Accessible.name: "移除文件"; onClicked: root.removeInput(inputRow.index) }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 16; Layout.rightMargin: 12
+                    visible: root.workspacesFor(root.category).length > 0
+                    spacing: 4
+                    Repeater {
+                        model: root.workspacesFor(root.category)
+                        delegate: GlowButton {
+                            required property var modelData
+                            compact: true; quiet: true
+                            glyph: modelData.glyph
+                            text: modelData.label
+                            onClicked: root.openWorkspace(modelData.id)
                         }
+                    }
+                }
+                Loader {
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    active: root.fileWorkspaceVisible
+                    sourceComponent: AllToolsCanvas {
+                        visualUi: root.visualUi
+                        controller: backend
+                        files: root.inputs
+                        recommendations: root.category === "全部工具" || ["收藏", "最近使用"].includes(root.category)
+                                         ? root.suggestions : root.suggestions.filter(tool => root.sectionFor(tool) === root.category)
+                        favoriteTools: root.featuredTools
+                        recentTools: root.recentToolIds
+                        matchingPresets: root.matchingPresets
+                        notice: root.incompatibleSelection && root.page === "tool"
+                                ? root.compatibilityMessage(root.currentCompatibility) : root.workflowNotice
+                        resultTask: root.workspaceTask
+                        nonFileMode: root.sourceFreeEditor ? root.selected.id : ""
+                        markdownDraft: root.workspaceMarkdownDraft
+                        onMarkdownEdited: draft => root.workspaceMarkdownDraft = draft
+                        onResultFileRequested: (index, path) => backend.openResult(index, path)
+                        onFilesRequested: filesDialog.open()
+                        onFolderRequested: folder.open()
+                        onClipboardRequested: root.pasteClipboardInput()
+                        onImported: urls => root.addUrls(urls)
+                        onPreviewRequested: path => root.previewInput(path)
+                        onRemoveRequested: index => root.removeInput(index)
+                        onMoveRequested: (from, to) => root.moveInput(from, to)
+                        onClearRequested: root.inputs = []
+                        onToolChosen: tool => root.chooseTool(tool)
+                        onPresetChosen: preset => root.runPreset(preset)
+                        onResultRequested: (index, directory) => taskResults.showJob(index, directory)
+                        onResultDirectoryRequested: directory => backend.openFolder(directory)
+                        onContinueRequested: id => root.reopenTool(id)
+                        onUseOutputsRequested: (index, paths) => root.useWorkspaceOutputs(index, paths)
                     }
                 }
             }
@@ -1632,16 +1712,79 @@ ApplicationWindow {
             Item { id: settingsHost; objectName: "settingsPage"; Layout.fillWidth: true; Layout.fillHeight: true }
         }
         Rectangle {
+            id: workspaceSide
+            objectName: "workspaceSidePanel"
             visible: root.inspectorVisible
-            Layout.preferredWidth: root.width >= 1100 ? 294 : 246
+            Layout.preferredWidth: Math.min(root.workspacePanelWidth, root.panelMaximumWidth)
+            Layout.maximumWidth: root.panelMaximumWidth
             Layout.fillHeight: true
+            clip: true
             color: Theme.surface
-            Rectangle { anchors.left: parent.left; width: 1; height: parent.height; color: Theme.border }
+            AllToolsCatalogPane {
+                id: sideCatalog
+                objectName: "allToolsCatalog"
+                visualUi: root.visualUi
+                anchors.fill: parent
+                anchors.margins: 10
+                visible: root.page === "catalog"
+                tools: backend.tools
+                category: root.category
+                externalQuery: search.text
+                compatibleIds: root.inputs.length ? Object.keys(root.workspaceCompatibility)
+                                                       .filter(id => root.workspaceCompatibility[id].state === "confirmed") : []
+                recommendedIds: root.suggestions.map(tool => tool.id)
+                favoriteIds: root.featuredTools
+                recentIds: root.recentToolIds
+                hasInputs: root.inputs.length > 0
+                selectedToolId: root.selected?.id || ""
+                onToolChosen: tool => root.reopenTool(tool.id)
+                onFavoriteToggled: tool => root.toggleFavorite(tool.id)
+            }
+            Rectangle {
+                anchors.left: parent.left; width: 5; height: parent.height
+                z: 4
+                color: panelResize.containsMouse || panelResize.pressed ? Theme.emphasis : Theme.border
+                MouseArea {
+                    id: panelResize
+                    objectName: "workspacePanelResize"
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.SplitHCursor
+                    property real originX
+                    property real originWidth
+                    onPressed: mouse => {
+                        originX = mapToItem(root.contentItem, mouse.x, mouse.y).x
+                        originWidth = workspaceSide.width
+                    }
+                    onPositionChanged: mouse => {
+                        if (pressed)
+                            root.workspacePanelWidth = Math.max(242, Math.min(root.panelMaximumWidth,
+                                originWidth + originX - mapToItem(root.contentItem, mouse.x, mouse.y).x))
+                    }
+                }
+            }
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 13
+                visible: root.page === "tool"
                 spacing: 8
-                Label { text: "处理选项"; color: Theme.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
+                GlowButton {
+                    objectName: "backToAllTools"; text: "返回全部功能"; glyph: "back"; quiet: true
+                    onClicked: root.closeTool()
+                }
+                Label {
+                    text: root.selected?.label || "处理选项"; color: Theme.ink
+                    font.pixelSize: 19; font.weight: Font.DemiBold
+                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                }
+                Label {
+                    text: root.selected?.description || ""; visible: !!text; color: Theme.secondary
+                    Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                    maximumLineCount: 3; elide: Text.ElideRight
+                    ToolTip.visible: truncated && descriptionHover.hovered
+                    ToolTip.text: text
+                    HoverHandler { id: descriptionHover }
+                }
                 ScrollView {
                     id: details
                     Layout.fillWidth: true; Layout.fillHeight: true
@@ -1728,8 +1871,8 @@ ApplicationWindow {
                 }
                 Label {
                     Layout.fillWidth: true
-                    visible: !!root.selected && !root.inputCountValid
-                    text: root.selected ? (root.selected.minimum === root.selected.maximum ?
+                    visible: !!root.selected && (!root.inputCountValid || root.incompatibleSelection)
+                    text: root.incompatibleSelection ? root.compatibilityMessage(root.currentCompatibility) : root.selected ? (root.selected.minimum === root.selected.maximum ?
                           "需要 " + root.selected.minimum + " 项输入" :
                           root.selected.maximum ? "支持 " + root.selected.minimum + "–" + root.selected.maximum + " 项输入" :
                                                   "至少需要 " + root.selected.minimum + " 项输入") : ""
@@ -1751,11 +1894,30 @@ ApplicationWindow {
                     text: root.jobPreflightText(root.currentJobPreflight)
                     color: root.currentJobPreflight && root.currentJobPreflight.error ? Theme.ink : Theme.muted
                 }
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.currentCompatibility?.state === "unknown" && root.inputs.length > 0
+                    text: root.compatibilityMessage(root.currentCompatibility)
+                    color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 11
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: !!root.workspaceTask
+                    text: root.workspaceTask ? root.workspaceTask.task.state + " · " + root.workspaceTask.task.title : ""
+                    color: Theme.muted; elide: Text.ElideRight; textFormat: Text.PlainText
+                }
+                ProgressBar {
+                    Layout.fillWidth: true
+                    visible: root.workspaceTask?.task.state === "运行中"
+                    indeterminate: root.workspaceTask?.task.progress < 0
+                    value: visible ? Math.max(0, root.workspaceTask.task.progress) : 0
+                }
                 GlowButton {
                     objectName: "runSelectedTool"
                     text: root.actionLabel(root.selected)
                     primary: true; Layout.fillWidth: true
-                    enabled: root.selectedReady && root.inputCountValid && output.text.trim().length > 0
+                    enabled: root.selectedReady && root.inputCountValid && !root.incompatibleSelection &&
+                             (!root.inlineMarkdown || !!root.workspaceMarkdownDraft.trim()) && output.text.trim().length > 0
                     onClicked: root.submitSelected()
                 }
             }

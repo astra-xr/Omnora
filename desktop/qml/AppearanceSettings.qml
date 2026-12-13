@@ -118,6 +118,7 @@ Item {
                         onActivated: pane.themeSelected(["system", "light", "dark"][currentIndex])
                     }
                     CheckBox { text: "显示鼠标悬停光感"; checked: pane.hoverLight; onToggled: pane.hoverSelected(checked) }
+                    SettingText { text: "导航和分类使用统一的玻璃材质，工具预览和密集内容优先保持清晰。" }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

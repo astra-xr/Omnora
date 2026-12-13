@@ -168,16 +168,29 @@ void PreviewService::previewReader(const QVariantMap &request)
         return;
     auto values = request;
     const auto action = values.value("action").toString();
+    const auto requestId = values.value("requestId").toString();
     if (action == "open") {
         clearWorkbench("reader");
         m_reader = std::make_unique<QTemporaryDir>();
     }
     if (!m_reader || !m_reader->isValid()) {
-        emit pdfReaderReady(action, {}, QStringLiteral("无法创建 PDF 阅读目录"));
+        emit pdfReaderReady(action, {}, QStringLiteral("无法创建 PDF 阅读目录"), requestId);
+        return;
+    }
+    if (action != "open" && (m_readerSourceSignature.isEmpty() ||
+        values.value("path").toString() != m_readerSourcePath ||
+        values.value("signature").toString() != m_readerSourceSignature)) {
+        emit pdfReaderReady(action, {}, QStringLiteral("PDF 与当前阅读文档不符，请重新打开。"), requestId);
         return;
     }
     if (action == "export")
         m_readerSize = 0;
+    if (action == "export-notes")
+        m_readerNotesSize = 0;
+    if (action == "export-match-pages")
+        m_readerMatchPagesSize = 0;
+    if (action == "export-review-bundle")
+        m_readerBundleSize = 0;
     values.insert("output", m_reader->path());
     m_inspection.start("preview-pdf-reader", action == "pages" ? 60000 : 180000,
                        QJsonObject::fromVariantMap(values));
@@ -203,14 +216,19 @@ void PreviewService::clearWorkbench(const QString &kind)
         m_imageRevision = -1;
     } else if (kind == "reader") {
         if (m_inspection.command() == "preview-pdf-reader") {
-            m_discardPending = true;
+            m_discardReaderPending = true;
             m_inspection.cancel();
             return;
         }
         retire(std::move(m_reader));
         m_readerCache.clear();
+        m_readerSourcePath.clear();
+        m_readerSourceSignature.clear();
         m_readerInput.clear();
         m_readerSize = 0;
+        m_readerNotesSize = 0;
+        m_readerMatchPagesSize = 0;
+        m_readerBundleSize = 0;
     }
 }
 
@@ -218,6 +236,15 @@ PreviewService::SavedPreview PreviewService::savePdfCompression(const QString &o
 {
     return savePreview(m_compression.get(), "compressed.pdf", "workbench.pdf", m_compressionSize,
                        output, m_compressionDetails, m_compressionInputs);
+}
+
+QString PreviewService::imageExportForWallpaper(int revision) const
+{
+    if (!m_image || m_inspection.busy() || revision < 0 || revision != m_imageRevision)
+        return {};
+    const auto file = previewFile(*m_image, m_imageResult.value("export").toString()).toLocalFile();
+    const auto expected = m_imageResult.value("size").toLongLong();
+    return expected > 0 && !file.isEmpty() && QFileInfo(file).size() == expected ? file : QString{};
 }
 
 PreviewService::SavedPreview PreviewService::saveWorkbench(const QString &kind, const QString &output,
@@ -230,6 +257,12 @@ PreviewService::SavedPreview PreviewService::saveWorkbench(const QString &kind, 
                            {{"original_bytes", m_imageResult.value("original")},
                             {"target_bytes", m_imageResult.value("target")}}, {m_imageInput});
     }
+    if (kind == "reader-review-bundle")
+        return savePreview(m_reader.get(), "reading-review.zip", "reading-review.zip", m_readerBundleSize, output, {}, {});
+    if (kind == "reader-match-pages")
+        return savePreview(m_reader.get(), "matched-pages.pdf", "matched-pages.pdf", m_readerMatchPagesSize, output, {}, {});
+    if (kind == "reader-notes")
+        return savePreview(m_reader.get(), "reading-notes.md", "reading-notes.md", m_readerNotesSize, output, {}, {});
     if (kind == "reader")
         return savePreview(m_reader.get(), "annotated.pdf", "annotated.pdf", m_readerSize, output, {}, {m_readerInput});
     return {QStringLiteral("请等待当前编辑的预览完成"), {}, {}};
@@ -325,14 +358,111 @@ void PreviewService::finishImage(const QJsonObject &request, const QJsonValue &r
 
 void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &result, QString error)
 {
-    if (std::exchange(m_discardPending, false)) {
+    // InspectionRunner returns its original request; identity is never
+    // taken from the worker reply. Reject obsolete output before touching
+    // the current document's cache or export state.
+    if (!m_reader || request.value("output").toString() != m_reader->path())
+        return;
+    if (std::exchange(m_discardReaderPending, false)) {
         clearWorkbench("reader");
         return;
     }
     const auto action = request.value("action").toString();
+    const auto requestId = request.value("requestId").toString();
     auto row = result.toObject().toVariantMap();
-    if (error.isEmpty() && row.value("signature").toString().isEmpty())
+    const auto signature = row.value("signature").toString();
+    if (error.isEmpty() && signature.isEmpty())
         error = QStringLiteral("PDF 工作进程返回的结果无效");
+    if (error.isEmpty() && action == "open") {
+        m_readerSourcePath = request.value("path").toString();
+        m_readerSourceSignature = signature;
+    }
+    if (error.isEmpty() && action == "search") {
+        const auto reply = result.toObject();
+        const auto start = reply.value("start_page").toInt(-1);
+        const auto end = reply.value("end_page").toInt(-1);
+        const auto expectedStart = request.value("start_page").toInt(0);
+        const auto expectedEnd = request.value("end_page").toInt(end);
+        const auto matches = reply.value("matches").toArray();
+        if (request.value("signature") != reply.value("signature") ||
+            start < 0 || start != expectedStart || end != expectedEnd || end < start || end >= 1500 ||
+            !reply.value("matches").isArray() || !reply.value("limited").isBool() || matches.size() > 250) {
+            error = QStringLiteral("PDF 搜索范围与请求不符");
+        } else {
+            for (const auto &match : matches) {
+                const auto hit = match.toObject();
+                const auto page = hit.value("page").toInt(-1);
+                const auto snippet = hit.value("snippet");
+                if (!snippet.isString() || snippet.toString().size() > 240) {
+                    error = QStringLiteral("PDF 搜索上下文无效");
+                    break;
+                }
+                if (page < start || page > end) {
+                    error = QStringLiteral("PDF 搜索结果超出指定页码范围");
+                    break;
+                }
+            }
+        }
+    }
+    if (error.isEmpty() && action == "text") {
+        const auto reply = result.toObject();
+        const int expected = request.value("page").toInt(-1);
+        if (expected < 0 || reply.value("page").toInt(-1) != expected ||
+            request.value("signature") != reply.value("signature") ||
+            !reply.value("text").isString() || reply.value("text").toString().size() > 100000 ||
+            !reply.value("truncated").isBool())
+            error = QStringLiteral("PDF 页面文字与请求不符");
+    }
+    if (error.isEmpty() && action == "preflight") {
+        const auto reply = result.toObject();
+        const auto edits = request.value("existing_edits").toArray();
+        int removed = 0;
+        for (const auto &entry : edits) {
+            if (entry.toObject().value("operation").toString() == "remove")
+                ++removed;
+        }
+        if (request.value("signature") != reply.value("signature") ||
+            reply.value("annotations_added").toInt(-1) != request.value("annotations").toArray().size() ||
+            reply.value("bookmarks_added").toInt(-1) != request.value("bookmarks").toArray().size() ||
+            reply.value("existing_edited").toInt(-1) != edits.size() - removed ||
+            reply.value("existing_removed").toInt(-1) != removed)
+            error = QStringLiteral("PDF 导出检查与请求不符");
+    }
+    if (error.isEmpty() && (action == "export-match-pages" || action == "export-review-bundle")) {
+        const bool bundle = action == "export-review-bundle";
+        const QString exportName = bundle ? "reading-review.zip" : "matched-pages.pdf";
+        const auto reply = result.toObject();
+        const auto expectedPages = request.value("pages").toArray();
+        const auto candidate = previewFile(*m_reader, exportName);
+        const auto size = row.value("size").toLongLong();
+        if (reply.value("export").toString() != exportName ||
+            request.value("signature") != reply.value("signature") ||
+            expectedPages.isEmpty() || expectedPages.size() > 250 ||
+            reply.value("page_count").toInt(-1) != expectedPages.size() ||
+            reply.value("pages") != request.value("pages") ||
+            candidate.isEmpty() || size <= 0 || QFileInfo(candidate.toLocalFile()).size() != size) {
+            error = QStringLiteral("PDF 选页导出与请求不符");
+        } else {
+            (bundle ? m_readerBundleSize : m_readerMatchPagesSize) = size;
+        }
+        row.remove("export");
+    }
+    if (error.isEmpty() && action == "export-notes") {
+        const auto reply = result.toObject();
+        const auto candidate = previewFile(*m_reader, "reading-notes.md");
+        const auto size = row.value("size").toLongLong();
+        if (reply.value("export").toString() != "reading-notes.md" ||
+            request.value("signature") != reply.value("signature") ||
+            reply.value("annotations_added").toInt(-1) != request.value("annotations").toArray().size() ||
+            reply.value("bookmarks_added").toInt(-1) != request.value("bookmarks").toArray().size() ||
+            candidate.isEmpty() || size <= 0 || size > 4 * 1024 * 1024 ||
+            QFileInfo(candidate.toLocalFile()).size() != size) {
+            error = QStringLiteral("PDF 笔记导出结果无效");
+        } else {
+            m_readerNotesSize = size;
+        }
+        row.remove("export");
+    }
     if (error.isEmpty() && action == "export") {
         const auto candidate = previewFile(*m_reader, "annotated.pdf");
         const auto size = row.value("size").toLongLong();
@@ -344,19 +474,39 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
         }
         row.remove("export");
     }
-    if (error.isEmpty() && action == "pages") {
+    if (action == "pages") {
+        QList<int> requested;
+        for (const auto &value : request.value("pages").toArray()) {
+            const int index = value.toInt(-1);
+            if (index >= 0 && !requested.contains(index))
+                requested.append(index);
+        }
+        auto pending = requested;
         QVariantList pages, evicted;
-        for (const auto &value : row.value("pages").toList()) {
-            const auto page = value.toMap();
-            const int index = page.value("page", -1).toInt();
+        for (const auto &value : result.toObject().value("pages").toArray()) {
+            const auto page = value.toObject();
+            const int index = page.value("page").toInt(-1);
             const auto image = previewFile(*m_reader, QString("page-%1.png").arg(index));
-            if (index < 0 || image.isEmpty()) {
+            if (!pending.removeOne(index) || image.isEmpty()) {
                 error = QStringLiteral("PDF 页面预览无效");
                 break;
             }
+            pages.append(QVariantMap{{"page", index}, {"image", image}, {"annotations", page.value("annotations").toVariant()}});
+        }
+        if (error.isEmpty() && (requested.isEmpty() || !pending.isEmpty() ||
+                                request.value("signature") != result.toObject().value("signature")))
+            error = QStringLiteral("PDF 页面预览与请求不符");
+        if (!error.isEmpty()) {
+            for (int index : requested) {
+                if (!m_readerCache.contains(index))
+                    QFile::remove(m_reader->filePath(QString("page-%1.png").arg(index)));
+            }
+            emit pdfReaderReady(action, {}, error, requestId);
+            return;
+        }
+        for (int index : requested) {
             m_readerCache.removeAll(index);
             m_readerCache.append(index);
-            pages.append(QVariantMap{{"page", index}, {"image", image}, {"annotations", page.value("annotations")}});
         }
         while (m_readerCache.size() > 24) {
             const auto index = m_readerCache.takeFirst();
@@ -368,7 +518,7 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
     }
     if (!error.isEmpty())
         row.clear();
-    emit pdfReaderReady(action, row, error);
+    emit pdfReaderReady(action, row, error, requestId);
 }
 
 void PreviewService::finishPdf(const QJsonObject &request, const QJsonValue &result, QString error)
