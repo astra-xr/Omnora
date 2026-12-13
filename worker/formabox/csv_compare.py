@@ -5,6 +5,7 @@ from io import StringIO
 import os
 
 from .core import choice, extended_path, param, report, tool, truth
+from .file_snapshot import file_stamp
 
 ENCODINGS = {'UTF-8': 'utf-8-sig', 'GB18030': 'gb18030'}
 DELIMITERS = {'逗号': ',', '分号': ';', '制表符': '\t'}
@@ -16,10 +17,6 @@ MAX_NAME_LENGTH = 256
 MAX_KEY_LENGTH = 512
 SAMPLE_LIMIT = 30
 COLUMN_SAMPLE_LIMIT = 32
-
-
-def file_stamp(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def read_snapshot(ctx, path, side, key_column, encoding, delimiter, baseline=None, *, allow_schema_changes=False):

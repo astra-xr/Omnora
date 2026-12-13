@@ -8,6 +8,7 @@ from stat import S_ISREG
 from PIL import Image
 
 from .core import integer, param, tool
+from .file_snapshot import file_stamp as _stamp
 
 MAX_TILES = 128
 MAX_AXIS = 16
@@ -17,10 +18,6 @@ MAX_FILE_BYTES = 96 * 1024 * 1024
 MAX_BATCH_BYTES = 1024 * 1024 * 1024
 SIGNATURE = b'\x89PNG\r\n\x1a\n'
 TILE_NAME = re.compile(r'tile-r([0-9]{2})-c([0-9]{2})\.png', re.ASCII | re.IGNORECASE)
-
-
-def _stamp(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _ordered_grid(inputs, columns):

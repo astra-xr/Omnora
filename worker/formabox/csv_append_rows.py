@@ -7,6 +7,7 @@ import os
 
 from .core import choice, extended_path, param, report, tool, truth
 from .datatools import csv_field
+from .file_snapshot import file_stamp
 
 ENCODINGS = {'utf-8': 'utf-8-sig', 'gb18030': 'gb18030'}
 DELIMITERS = {'逗号': ',', '分号': ';', '制表符': '\t'}
@@ -18,10 +19,6 @@ MAX_ROWS = 100_000
 MAX_COLUMNS = 512
 MAX_HEADER_CHARS = 256
 MAX_CELLS = 1_000_000
-
-
-def file_stamp(st):
-    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
 def read_csv(ctx, path, ordinal, encoding, delimiter, *, remaining_bytes, remaining_rows, remaining_cells):

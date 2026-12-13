@@ -6,6 +6,7 @@ import os
 import re
 
 from .core import choice, extended_path, param, tool
+from .file_snapshot import file_stamp
 
 MAX_BYTES = 16 * 1024**2
 MAX_OUTPUT = 32 * 1024**2
@@ -43,10 +44,6 @@ def parse_ranges(value):
         else:
             selected.append((first, last))
     return selected
-
-
-def file_stamp(st):
-    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
 class LineSelection:

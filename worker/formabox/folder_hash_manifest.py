@@ -7,6 +7,7 @@ import stat
 import unicodedata
 
 from .core import checked_path, display_path, extended_path, safe_name, tool
+from .file_snapshot import file_stamp
 from .tree_inventory import is_link
 
 MAX_ENTRIES = 10_000
@@ -19,8 +20,7 @@ CHANGED = '扫描或读取期间源目录内容发生变化，请重新生成校
 
 
 def snapshot(info):
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
-            info.st_mtime_ns, info.st_ctime_ns)
+    return info.st_mode, file_stamp(info)
 
 
 def require_same(path, expected):
