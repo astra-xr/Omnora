@@ -91,14 +91,14 @@ sys.exit("Windows junction was accepted")' $junction
         [IO.Directory]::Delete($junction)
     }
     $sendArguments = '--verify-send-to "{0}" "{1}"' -f $sentFiles[0], $sentFiles[1]
-    # The shortcut runs the full desktop regression suite after importing the files.
+    # Check Explorer's argument delivery separately from the full installed runtime suite.
     $sendTimeoutSeconds = 180
     $sendTimer = [Diagnostics.Stopwatch]::StartNew()
     $sendProcess = Start-Process -FilePath $sendToShortcut -ArgumentList $sendArguments -WindowStyle Hidden -PassThru
     if (!$sendProcess) { throw 'Windows did not start a process from the Send To shortcut' }
     if (!$sendProcess.WaitForExit($sendTimeoutSeconds * 1000)) {
         $sendProcess.Kill()
-        throw "Send To shortcut did not complete runtime verification in $sendTimeoutSeconds seconds"
+        throw "Send To shortcut did not finish importing both files in $sendTimeoutSeconds seconds"
     }
     if ($sendProcess.ExitCode) {
         $log = Join-Path $testRoot 'desktop-diagnostics.txt'
@@ -108,9 +108,22 @@ sys.exit("Windows junction was accepted")' $junction
         if (Test-Path -LiteralPath $log) {
             Get-Content -LiteralPath $log -Encoding utf8
         }
-        throw "Send To shortcut failed runtime verification with code $($sendProcess.ExitCode)"
+        throw "Send To shortcut failed file import with code $($sendProcess.ExitCode)"
     }
-    Write-Host ('Send To and desktop runtime verified in {0:F1} seconds.' -f $sendTimer.Elapsed.TotalSeconds)
+    Write-Host ('Send To file import verified in {0:F1} seconds.' -f $sendTimer.Elapsed.TotalSeconds)
+    $application = Join-Path $target 'Omnora.exe'
+    $runtimeLog = Join-Path $testRoot 'desktop-runtime.txt'
+    $runtimeProcess = Start-Process -FilePath $application -ArgumentList '--verify-runtime' -WindowStyle Hidden -PassThru -RedirectStandardError $runtimeLog
+    $runtimeTimeoutSeconds = 420
+    if (!$runtimeProcess.WaitForExit($runtimeTimeoutSeconds * 1000)) {
+        $runtimeProcess.Kill()
+        Get-Content -LiteralPath $runtimeLog -Encoding utf8 -Tail 60
+        throw "Installed desktop runtime verification timed out after $runtimeTimeoutSeconds seconds"
+    }
+    Get-Content -LiteralPath $runtimeLog -Encoding utf8
+    if ($runtimeProcess.ExitCode) {
+        throw "Installed desktop runtime verification failed with code $($runtimeProcess.ExitCode)"
+    }
     $quickInputs = @('快捷测试 甲.png', '快捷测试 乙.png') | ForEach-Object { Join-Path $testRoot $_ }
     & $python -c 'import sys; from PIL import Image; [Image.new("RGB", (160, 100), "teal").save(p) for p in sys.argv[1:]]' @quickInputs
     if ($LASTEXITCODE) { throw 'Unable to generate quick-action inputs' }

@@ -304,6 +304,12 @@ int main(int argc, char **argv)
                  engine.newQObject(root).property("inputs").toVariant().toList() == launchedFiles);
             if (!launchPassed)
                 qWarning("Send To file import verification failed.");
+            if (verifyImport && !verifyRuntime) {
+                if (launchPassed)
+                    qInfo("Send To import verified: both command-line files reached the workspace.");
+                app.exit(launchPassed ? 0 : 3);
+                return;
+            }
             const bool passed = launchPassed && SelfTest::verifyDesktop(engine, root, controller);
             if (!passed)
                 qWarning("Desktop regression checks failed.");
