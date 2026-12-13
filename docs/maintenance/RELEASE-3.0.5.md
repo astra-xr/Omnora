@@ -11,4 +11,4 @@ Windows Python 3.12 CI 发现同一文件的路径与句柄时间戳可能不同
 
 ## 发行包
 
-Windows 完整安装包由 GitHub Actions 构建，经新装和历史版本升级验证后发布。发布页提供安装包、SHA-256 和第三方组件对应附件。线上构建与部署结果以 GitHub Actions 为准。
+Windows 完整安装包由 GitHub Actions 构建，经新装和历史版本升级验证后发布。本轮为 31 个新增工具补齐安装态冒烟测试样本，从本机 dist 的 Worker 实际提交任务并校验输出，31 项均通过。发布页提供安装包、SHA-256 和第三方组件对应附件。线上构建与部署结果以 GitHub Actions 为准。

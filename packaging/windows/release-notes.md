@@ -13,4 +13,4 @@
 
 ### Windows 验收
 
-本机构建通过，视觉、工作台与运行时自检通过。Worker 回归去重后 629 项通过、7 项跳过。[3.0.5 验收记录](https://github.com/astra-xr/Omnora/blob/v3.0.5/docs/maintenance/RELEASE-3.0.5.md)
+本机构建通过，视觉、工作台与运行时自检通过。Worker 回归去重后 629 项通过、7 项跳过。安装态冒烟测试包含 31 个新增工具的真实文件和输出内容校验。[3.0.5 验收记录](https://github.com/astra-xr/Omnora/blob/v3.0.5/docs/maintenance/RELEASE-3.0.5.md)

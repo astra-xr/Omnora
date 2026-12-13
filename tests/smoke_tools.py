@@ -140,6 +140,103 @@ def verify_concat(path):
         return first > 0 > second
 
 
+def check_new_tools(check, samples, image, pdf, captions, plain, other, raw_json):
+    def csv_rows(path):
+        with path.open(encoding='utf-8-sig', newline='') as stream:
+            return list(csv.reader(stream))
+
+    def same_pixels(path, original):
+        with Image.open(path) as actual, Image.open(original) as expected:
+            return actual.size == expected.size and actual.convert('RGBA').tobytes() == expected.convert('RGBA').tobytes()
+
+    check('image.contact_sheet', [image],
+          lambda p: image_info(p[0])[0] == 'PNG' and len(read_json(p[-1])['pages'][0]['items']) == 1)
+    check('image.resolution_audit', [image], lambda p: read_json(p[0])['totals']['pass'] == 1)
+    check('image.palette', [image], lambda p: '#FF0000' in p[-1].read_text(encoding='utf-8'))
+    bordered = samples / '留边图片.png'
+    picture = Image.new('RGBA', (25, 21), (0, 0, 0, 0))
+    picture.paste('red', (3, 4, 22, 17))
+    picture.save(bordered)
+    check('image.trim_border', [bordered], lambda p: image_info(p[0])[1] == (19, 13))
+    check('image.pad_canvas', [bordered], lambda p: image_info(p[0])[1] == (31, 28),
+          {'width': 31, 'height': 28})
+    split = check('image.tile_split', [bordered], lambda p: len(p) == 7,
+                  {'rows': 2, 'columns': 3, 'include_index': True})
+    tiles = [path for path in reversed(split) if path.suffix == '.png']
+    check('image.tile_join', tiles or [None], lambda p: same_pixels(p[0], bordered))
+
+    check('pdf.split_parity', [pdf], lambda p: [pdf_pages(path) for path in p] == [1, 1])
+    check('pdf.page_labels_index', [pdf], lambda p: read_json(p[0])['page_count'] == 2)
+    check('pdf.reverse_pages', [pdf],
+          lambda p: [int(page.mediabox.width) for page in PdfReader(p[0]).pages] == [400, 200])
+    check('pdf.insert_separators', [pdf],
+          lambda p: [int(page.mediabox.width) for page in PdfReader(p[0]).pages] == [200, 200, 400],
+          {'mode': 'selected', 'after_pages': '1'})
+    second_pdf = samples / '反面.pdf'
+    writer = PdfWriter()
+    writer.add_blank_page(250, 320)
+    writer.add_blank_page(350, 320)
+    writer.write(second_pdf)
+    check('pdf.duplex_interleave', [pdf, second_pdf],
+          lambda p: [int(page.mediabox.width) for page in PdfReader(p[0]).pages] == [200, 250, 400, 350])
+    duplicates_pdf = samples / '重复页.pdf'
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_blank_page(200, 300)
+    writer.write(duplicates_pdf)
+    check('pdf.duplicate_page_report', [duplicates_pdf],
+          lambda p: read_json(p[0])['groups'] == [{'pages': [1, 2], 'white_thumbnail': True}])
+
+    check('subtitle.split_at', [captions], lambda p: len(p) == 2 and '00:00:00,000' in p[1].read_text(encoding='utf-8'),
+          {'cuts': '2'})
+    check('subtitle.clip_range', [captions],
+          lambda p: '00:00:00,000 --> 00:00:00,750' in p[0].read_text(encoding='utf-8'),
+          {'start': '1.25', 'end': '2', 'rebase_to_zero': True})
+    repeated = samples / '重复字幕.srt'
+    repeated.write_bytes(b'1\n00:00:00,000 --> 00:00:01,000\nhello\n\n2\n00:00:01,000 --> 00:00:02,000\nhello\n')
+    check('subtitle.merge_duplicates', [repeated],
+          lambda p: p[0].read_text(encoding='utf-8').count('hello') == 1
+          and '00:00:00,000 --> 00:00:02,000' in p[0].read_text(encoding='utf-8'))
+    check('subtitle.join_segments', [captions, repeated],
+          lambda p: '00:00:12,500 --> 00:00:13,500' in p[0].read_text(encoding='utf-8'), {'offsets': '0,12.5'})
+
+    first_csv, second_csv = samples / '旧.csv', samples / '新.csv'
+    first_csv.write_bytes(b'id,value\n1,old\n')
+    second_csv.write_bytes(b'id,value\n1,new\n2,extra\n')
+    check('data.csv_append_rows', [first_csv, second_csv],
+          lambda p: csv_rows(p[0]) == [['id', 'value'], ['1', 'old'], ['1', 'new'], ['2', 'extra']])
+    check('data.csv_split_rows', [second_csv],
+          lambda p: [csv_rows(path)[1] for path in p] == [['1', 'new'], ['2', 'extra']], {'rows_per_part': 1})
+    check('data.csv_column_profile', [second_csv], lambda p: read_json(p[0])['data_rows'] == 2)
+    check('data.csv_compare', [first_csv, second_csv],
+          lambda p: read_json(p[0])['summary']['changed'] == 1 and read_json(p[0])['summary']['added'] == 1,
+          {'key_column': 'id'})
+    duplicate_csv = samples / '重复.csv'
+    duplicate_csv.write_bytes(b'id,value\n1,old\n1,new\n')
+    check('data.csv_duplicate_keys', [duplicate_csv],
+          lambda p: read_json(p[0])['duplicate_group_count'] == 1, {'key_columns': '["id"]'})
+    changed_json = samples / '新快照.json'
+    changed_json.write_text('{"a": 2, "b": "中文"}', encoding='utf-8')
+    check('data.json_compare', [raw_json, changed_json], lambda p: read_json(p[0])['summary']['changed'] == 1)
+    check('data.json_extract_pointer', [raw_json], lambda p: read_json(p[0]) == '中文', {'pointer': '/b'})
+
+    tree = samples / '校验目录'
+    nested = tree / '子目录'
+    nested.mkdir(parents=True)
+    payload = nested / '原文.txt'
+    payload.write_bytes(b'verify me')
+    check('folder.tree_inventory', [tree], lambda p: '原文.txt' in p[0].read_text(encoding='utf-8-sig'))
+    check('folder.extension_summary', [tree],
+          lambda p: read_json(p[0])['groups'] == [{'extension': '.txt', 'files': 1, 'logical_bytes': 9}])
+    check('folder.file_hash_manifest', [tree],
+          lambda p: read_json(p[0])['files'][0]['sha256'] == hashlib.sha256(payload.read_bytes()).hexdigest())
+    check('text.join_with_index', [plain, other], lambda p: read_json(p[1])['total_lines'] == 5)
+    check('text.number_lines', [plain], lambda p: '1\t中文' in p[0].read_text(encoding='utf-8-sig'))
+    check('text.extract_lines', [plain], lambda p: p[0].read_text(encoding='utf-8-sig') == 'abc\n',
+          {'ranges': '4'})
+    check('text.find_context', [plain], lambda p: read_json(p[0])['matching_lines'] == 2, {'query': '中文'})
+
+
 def run_suite(root):
     samples = root / '处理样本 测试'
     samples.mkdir()
@@ -556,6 +653,7 @@ def run_suite(root):
     check('subtitle.pgs_ocr', [pgs_movie], lambda p: 'HELLO' in p[0].read_text(encoding='utf-8')
           and '00:00:01,000 --> 00:00:03,000' in p[0].read_text(encoding='utf-8'))
 
+    check_new_tools(check, samples, image, pdf, captions, plain, other, raw_json)
     assert set(entries) == TOOLS.keys(), f'未覆盖的工具: {TOOLS.keys() - entries.keys()}'
     assert plain.read_text(encoding='utf-8') == '中文\n中文\n\nabc\n' and image_info(image) == ('PNG', (320, 240))
     return entries
