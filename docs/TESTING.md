@@ -2,6 +2,8 @@
 
 ## 3.0.5 Windows
 
+v3.0.5 指向 `5e46b0d`。发布构建 Worker 632 项通过、6 项跳过，CTest 11 项通过。安装态 170 个工具实跑通过，HEIC 和 ONNX 分轨因缺少可选组件跳过，0 项失败。从 0.9.0 到 3.0.4 的 12 组历史版本升级与回滚均通过。公开安装包的 SHA-256 为 `713a55806cd40ac7bea96108a9af9b200bde50e2af81710f7a0e68b04d141991`。[GitHub Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.5) · [Windows 发布验收](https://github.com/astra-xr/Omnora/actions/runs/49080004565) · [GitHub Pages](https://astra-xr.github.io/Omnora/download/)
+
 正式玻璃界面、工作台、运行时和 3 项实际任务通过本机验收。Worker 去重汇总 629 通过、7 跳过。[3.0.5 验收记录](maintenance/RELEASE-3.0.5.md)
 
 ## 3.0.4 · GitHub 正式发布验收

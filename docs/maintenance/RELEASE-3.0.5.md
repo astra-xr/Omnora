@@ -11,4 +11,6 @@ Windows Python 3.12 CI 发现同一文件的路径与句柄时间戳可能不同
 
 ## 发行包
 
+v3.0.5 指向 `5e46b0d`。发布构建 Worker 632 项通过、6 项跳过，CTest 11 项通过。安装态 170 个工具实跑通过，HEIC 和 ONNX 分轨因缺少可选组件跳过，0 项失败。从 0.9.0 到 3.0.4 的 12 组历史版本升级与回滚均通过。公开安装包的 SHA-256 为 `713a55806cd40ac7bea96108a9af9b200bde50e2af81710f7a0e68b04d141991`。[GitHub Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.5) · [Windows 发布验收](https://github.com/astra-xr/Omnora/actions/runs/49080004565) · [GitHub Pages](https://astra-xr.github.io/Omnora/download/)
+
 Windows 完整安装包由 GitHub Actions 构建，经新装和历史版本升级验证后发布。本轮为 31 个新增工具补齐安装态冒烟测试样本，从本机 dist 的 Worker 实际提交任务并校验输出，31 项均通过。发布页提供安装包、SHA-256 和第三方组件对应附件。线上构建与部署结果以 GitHub Actions 为准。
