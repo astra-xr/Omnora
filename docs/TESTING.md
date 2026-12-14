@@ -1,5 +1,9 @@
 # 实际测试记录
 
+## 3.0.6 线上安装与升级 · 2026-12-15
+
+Windows 发布构建的 Worker 回归 632 项通过、6 项跳过，CTest 11 项通过。安装态通过运行时验证和 170 项工具实跑，0 失败。HEIC 导出和 ONNX 分轨因缺少可选组件跳过。0.9.0 至 3.0.5 的 13 组升级与回滚均通过。 [Windows 发布验证](https://github.com/astra-xr/Omnora/actions/runs/49329232819) · [校验值及本机记录](maintenance/RELEASE-3.0.6.md)
+
 ## 3.0.6 Windows · 2026-12-14
 
 Windows x64，MSVC、Qt 6.8.3、Ninja Release。CTest 11 项，Qt Quick 两档缩放各 17 项，Node 24 项，均通过。D3D11 视觉与工作台自检通过。运行时自检在 PDF 摘录阶段因剪贴板不可用返回 3，换环境重试仍未通过。[命令和分项结果](maintenance/RELEASE-3.0.6.md)

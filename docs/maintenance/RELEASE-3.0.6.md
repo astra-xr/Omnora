@@ -16,6 +16,14 @@
 
 本机运行时检查在 PDF 摘录阶段报告 `Unable to obtain clipboard`，复测仍失败。没有把此结果记为通过。未在本机重跑 Worker 全量测试或覆盖现用安装。
 
-## 发布验证
+## GitHub 发布验证 · 2026-12-15
 
-Windows 安装包由[发布工作流](https://github.com/astra-xr/Omnora/actions/workflows/release-windows.yml)构建。安装验证与历史升级、回滚通过后才创建公开版本。[全部版本](https://github.com/astra-xr/Omnora/releases) · [官网下载](https://astra-xr.github.io/Omnora/download/)
+[v3.0.6](https://github.com/astra-xr/Omnora/releases/tag/v3.0.6) · [3b87135](https://github.com/astra-xr/Omnora/commit/3b871359c8f4bd3d1c86e95494ba09b4886d189e) · [Windows 发布验证](https://github.com/astra-xr/Omnora/actions/runs/49329232819) · [构建与测试](https://github.com/astra-xr/Omnora/actions/runs/49329232737) · [官网部署](https://github.com/astra-xr/Omnora/actions/runs/49329232804)
+
+Windows 发布构建的 Worker 回归 632 项通过、6 项跳过，CTest 11 项通过。安装态通过运行时验证和 170 项工具实跑，0 失败。HEIC 导出和 ONNX 分轨因缺少可选组件跳过。0.9.0 至 3.0.5 的 13 组升级与回滚均通过。
+
+安装包为 `Omnora-3.0.6-Windows-x64-Full-Setup.exe`。GitHub 附件摘要与 [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.0.6/Omnora-3.0.6-Windows-x64-Full-Setup.exe.sha256) 一致。
+
+`48f2297d7381ddb898ac3226d3e821d8b77623cc816427efa0812bfd40b3431a`
+
+[官网下载](https://astra-xr.github.io/Omnora/download/) · [保留的 v3.0.5](https://github.com/astra-xr/Omnora/releases/tag/v3.0.5)

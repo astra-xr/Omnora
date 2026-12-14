@@ -1,8 +1,8 @@
 # 当前进度
 
-## 3.0.6 发布验证 · 2026-12-14
+## 3.0.6 已发布 · 2026-12-15
 
-窗口壁纸、统一玻璃按钮与侧栏、分类凸镜跟随、折叠占位及图标滚动修复已纳入本版。Windows 本机已构建并启动。运行时自检的剪贴板访问失败单独记录，安装包验收以发布工作流为准。[3.0.6 验收记录](RELEASE-3.0.6.md)
+窗口壁纸、统一玻璃按钮与侧栏、分类凸镜跟随、折叠占位及图标滚动修复已纳入本版。Windows 本机已构建并启动。运行时自检的剪贴板访问失败单独记录，GitHub 安装态验证与 13 组升级回滚均通过。[v3.0.6](https://github.com/astra-xr/Omnora/releases/tag/v3.0.6) · [3b87135](https://github.com/astra-xr/Omnora/commit/3b871359c8f4bd3d1c86e95494ba09b4886d189e) · [Windows 发布验证](https://github.com/astra-xr/Omnora/actions/runs/49329232819) · [构建与测试](https://github.com/astra-xr/Omnora/actions/runs/49329232737) · [官网部署](https://github.com/astra-xr/Omnora/actions/runs/49329232804) · [3.0.6 验收记录](RELEASE-3.0.6.md)
 
 
 ## 3.0.5 已发布 · 2026-12-13
