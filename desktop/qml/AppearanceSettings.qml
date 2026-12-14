@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import "visual" as Visual
 
 Item {
     id: pane
@@ -35,6 +36,13 @@ Item {
     signal managePlugins()
     signal clearHistory()
 
+    readonly property var visuals: Window.window?.visualUi ?? null
+    FileDialog {
+        id: wallpaperPicker
+        title: "选择万象窗口壁纸"
+        nameFilters: ["图片 (*.jpg *.jpeg *.png)"]
+        onAccepted: pane.visuals.chooseWallpaper(selectedFile)
+    }
     FolderDialog {
         id: outputFolder
         title: "选择默认输出目录"
@@ -62,19 +70,36 @@ Item {
             Layout.preferredWidth: 127
             spacing: 7
             Label { text: "设置"; font.pixelSize: 25; font.weight: Font.DemiBold }
-            ListView {
+            Flickable {
                 id: sections
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: pane.categories
-                delegate: GlowButton {
-                    required property var modelData
-                    width: sections.width - 2
-                    quiet: true; compact: true; centered: false
-                    text: modelData.name
-                    selected: pane.section === modelData.id
-                    onClicked: pane.section = modelData.id
+                contentHeight: sectionButtons.height + 6
+                boundsBehavior: Flickable.StopAtBounds
+                Visual.GlassSurface {
+                    objectName: "settingsGlass"
+                    anchors.fill: sectionButtons
+                    anchors.margins: -3
+                    group: sectionButtons
+                }
+                Column {
+                    id: sectionButtons
+                    x: 3; y: 3
+                    width: sections.width - 8
+                    spacing: 3
+                    Repeater {
+                        model: pane.categories
+                        delegate: GlowButton {
+                            required property var modelData
+                            width: sectionButtons.width
+                            grouped: true; compact: true; centered: false
+                            leftPadding: 12
+                            text: modelData.name
+                            selected: pane.section === modelData.id
+                            onClicked: pane.section = modelData.id
+                        }
+                    }
                 }
                 ScrollBar.vertical: ScrollBar {}
             }
@@ -118,7 +143,48 @@ Item {
                         onActivated: pane.themeSelected(["system", "light", "dark"][currentIndex])
                     }
                     CheckBox { text: "显示鼠标悬停光感"; checked: pane.hoverLight; onToggled: pane.hoverSelected(checked) }
-                    SettingText { text: "导航和分类使用统一的玻璃材质，工具预览和密集内容优先保持清晰。" }
+                    Label { text: "窗口壁纸"; font.weight: Font.DemiBold; topPadding: 10 }
+                    RowLayout {
+                        GlowButton {
+                            objectName: "chooseWindowWallpaper"
+                            text: "选择壁纸"; glyph: "image"; primary: true
+                            enabled: !!pane.visuals
+                            onClicked: wallpaperPicker.open()
+                        }
+                        GlowButton {
+                            text: "恢复默认"
+                            enabled: !!pane.visuals?.wallpaperSource || !!pane.visuals?.wallpaperError
+                            onClicked: {
+                                pane.visuals.chooseWallpaper("")
+                                pane.visuals.wallpaperStrength = 32
+                            }
+                        }
+                    }
+                    SettingText {
+                        text: pane.visuals?.wallpaperNotice || (pane.visuals?.wallpaperSource
+                              ? "已使用 " + pane.controller.localPath(pane.visuals.wallpaperSource).split(/[\\\\/]/).pop()
+                              : "支持本地 PNG、JPEG。只更改万象窗口背景，不影响系统桌面。")
+                        color: pane.visuals?.wallpaperNotice ? Theme.error : Theme.secondary
+                        wrapMode: Text.WrapAnywhere
+                        textFormat: Text.PlainText
+                    }
+                    RowLayout {
+                        visible: !!pane.visuals?.wallpaperSource
+                        Layout.fillWidth: true
+                        Label { text: "壁纸浓度" }
+                        Slider {
+                            id: strength
+                            Accessible.name: "壁纸浓度"
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 260
+                            from: 10; to: 45; stepSize: 1
+                            value: pane.visuals?.wallpaperStrength ?? 32
+                            live: false
+                            onPressedChanged: if (!pressed) pane.visuals.wallpaperStrength = Math.round(valueAt(position))
+                            onMoved: if (!pressed) pane.visuals.wallpaperStrength = Math.round(valueAt(position))
+                        }
+                        Label { text: Math.round(strength.valueAt(strength.position)) + "%" }
+                    }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true

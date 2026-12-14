@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 3.0.5 LANGUAGES CXX)
+project(Omnora VERSION 3.0.6 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -111,7 +111,7 @@ set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml
     DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml LibraryReferenceCheck.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowPreview.qml FlowRules.qml
     ExtensionManager.qml NativeExtensionManager.qml NativePluginCatalog.qml ImagePrivacy.qml
     visual/LabMaterial.qml visual/ProductionVisuals.qml visual/ProductionSurface.qml
-    visual/ProductionTabTray.qml)
+    visual/ElasticLens.qml visual/GlassSurface.qml GlassDialogButtons.qml visual/ProductionTabTray.qml)
 set_source_files_properties(desktop/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 foreach(qml IN LISTS omnora_qml)
     set_source_files_properties("desktop/qml/${qml}" PROPERTIES QT_RESOURCE_ALIAS "${qml}")

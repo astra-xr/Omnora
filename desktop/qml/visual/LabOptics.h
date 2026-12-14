@@ -6,7 +6,7 @@
 #include <QVariantAnimation>
 #include <QVariantMap>
 
-// These types are created only inside the experimental preview loader.
+// Window-local background shared by the glass controls.
 class OpticsScene : public QQuickPaintedItem {
     Q_OBJECT
     Q_PROPERTY(QString imageNotice READ imageNotice NOTIFY refreshed)
@@ -14,6 +14,8 @@ class OpticsScene : public QQuickPaintedItem {
 public:
     using QQuickPaintedItem::QQuickPaintedItem;
     Q_INVOKABLE void configure(int mode, bool dark, const QUrl &source);
+    Q_INVOKABLE bool loadWallpaper(const QUrl &source);
+    Q_INVOKABLE void setWallpaperStrength(int percent);
     QString imageNotice() const { return notice; }
     bool ready() const { return !field.isNull(); }
     const QImage &sample(int radius);
@@ -26,7 +28,7 @@ protected:
 private:
     QImage original, field, haze;
     QUrl selected;
-    int style = 1, blur = -1;
+    int style = 1, blur = -1, wallpaperStrength = 32;
     bool night = false;
     QString notice;
 };

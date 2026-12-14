@@ -111,28 +111,43 @@ void drawField(QPainter &p, int mode, bool dark, const QImage &photo) {
 }
 }
 
+bool OpticsScene::loadWallpaper(const QUrl &source) {
+    QImage photo;
+    if (!source.isEmpty()) {
+        const auto path = source.toLocalFile();
+        const QFileInfo fi(path);
+        if (!source.isLocalFile() || !source.host().isEmpty() || !fi.isAbsolute()
+            || path.startsWith("//") || path.startsWith("\\\\") || fi.isSymLink()
+            || !fi.isFile() || fi.size() > 16*1024*1024) return false;
+        QImageReader reader(path);
+        reader.setDecideFormatFromContent(true);
+        const auto format = reader.format();
+        if (format != "jpeg" && format != "png") return false;
+        const auto dims = reader.size();
+        if (dims.isEmpty() || dims.width() > 8192 || dims.height() > 8192
+            || qint64(dims.width())*dims.height() > 12000000) return false;
+        reader.setAutoTransform(true);
+        reader.setScaledSize(dims.boundedTo(dims.scaled(1920, 1280, Qt::KeepAspectRatio)));
+        photo = reader.read();
+        if (photo.isNull()) return false;
+    }
+    selected = source;
+    original = photo;
+    notice.clear();
+    polish();
+    return true;
+}
+void OpticsScene::setWallpaperStrength(int percent) {
+    wallpaperStrength = qBound(10, percent, 45);
+    polish();
+}
 void OpticsScene::configure(int mode, bool dark, const QUrl &source) {
     style = mode; night = dark;
-    const auto requested = mode == 2 ? source : QUrl();
-    if (selected != requested) {
-        selected = requested; original = {}; notice.clear();
-        if (!selected.isEmpty()) {
-            const auto path = selected.toLocalFile();
-            const QFileInfo fi(path);
-            if (selected.isLocalFile() && selected.host().isEmpty() && !path.startsWith("//")
-                && !path.startsWith("\\\\") && !fi.isSymLink() && fi.isFile() && fi.size() <= 16*1024*1024) {
-                QImageReader reader(path);
-                const auto dims = reader.size();
-                if ((reader.format() == "jpeg" || reader.format() == "png") &&
-                    !dims.isEmpty() && dims.width() <= 8192 && dims.height() <= 8192 &&
-                    qint64(dims.width())*dims.height() <= 12000000) {
-                    reader.setAutoTransform(true);
-                    reader.setScaledSize(dims.boundedTo(dims.scaled(1920, 1280, Qt::KeepAspectRatio)));
-                    original = reader.read();
-                }
-            }
-            if (original.isNull()) notice = QStringLiteral("图片不可用，已使用内置山景。限本地 PNG/JPEG，16 MiB、1200 万像素以内。");
-        }
+    const auto requested = mode == 2 || mode == 4 ? source : QUrl();
+    if (selected != requested && !loadWallpaper(requested)) {
+        selected = requested;
+        original = {};
+        notice = QStringLiteral("无法读取原壁纸，已显示默认背景。请重新选择图片。");
     }
     polish();
 }
@@ -148,8 +163,17 @@ void OpticsScene::updatePolish() {
     if (!field.isNull()) {
         QPainter p(&field);
         p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        p.save();
         p.scale(size.width()/1000., size.height()/650.);
         drawField(p,style,night,original);
+        p.restore();
+        if (style == 4 && !original.isNull()) {
+            const QSizeF crop = QSizeF(size).scaled(original.size(), Qt::KeepAspectRatio);
+            QRectF source(QPointF(), crop);
+            source.moveCenter(QRectF(original.rect()).center());
+            p.setOpacity(wallpaperStrength / 100.);
+            p.drawImage(QRectF(field.rect()), original, source);
+        }
     }
     blur = -1; haze = {};
     emit refreshed(); update();

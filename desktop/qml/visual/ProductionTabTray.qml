@@ -14,6 +14,21 @@ Item {
     property int currentIndex: 0
     property string buttonNamePrefix: "productionCategory-"
     readonly property Item activeTab: currentIndex >= 0 && currentIndex < buttons.count ? buttons.itemAt(currentIndex) : null
+    // Use the same stationary geometry as the buttons. Pointer movement only
+    // previews a category. Clicking or keyboard activation still owns selection.
+    readonly property Item lensTab: {
+        if (!trayHover.hovered || !magnify || viewer.dragging) return activeTab
+        const x = trayHover.point.position.x + viewer.contentX - ribbon.x
+        let last = null
+        for (let i = 0; i < buttons.count; ++i) {
+            const button = buttons.itemAt(i)
+            if (!button?.visible || !button.enabled) continue
+            last = button
+            if (x <= button.x + button.width + strip.spacing / 2) return button
+        }
+        return last ?? activeTab
+    }
+    readonly property bool lightOn: trayHover.hovered && ui.hoverLight
     readonly property bool magnify: ui.opticsActive && tray.Window.window === ui.hostWindow
     readonly property color ink: magnify ? surface.foreground : ui.ink
     signal chosen(int index)
@@ -32,7 +47,7 @@ Item {
     // scroll grab: buttons and the horizontal Flickable still own their gestures.
     HoverHandler {
         id: trayHover
-        enabled: tray.magnify && tray.ui.hoverLight
+        enabled: tray.magnify
         blocking: false
     }
 
@@ -46,8 +61,8 @@ Item {
         settings: Object.assign({}, tray.ui.settings, {clearRibbon: true})
         dark: tray.ui.dark
         externalHover: true
-        pointerX: trayHover.hovered ? trayHover.point.position.x : -1
-        pointerY: trayHover.hovered ? trayHover.point.position.y : -1
+        pointerX: tray.lightOn ? trayHover.point.position.x : -1
+        pointerY: tray.lightOn ? trayHover.point.position.y : -1
     }
     Rectangle {
         anchors.fill: parent
@@ -68,71 +83,20 @@ Item {
         flickableDirection: Flickable.HorizontalFlick
         Basic.ScrollBar.horizontal: Basic.ScrollBar { policy: Basic.ScrollBar.AsNeeded; height: 4 }
         Item {
+            id: ribbon
             x: 5
             width: strip.implicitWidth
             height: viewer.height
-            Item {
+            ElasticLens {
                 id: selection
                 objectName: "productionTabSelection"
-                visible: !!tray.activeTab
+                visible: !!tray.lensTab
                 readonly property LabMaterial opticalMaterial: magnifier.item as LabMaterial
-                readonly property real targetX: tray.activeTab ? tray.activeTab.x : 0
-                readonly property real targetWidth: tray.activeTab ? tray.activeTab.width : 0
-                readonly property bool moving: travel.running
-                readonly property bool animate: visible && tray.magnify && tray.ui.duration > 0
-                property bool initialized: false
-                property real startX: 0
-                property real startWidth: 0
-                property real endX: 0
-                property real endWidth: 0
-                property real phase: 1
-                // Travel and settle share a single clock. Overshoot is limited in
-                // logical pixels even when jumping from the first to the last tab.
-                readonly property real amount: tray.magnify ? (tray.ui.settings.transition ?? .65) : 0
-                readonly property real recoil: Math.sign(endX - startX) * amount *
-                                                Math.min(4, Math.abs(endX - startX) * .065)
-                function place() {
-                    const progress = ease(Math.min(1, phase / (amount > 0 ? .73 : 1)))
-                    const kick = phase <= .73 ? progress : 1 - ease((phase - .73) / .27)
-                    x = startX + (endX - startX) * progress + kick * recoil
-                    width = startWidth + (endWidth - startWidth) * progress
-                }
-                onPhaseChanged: place()
-                y: tray.magnify ? 2 : 5
-                height: Math.max(0, parent.height - 2 * y)
-                function ease(t) { return t * t * (3 - 2 * t) }
-                function moveToTarget() {
-                    if (!initialized) return
-                    // Snapshot both interpolated values before interrupting the last
-                    // flight; rapid clicks must continue from the currently drawn lens.
-                    const here = x, span = width
-                    travel.stop()
-                    startX = here; startWidth = span
-                    endX = targetX; endWidth = targetWidth
-                    if (animate && span > 0 && targetWidth > 0 &&
-                            (Math.abs(here - endX) > .1 || Math.abs(span - endWidth) > .1)) {
-                        phase = 0
-                        travel.start()
-                    } else {
-                        phase = 1
-                        x = endX; width = endWidth
-                    }
-                }
-                onTargetXChanged: moveToTarget()
-                onTargetWidthChanged: moveToTarget()
-                onAnimateChanged: if (initialized && !animate) {
-                    travel.stop(); phase = 1; x = endX; width = endWidth
-                }
-                Component.onCompleted: {
-                    x = endX = targetX; width = endWidth = targetWidth
-                    initialized = true
-                }
-                NumberAnimation {
-                    id: travel
-                    target: selection; property: "phase"; from: 0; to: 1
-                    duration: Math.round(tray.ui.duration * (tray.magnify ? 1.6 : 1))
-                    easing.type: Easing.Linear
-                }
+                readonly property real inset: tray.magnify ? 2 : 5
+                animate: visible && tray.magnify && tray.ui.duration > 0
+                bounds: Qt.size(parent.width, parent.height)
+                destination: Qt.rect(tray.lensTab?.x ?? 0, inset, tray.lensTab?.width ?? 0,
+                                     Math.max(0, parent.height - 2 * inset))
                 Rectangle {
                     anchors.fill: parent
                     visible: !tray.magnify
@@ -149,9 +113,9 @@ Item {
                         settings: Object.assign({}, tray.ui.settings, {convexSelection: true})
                         dark: tray.ui.dark
                         externalHover: true
-                        readonly property real localX: trayHover.point.position.x - 5 - selection.x + viewer.contentX
+                        readonly property real localX: trayHover.point.position.x - ribbon.x - selection.x + viewer.contentX
                         readonly property real localY: trayHover.point.position.y - selection.y
-                        readonly property bool inside: trayHover.hovered && localX >= 0 && localX <= width &&
+                        readonly property bool inside: tray.lightOn && localX >= 0 && localX <= width &&
                                                        localY >= 0 && localY <= height
                         pointerX: inside ? localX : -1
                         pointerY: inside ? localY : -1

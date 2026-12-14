@@ -189,10 +189,13 @@ ApplicationWindow {
         property alias catalogue: root.toolViewMode
         property alias motion: root.motionMode
         property alias light: root.hoverLight
+        property alias wallpaper: productionVisuals.wallpaperSource
+        property alias wallpaperStrength: productionVisuals.wallpaperStrength
     }
     Settings { category: "Output"; property alias directory: root.preferredOutput }
     Binding { target: Theme; property: "reduceMotion"; value: root.motionMode === "reduce" || (root.motionMode === "system" && systemReducesMotion) }
     Binding { target: Theme; property: "hoverLight"; value: root.hoverLight }
+    Binding { target: Theme; property: "wallpaperActive"; value: !!productionVisuals.wallpaperSource }
     onDarkChanged: Theme.dark = dark
     onPageChanged: if (page !== "tool" && selected) saveToolDraft()
     Component.onCompleted: Theme.dark = dark
@@ -1231,9 +1234,12 @@ ApplicationWindow {
         }
     }
 
-    footer: Rectangle {
+    footer: Visual.ProductionSurface {
         height: 28
-        color: Theme.sidebar
+        visuals: root.visualUi
+        kind: "chrome"
+        radius: 0
+        fillColor: Theme.sidebar
         Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Theme.border }
         RowLayout {
             anchors.fill: parent
@@ -1282,6 +1288,7 @@ ApplicationWindow {
     component Navigator: GlowButton {
         property string label: ""
         materialRole: selected ? "navigationSelection" : "control"
+        grouped: true
         quiet: true
         compact: true
         centered: root.effectiveCollapsed
@@ -1313,19 +1320,34 @@ ApplicationWindow {
             Rectangle { anchors.right: parent.right; height: parent.height; width: 1; color: Theme.border }
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 9
+                anchors.margins: root.effectiveCollapsed ? 6 : 9
                 spacing: 4
-                Navigator { label: "首页"; glyph: "home"; selected: root.page === "home"; onClicked: root.showCategory("常用") }
-                Navigator {
-                    label: "全部工具"; glyph: "grid"
-                    selected: root.fileWorkspaceVisible && root.category !== "收藏"
-                    onClicked: root.showCategory("全部工具")
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: navButtons.implicitHeight + 6
+                    Visual.GlassSurface {
+                        objectName: "navigationGlass"
+                        anchors.fill: parent
+                        group: navButtons
+                    }
+                    ColumnLayout {
+                        id: navButtons
+                        anchors.fill: parent
+                        anchors.margins: 3
+                        spacing: 4
+                        Navigator { label: "首页"; glyph: "home"; selected: root.page === "home"; onClicked: root.showCategory("常用") }
+                        Navigator {
+                            label: "全部工具"; glyph: "grid"
+                            selected: root.fileWorkspaceVisible && root.category !== "收藏"
+                            onClicked: root.showCategory("全部工具")
+                        }
+                        Navigator { label: "我的收藏"; glyph: "star"; selected: root.fileWorkspaceVisible && root.category === "收藏"; onClicked: root.showCategory("收藏") }
+                        Navigator { label: "自动化"; glyph: "code"; selected: root.page === "automation"; onClicked: root.showAutomation() }
+                        Navigator { label: "历史记录"; glyph: "clock"; selected: root.page === "tasks"; onClicked: root.showTasks() }
+                    }
                 }
-                Navigator { label: "我的收藏"; glyph: "star"; selected: root.fileWorkspaceVisible && root.category === "收藏"; onClicked: root.showCategory("收藏") }
-                Navigator { label: "自动化"; glyph: "code"; selected: root.page === "automation"; onClicked: root.showAutomation() }
-                Navigator { label: "历史记录"; glyph: "clock"; selected: root.page === "tasks"; onClicked: root.showTasks() }
                 Item { Layout.fillHeight: true }
-                Navigator { label: "设置"; glyph: "settings"; selected: root.page === "settings"; onClicked: root.showSettings("general") }
+                Navigator { grouped: false; label: "设置"; glyph: "settings"; selected: root.page === "settings"; onClicked: root.showSettings("general") }
             }
         }
 
@@ -1711,7 +1733,7 @@ ApplicationWindow {
             }
             Item { id: settingsHost; objectName: "settingsPage"; Layout.fillWidth: true; Layout.fillHeight: true }
         }
-        Rectangle {
+        Visual.ProductionSurface {
             id: workspaceSide
             objectName: "workspaceSidePanel"
             visible: root.inspectorVisible
@@ -1719,7 +1741,10 @@ ApplicationWindow {
             Layout.maximumWidth: root.panelMaximumWidth
             Layout.fillHeight: true
             clip: true
-            color: Theme.surface
+            visuals: root.visualUi
+            kind: "rail"
+            radius: 0
+            fillColor: Theme.sidebar
             AllToolsCatalogPane {
                 id: sideCatalog
                 objectName: "allToolsCatalog"
@@ -1743,7 +1768,7 @@ ApplicationWindow {
             Rectangle {
                 anchors.left: parent.left; width: 5; height: parent.height
                 z: 4
-                color: panelResize.containsMouse || panelResize.pressed ? Theme.emphasis : Theme.border
+                color: panelResize.containsMouse || panelResize.pressed ? Theme.emphasis : "transparent"
                 MouseArea {
                     id: panelResize
                     objectName: "workspacePanelResize"

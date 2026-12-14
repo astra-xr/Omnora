@@ -122,16 +122,7 @@ FocusScope {
     onQueryChanged: resetFilteredBrowse()
     onHasInputsChanged: if (!hasInputs && filterMode === "inputs") filterMode = "all"
 
-    Visual.ProductionSurface {
-        anchors.fill: parent
-        visuals: pane.visualUi
-        kind: "rail"
-        dark: Theme.dark
-        radius: 0
-        fillColor: Theme.sidebar
-        borderColor: "transparent"
-    }
-
+    // Main's workspace rail is the only backing layer for both side panels.
     ColumnLayout {
         anchors.fill: parent
         spacing: 9
@@ -209,25 +200,45 @@ FocusScope {
                 }
             }
         }
-        Flow {
+        Item {
             Layout.fillWidth: true
             Layout.leftMargin: 12; Layout.rightMargin: 12
-            spacing: 4
-            Repeater {
-                model: [
-                    {id: "all", label: "全部"},
-                    {id: "favorite", label: "收藏"},
-                    {id: "recent", label: "最近"},
-                    {id: "inputs", label: pane.inputFilterTitle}
-                ].filter(mode => mode.id !== "inputs" || pane.hasInputs)
-                delegate: GlowButton {
-                    required property var modelData
-                    objectName: "allToolsFilter-" + modelData.id
-                    text: modelData.label
-                    compact: true; quiet: true
-                    selected: pane.filterMode === modelData.id
-                    Accessible.name: modelData.label + "工具"
-                    onClicked: pane.filterMode = modelData.id
+            implicitHeight: filters.implicitHeight + 6
+            Visual.GlassSurface {
+                id: filterGlass
+                anchors.fill: filters
+                anchors.margins: -3
+                visible: filters.implicitHeight <= 34
+                group: filters
+            }
+            Flow {
+                id: filters
+                x: 3; y: 3
+                readonly property real buttonsWidth: {
+                    let total = 0
+                    for (let i = 0; i < filterButtons.count; ++i)
+                        total += (filterButtons.itemAt(i)?.implicitWidth ?? 0) + (i ? spacing : 0)
+                    return total
+                }
+                width: Math.min(buttonsWidth, Math.max(0, parent.width - 6))
+                spacing: 4
+                Repeater {
+                    id: filterButtons
+                    model: [
+                        {id: "all", label: "全部"},
+                        {id: "favorite", label: "收藏"},
+                        {id: "recent", label: "最近"},
+                        {id: "inputs", label: pane.inputFilterTitle}
+                    ].filter(mode => mode.id !== "inputs" || pane.hasInputs)
+                    delegate: GlowButton {
+                        required property var modelData
+                        objectName: "allToolsFilter-" + modelData.id
+                        text: modelData.label
+                        compact: true; quiet: true; grouped: filterGlass.visible
+                        selected: pane.filterMode === modelData.id
+                        Accessible.name: modelData.label + "工具"
+                        onClicked: pane.filterMode = modelData.id
+                    }
                 }
             }
         }
@@ -261,6 +272,7 @@ FocusScope {
                     model: pane.groups
                     delegate: Column {
                         id: section
+                        spacing: 4
                         width: Math.max(0, catalogBody.width - catalogBody.leftPadding - catalogBody.rightPadding)
                         required property var modelData
                         readonly property bool expanded: pane.isOpen(modelData)
@@ -279,9 +291,13 @@ FocusScope {
                         Loader {
                             width: section.width
                             active: section.expanded
+                            // An unloaded Loader can retain its last implicit size.
+                            // Exclude it from the Column, including the extra row spacing.
+                            visible: active && status === Loader.Ready
+                            height: item ? item.implicitHeight : 0
                             sourceComponent: Column {
                                 width: section.width
-                                spacing: 1
+                                spacing: 4
                                 Repeater {
                                     model: section.modelData.tools
                                     delegate: RowLayout {

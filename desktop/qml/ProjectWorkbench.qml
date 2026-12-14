@@ -246,6 +246,7 @@ SurfaceDialog {
         id: removeConfirmation
         title: "移除项目记录"
         anchors.centerIn: Overlay.overlay
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Discard | Dialog.Cancel
         modal: true
         Label { text: "文件和已导出的产物会保留在原处。"; wrapMode: Text.WordWrap }

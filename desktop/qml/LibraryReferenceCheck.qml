@@ -179,6 +179,7 @@ SurfaceDialog {
         modal: true
         anchors.centerIn: Overlay.overlay
         title: "移出资料库引用"
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Discard | Dialog.Cancel
         Label { text: "将所选 " + pane.selected.length + " 项移出当前资料库。磁盘文件会保留。" }
         onDiscarded: pane.removeSelected()

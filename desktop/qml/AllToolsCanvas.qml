@@ -183,7 +183,7 @@ ScrollView {
             implicitHeight: importBody.implicitHeight + (canvas.hasInputs ? 28 : 51)
             visuals: canvas.visualUi
             dark: Theme.dark
-            kind: canvas.hasInputs ? "content" : "panel"
+            kind: "panel"
             radius: Theme.panelRadius
             fillColor: dropTarget.containsDrag ? Theme.selection : canvas.hasInputs ? Theme.surface : Theme.drop
             borderColor: dropTarget.containsDrag ? Theme.emphasis : Theme.border
@@ -255,15 +255,25 @@ ScrollView {
                 }
                 Item {
                     Layout.fillWidth: true
-                    implicitHeight: importButtons.implicitHeight
+                    implicitHeight: importButtons.implicitHeight + 6
+                    Visual.GlassSurface {
+                        id: importGlass
+                        objectName: "importGlass"
+                        anchors.fill: importButtons
+                        anchors.margins: -3
+                        visible: importButtons.implicitHeight <= addFiles.height + 1
+                        group: importButtons
+                    }
                     Flow {
                         id: importButtons
-                        width: Math.min(parent.width, addFiles.implicitWidth + addFolder.implicitWidth
+                        y: 3
+                        width: Math.min(Math.max(0, parent.width - 6), addFiles.implicitWidth + addFolder.implicitWidth
                                         + pasteButton.implicitWidth + spacing * 2)
                         anchors.horizontalCenter: parent.horizontalCenter
                         spacing: 7
                         GlowButton {
                             id: addFiles
+                            grouped: importGlass.visible
                             text: canvas.hasInputs ? "添加文件" : "选择文件"
                             glyph: "upload"; compact: canvas.hasInputs
                             width: Math.min(importButtons.width, implicitWidth)
@@ -272,12 +282,14 @@ ScrollView {
                         }
                         GlowButton {
                             id: addFolder
+                            grouped: importGlass.visible
                             text: "选择文件夹"; glyph: "folder"; compact: canvas.hasInputs
                             width: Math.min(importButtons.width, implicitWidth)
                             onClicked: canvas.folderRequested()
                         }
                         GlowButton {
                             id: pasteButton
+                            grouped: importGlass.visible
                             objectName: "pasteClipboardButton"
                             text: "粘贴图片或文字"
                             width: Math.min(importButtons.width, implicitWidth)
@@ -289,13 +301,15 @@ ScrollView {
             }
         }
 
-        Rectangle {
+        Visual.ProductionSurface {
+            visuals: canvas.visualUi
+            kind: "panel"
             Layout.fillWidth: true
             implicitHeight: queueBody.implicitHeight + 12
             visible: canvas.hasInputs
-            radius: 12
-            color: Theme.surface
-            border.color: Theme.border
+            radius: Theme.panelRadius
+            fillColor: Theme.surface
+            borderColor: Theme.border
 
             ColumnLayout {
                 id: queueBody
@@ -453,12 +467,14 @@ ScrollView {
 
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
         SectionHeading { number: "03"; title: "最近结果"; detail: canvas.outputs.length ? canvas.outputs.length + " 项" : "" }
-        Rectangle {
+        Visual.ProductionSurface {
+            visuals: canvas.visualUi
+            kind: "panel"
             Layout.fillWidth: true
             implicitHeight: resultBody.implicitHeight + 22
-            radius: 12
-            color: Theme.surface
-            border.color: Theme.border
+            radius: Theme.panelRadius
+            fillColor: Theme.surface
+            borderColor: Theme.border
             ColumnLayout {
                 id: resultBody
                 anchors.top: parent.top

@@ -83,6 +83,7 @@ SurfaceDialog {
         title: "卸载插件"
         anchors.centerIn: Overlay.overlay
         modal: true
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Ok | Dialog.Cancel
         Label { text: "卸载后，已生成的产物和任务历史仍可查看。"; wrapMode: Text.WordWrap }
         onAccepted: pane.uninstall(pluginId)

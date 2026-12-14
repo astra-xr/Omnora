@@ -1283,6 +1283,7 @@ SurfaceDialog {
         anchors.centerIn: Overlay.overlay
         width: Math.min(pane.width - 32, 440)
         modal: true
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Ok
         onClosed: {
             pane.exportReport = null
@@ -1383,6 +1384,7 @@ SurfaceDialog {
         title: "导出命中页 PDF"
         anchors.centerIn: Overlay.overlay
         modal: true
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Save | Dialog.Cancel
         onAccepted: pane.exportMatchedPages()
         onClosed: pageFetch.restart()
@@ -1429,6 +1431,7 @@ SurfaceDialog {
         anchors.centerIn: Overlay.overlay
         width: Math.min(pane.width - 40, 435)
         modal: true
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Close
         onClosed: pageFetch.restart()
         contentItem: ColumnLayout {
@@ -1460,6 +1463,7 @@ SurfaceDialog {
         anchors.centerIn: Overlay.overlay
         width: Math.min(pane.width - 32, 430)
         modal: true
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Ok | Dialog.Cancel
         onClosed: pageFetch.restart()
         onAccepted: {
@@ -1505,6 +1509,7 @@ SurfaceDialog {
         title: "还有未导出的批注或书签"
         anchors.centerIn: Overlay.overlay
         modal: true
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Discard | Dialog.Cancel
         onClosed: pageFetch.restart()
         Label { text: "可以先导出一个 PDF 副本，保存本次编辑。"; wrapMode: Text.WordWrap }
@@ -1562,6 +1567,7 @@ SurfaceDialog {
         width: Math.min(parent.width - 32, 410)
         modal: true
         property bool editing: false
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Save | Dialog.Cancel
         onOpened: {
             standardButton(Dialog.Save).enabled = noteEdit.text.trim().length > 0
@@ -1592,6 +1598,7 @@ SurfaceDialog {
         anchors.centerIn: Overlay.overlay
         width: Math.min(parent.width - 32, 370)
         modal: true
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Save | Dialog.Cancel
         onOpened: {
             const existing = pane.bookmarks[renameIndex]

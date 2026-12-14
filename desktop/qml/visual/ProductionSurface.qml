@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Window
 
-// Passive background for existing controls. It has no handlers, bindings to
-// app state, or offscreen texture. Only the category tray needs true sampling.
+// A single translucent backing tint lets the window texture show through
+// without allocating a separate optical scene for each large panel.
 Rectangle {
     id: root
     property ProductionVisuals visuals
@@ -29,9 +29,13 @@ Rectangle {
         const base = fillColor
         if (primary)
             return mix(base, pressed ? shade : lift, pressed ? .09 : sheen ? .08 : .025, base.a)
-        if (pane && base.a > 0)
+        if (pane && base.a > 0) {
+            const opacity = kind === "rail" ? .28 : kind === "chrome" ? .40 : .38
             return mix(base, dark ? "#375473" : "#D9E6F5", dark ? .14 : .11,
-                       base.a * (kind === "panel" ? .90 : .81))
+                       base.a * (active ? .70 : opacity + (dark ? 0 : .08)))
+        }
+        if (kind === "search" && base.a > 0)
+            return mix(base, lift, sheen ? .08 : .02, base.a * (focused ? .76 : .54))
         if (kind === "popover" && base.a > 0)
             return mix(base, lift, dark ? .045 : .07, Math.max(base.a, .97))
         if (selected && base.a > 0)

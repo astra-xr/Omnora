@@ -8,6 +8,7 @@ Item {
     implicitHeight: 16
     visible: name !== ""
     Image {
+        objectName: "lineIconImage"
         anchors.fill: parent
         sourceSize: Qt.size(Math.max(1, width * 2), Math.max(1, height * 2))
         source: glyph.name ? "data:image/svg+xml," + encodeURIComponent(

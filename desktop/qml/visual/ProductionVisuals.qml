@@ -14,6 +14,19 @@ Item {
     property bool effectsEnabled: true
     property bool reduceMotion: false
     property bool hoverLight: true
+    property string wallpaperSource: ""
+    property int wallpaperStrength: 32
+    property string wallpaperError: ""
+    readonly property string wallpaperNotice: wallpaperError || field.imageNotice
+    function chooseWallpaper(source) {
+        if (!field.loadWallpaper(source)) {
+            wallpaperError = "无法读取图片。请选择本地 PNG 或 JPEG，最大 16 MiB、1200 万像素，单边不超过 8192。"
+            return false
+        }
+        wallpaperError = ""
+        wallpaperSource = source.toString()
+        return true
+    }
     readonly property bool available: effectsEnabled && visible && hostWindow !== null &&
         hostWindow.visibility !== Window.Minimized && hostWindow.visibility !== Window.Hidden
     readonly property bool opticsActive: available && field.ready
@@ -51,12 +64,17 @@ Item {
         readonly property real ratio: Math.min(1, 1120 / Math.max(1, field.width, field.height))
         textureSize: Qt.size(Math.max(1, Math.round(field.width * field.ratio)),
                              Math.max(1, Math.round(field.height * field.ratio)))
-        function sync() { field.configure(4, root.dark, "") }
+        function sync() {
+            field.configure(4, root.dark, root.wallpaperSource)
+            field.setWallpaperStrength(root.wallpaperStrength)
+        }
         Component.onCompleted: field.sync()
         onVisibleChanged: if (field.visible) field.sync()
         Connections {
             target: root
             function onDarkChanged() { field.sync() }
+            function onWallpaperSourceChanged() { field.sync() }
+            function onWallpaperStrengthChanged() { field.setWallpaperStrength(root.wallpaperStrength) }
         }
     }
 }

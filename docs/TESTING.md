@@ -1,5 +1,10 @@
 # 实际测试记录
 
+## 3.0.6 Windows · 2026-12-14
+
+Windows x64，MSVC、Qt 6.8.3、Ninja Release。CTest 11 项，Qt Quick 两档缩放各 17 项，Node 24 项，均通过。D3D11 视觉与工作台自检通过。运行时自检在 PDF 摘录阶段因剪贴板不可用返回 3，换环境重试仍未通过。[命令和分项结果](maintenance/RELEASE-3.0.6.md)
+
+
 ## 3.0.5 Windows
 
 v3.0.5 指向 `5e46b0d`。发布构建 Worker 632 项通过、6 项跳过，CTest 11 项通过。安装态 170 个工具实跑通过，HEIC 和 ONNX 分轨因缺少可选组件跳过，0 项失败。从 0.9.0 到 3.0.4 的 12 组历史版本升级与回滚均通过。公开安装包的 SHA-256 为 `713a55806cd40ac7bea96108a9af9b200bde50e2af81710f7a0e68b04d141991`。[GitHub Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.5) · [Windows 发布验收](https://github.com/astra-xr/Omnora/actions/runs/49080004565) · [GitHub Pages](https://astra-xr.github.io/Omnora/download/)

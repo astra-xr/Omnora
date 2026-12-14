@@ -2,15 +2,15 @@
 
 万象是一个免费、开源的 Windows 文件处理工作台。它把图片、PDF、音视频、文档、数据与归档工具放进同一个工作空间，也支持串联操作和本地项目管理。文件在本机处理，无需注册账号。
 
-**万象 3.0.5 · Windows x64**。支持 64 位 Windows 10（1809 及以上）和 Windows 11。
+**万象 3.0.6 · Windows x64**。支持 64 位 Windows 10（1809 及以上）和 Windows 11。
 
-3.0.5 为首页、全部工具和设置引入透纹理玻璃界面，移除视觉实验室，并将工具数增至 172 项。PDF 快速翻页时，相邻页预读失败后会单独加载当前页。当前页仍无法显示时，可点「重试本页」。
+**3.0.6 支持自定义窗口壁纸。** 在「设置 → 外观与主题」选择本地 PNG 或 JPEG，调整壁纸浓度，或恢复默认纹理。工具目录、导航和文件区透出同一张背景，系统桌面保持原样。
+
+万象提供 172 项工具。把指针移到分类栏上即可预览玻璃凸镜效果，点击才切换分类。收起分类后下方工具会自动上移，滚动时图标保持稳定。[桌面使用说明](docs/DESKTOP.md)
 
 在 PDF 阅读器中可以固定参考页对读，搜索并整理书签，撤销或重做批注。通过「选页另存」可导出含选页 PDF、Markdown 笔记和页码对照 CSV 的复习包。草稿恢复默认关闭，开启后在本机保存最近一份未加密草稿。[阅读器使用说明](docs/DESKTOP.md)
 
-[官网下载与安装](https://astra-xr.github.io/Omnora/download/) · [最新正式发布](https://github.com/astra-xr/Omnora/releases/latest) · [3.0.5 验收记录](docs/maintenance/RELEASE-3.0.5.md)
-
-**3.0.4 改进了运行中取消、队列恢复和 PDF 主动跳页。** 本版还修复了 XLSX 重叠规则漏遮、预设提交预检和任务历史对照。[桌面使用说明](docs/DESKTOP.md)
+[官网下载与安装](https://astra-xr.github.io/Omnora/download/) · [最新正式发布](https://github.com/astra-xr/Omnora/releases/latest) · [3.0.6 验收记录](docs/maintenance/RELEASE-3.0.6.md)
 
 从首页拖入文件，或通过 Ctrl+K 搜索工具。全部工具按分类浏览，自动化、历史和设置各有独立入口。[桌面使用说明](docs/DESKTOP.md)
 
@@ -83,7 +83,7 @@
 
 ## 下载安装
 
-1. 下载 [v3.0.4 Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.0.4/Omnora-3.0.4-Windows-x64-Full-Setup.exe) 和对应的 [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.0.4/Omnora-3.0.4-Windows-x64-Full-Setup.exe.sha256)。
+1. 下载 [v3.0.6 Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.0.6/Omnora-3.0.6-Windows-x64-Full-Setup.exe) 和对应的 [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.0.6/Omnora-3.0.6-Windows-x64-Full-Setup.exe.sha256)。
 2. 关闭正在运行的万象，再运行中文安装向导。升级时沿用当前安装目录，设置、预设和任务历史继续保存在原位置。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。
 3. 安装完成后，从桌面或开始菜单打开「万象」。卸载入口在 Windows「设置 → 应用」。
 

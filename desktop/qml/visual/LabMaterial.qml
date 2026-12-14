@@ -26,7 +26,7 @@ Item {
     onSolidChanged: refresh()
     onSelectedChanged: refresh()
     Component.onCompleted: { refresh(); lens.track() }
-    HoverHandler { id: hover; enabled: !root.externalHover && root.quality > 1 && !root.solid && root.settings.highlight !== false }
+    HoverHandler { id: hover; blocking: false; enabled: !root.externalHover && root.quality > 1 && !root.solid && root.settings.highlight !== false }
     OpticsLens {
         id: lens
         anchors.fill: parent

@@ -493,6 +493,7 @@ SurfaceDialog {
             title: "删除保存的查询"
             modal: true
             anchors.centerIn: Overlay.overlay
+            footer: GlassDialogButtons {}
             standardButtons: Dialog.Discard | Dialog.Cancel
             Label { text: "删除后无法从列表复跑这组条件。"; wrapMode: Text.WordWrap }
             onDiscarded: searchDialog.deleteQuery(queryId)
@@ -1476,6 +1477,7 @@ SurfaceDialog {
         title: "移除资料库"
         modal: true
         anchors.centerIn: Overlay.overlay
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Discard | Dialog.Cancel
         Label { text: "将移除此库的成员清单。其他资料库和磁盘文件会保留。"; wrapMode: Text.WordWrap }
         onDiscarded: pane.removeLibrary(libraryId)

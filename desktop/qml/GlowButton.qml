@@ -7,7 +7,7 @@ Button {
     property var visualUi: Window.window?.visualUi || null
     property bool selected: false
     property bool primary: false
-    // Faux-glass highlights are reserved for actions, not every dense list row.
+    property bool grouped: false
     property string materialRole: primary || highlighted ? "primary" : "control"
     property bool showSelectedSurface: true
     property bool destructive: false
@@ -20,7 +20,7 @@ Button {
     readonly property bool dark: Theme.dark
     readonly property bool filled: primary || highlighted
     readonly property bool danger: destructive && enabled && (hovered || down)
-    readonly property color foreground: filled ? "#ffffff" : danger ? Theme.error : selected ? Theme.emphasis : Theme.ink
+    readonly property color foreground: danger ? Theme.error : glass.ink
 
     implicitWidth: Math.max(compact ? 30 : 54, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Math.max(compact ? 28 : 34, implicitContentHeight + topPadding + bottomPadding)
@@ -42,7 +42,9 @@ Button {
             name: control.glyph
             width: control.glyphSize
             height: width
-            tint: control.filled || control.selected || control.danger ? control.foreground : Theme.muted
+            // Tint is part of the SVG URL. Sampling the moving glass here
+            // would reload the image as the row passes over the wallpaper.
+            tint: control.danger ? Theme.error : Theme.ink
         }
         Column {
             id: words
@@ -67,36 +69,31 @@ Button {
                 visible: text !== ""
                 text: control.caption
                 textFormat: Text.PlainText
-                color: control.filled ? "#ffffff" : Theme.muted
+                color: Theme.muted
                 font.pixelSize: 11
                 horizontalAlignment: control.centered ? Text.AlignHCenter : Text.AlignLeft
                 elide: Text.ElideRight
             }
         }
     }
-    background: Visual.ProductionSurface {
-        visuals: control.visualUi
+    background: Visual.GlassSurface {
+        id: glass
+        ui: control.visualUi
         kind: control.materialRole
         dark: control.dark
-        radius: control.visualUi?.effectsEnabled ? Theme.controlRadius : Theme.radius
-        hovered: control.hovered
+        convex: control.down || control.hovered || control.filled || control.checked
+                || (control.selected && control.showSelectedSurface)
         pressed: control.down
-        focused: control.visualFocus
-        strokeWidth: control.visualFocus ? 2 : 1
-        active: control.selected && control.showSelectedSurface
-        interactive: control.enabled && (!control.quiet || control.selected && control.showSelectedSurface
-                                        || control.hovered || control.down || control.visualFocus)
-        borderColor: control.visualFocus ? Theme.focusRim
-                     : control.quiet && (!control.selected || !control.showSelectedSurface) ? "transparent"
-                     : control.filled ? Theme.primary : Theme.border
-        fillColor: control.filled ? (control.down ? Qt.darker(Theme.primary, 1.14)
-                                                  : control.hovered ? Qt.lighter(Theme.primary, 1.11) : Theme.primary)
-                 : control.down || (control.selected && control.showSelectedSurface) ? Theme.selection
-                 : control.hovered || control.visualFocus ? Theme.hover
-                 : control.quiet ? "transparent" : Theme.surface
-        Behavior on fillColor {
-            enabled: !Theme.reduceMotion && !control.visualUi?.effectsEnabled
-            ColorAnimation { duration: control.down ? 100 : 120 }
+        painted: !control.grouped
+        subtle: control.quiet && !control.visualFocus
+        opacity: control.enabled ? 1 : .45
+        Rectangle {
+            anchors.fill: parent
+            visible: control.visualFocus || control.danger
+            radius: glass.radius
+            color: "transparent"
+            border.color: control.danger ? Theme.error : Theme.focusRim
+            border.width: control.visualFocus ? 2 : 1
         }
     }
 }

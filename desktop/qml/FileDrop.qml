@@ -17,7 +17,7 @@ Visual.ProductionSurface {
     signal imported(var urls)
     implicitHeight: prominent ? 208 : 104
     visuals: pane.visualUi
-    kind: prominent ? "panel" : "content"
+    kind: "panel"
     dark: Theme.dark
     radius: pane.visualUi?.effectsEnabled ? Theme.panelRadius : 13
     fillColor: target.containsDrag ? Theme.selection : Theme.surface
@@ -59,17 +59,25 @@ Visual.ProductionSurface {
             font.pixelSize: pane.prominent ? 20 : 15
             font.weight: Font.DemiBold
         }
-        RowLayout {
+        Item {
             Layout.alignment: Qt.AlignHCenter
-            GlowButton { text: "选择文件"; primary: pane.prominent; compact: !pane.prominent; onClicked: pane.filesRequested() }
-            GlowButton { text: "选择文件夹"; quiet: true; compact: !pane.prominent; onClicked: pane.folderRequested() }
-            GlowButton {
-                objectName: "pasteClipboardButton"
-                text: "粘贴图片或文字"
-                visible: pane.allowClipboard
-                quiet: true
-                compact: true
-                onClicked: pane.clipboardRequested()
+            implicitWidth: actions.implicitWidth + 6
+            implicitHeight: actions.implicitHeight + 6
+            Visual.GlassSurface { anchors.fill: parent; group: actions }
+            RowLayout {
+                id: actions
+                anchors.centerIn: parent
+                GlowButton { grouped: true; text: "选择文件"; primary: pane.prominent; compact: !pane.prominent; onClicked: pane.filesRequested() }
+                GlowButton { grouped: true; text: "选择文件夹"; quiet: true; compact: !pane.prominent; onClicked: pane.folderRequested() }
+                GlowButton {
+                    grouped: true
+                    objectName: "pasteClipboardButton"
+                    text: "粘贴图片或文字"
+                    visible: pane.allowClipboard
+                    quiet: true
+                    compact: true
+                    onClicked: pane.clipboardRequested()
+                }
             }
         }
     }

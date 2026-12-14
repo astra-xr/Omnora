@@ -245,6 +245,7 @@ SurfaceDialog {
         width: Math.min(pane.width - 28, 610)
         anchors.centerIn: Overlay.overlay
         modal: true
+        footer: GlassDialogButtons {}
         standardButtons: Dialog.Ok | Dialog.Cancel
         contentItem: ColumnLayout {
             Label { Layout.fillWidth: true; text: pane.selectedPath; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
