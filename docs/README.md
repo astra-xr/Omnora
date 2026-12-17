@@ -1,0 +1,15 @@
+# 万象文档中心
+
+当前正式版：**3.1.0（Windows x64）**。[下载与安装](INSTALL.md) · [更新日志](../CHANGELOG.md)
+
+| 读者 | 入口 |
+| --- | --- |
+| 初次使用 | [用户手册](user/README.md) |
+| 开发者与插件作者 | [开发指南](developer/README.md) |
+| 维护者 | [维护与交接](maintenance/README.md) |
+| 查询正式版证据 | [发布验收索引](releases/README.md) |
+| 查阅历史开发记录 | [历史档案索引](archive/README.md) |
+
+[安全边界](SECURITY.md) · [依赖与许可](DEPENDENCIES.md) · [产品路线图](../ROADMAP.md)
+
+已有专题文档保留原路径，避免破坏历史提交、外部链接和代码中的文档引用。当前入口与历史验收记录分开索引。
