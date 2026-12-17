@@ -1,6 +1,8 @@
 # 当前进度
 
-## 3.1.0 · Windows x64
+## 3.1.0 · Windows x64 · 已发布 · 2026-12-17
+
+[v3.1.0 正式版](https://github.com/astra-xr/Omnora/releases/tag/v3.1.0) 对应 [850390b](https://github.com/astra-xr/Omnora/commit/850390b51cb293ccd7df488459dc4e69f8d89d72)。[持续集成](https://github.com/astra-xr/Omnora/actions/runs/49995992982) 4 项通过。[发布流程](https://github.com/astra-xr/Omnora/actions/runs/49995992808) 完成安装冒烟和 14 组原目录升级、回滚验证，含上一正式版 3.0.6。[官网下载与校验](https://astra-xr.github.io/Omnora/download/)
 
 累计整合 3.0.7 R13 与 3.1.0 R13，保留 Windows 剪贴板点击时序和同路径换件回归。版本统一为 3.1.0。184 项工具、38 篇页面指南，涉及讲义拆分与合订、跨文档阅读、复习自测、CSV、PDF、交付核验、日志和手动更新。[发布验收](RELEASE-3.1.0.md) · [安装与升级](../INSTALL.md)
 

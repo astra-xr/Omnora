@@ -1,5 +1,12 @@
 # 实际测试记录
 
+## 3.1.0 · 正式发布验收 · 2026-12-17
+
+- 修复目录成员复查和 UTF-8 读取后，Windows 本机执行 `python -m pytest -q -ra tests`，1750 通过、0 失败、21 跳过。跳过项涉及链接权限、FIFO、文件名和文件系统差异。
+- 修复版本机测试包安装、启动、帮助和复习工作流通过。两次交互式 `--verify-ui` 均退出 13，查看器复制时系统报告 `OpenClipboard 0x800401d0`。Qt 离屏环境下 `--verify-install`、`--verify-help`、`--verify-review-workflow`、`--verify-ui` 及卸载均退出 0。跨应用粘贴仍待复验。
+- [正式构建与安装冒烟](https://github.com/astra-xr/Omnora/actions/runs/49995992808/job/154110656230) 使用 Windows Server 2022、Qt 6.8.3 和 Python 3.13。后端 1762 通过、9 跳过，CTest 21/21。安装态工具 182 通过、0 失败、2 跳过（HEIC 和 ONNX 分轨）。未提供签名插件样本，跳过对应生命周期检查。
+- [发布工作流](https://github.com/astra-xr/Omnora/actions/runs/49995992808) 14 组 `scripts/test-windows-upgrade.ps1` 全部通过。[3.0.6 升级日志](https://github.com/astra-xr/Omnora/actions/runs/49995992808/job/154137083262) 和[发布验收](maintenance/RELEASE-3.1.0.md)记录了验证范围。
+
 ## 3.1.0 · 发布前复测
 
 初次 [Windows 构建](https://github.com/astra-xr/Omnora/actions/runs/49993603398) 的后端回归出现 3 项失败。目录时间戳可能未及时变化，在提交交付物前重新枚举直接成员并比较名称，新增两项嵌套目录时间戳不变的回归。同步测试按 UTF-8 读取 JSON，避免依赖系统默认编码。Windows 本机运行 `python -m pytest -q -ra tests/test_sync_copy.py tests/test_batch_handoff.py tests/test_delivery_verify.py tests/test_file_snapshot.py tests/test_delivery_supplement.py`，92 通过，7 跳过，0 失败。Ubuntu CI 已补齐 LibreOffice Calc 与 Impress，重测通过。

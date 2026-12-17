@@ -1,4 +1,4 @@
-const latestRelease = 'https://api.github.com/repos/astra-xr/Omnora/releases/latest';
+const latestRelease = 'https://api.github.com/repos/astra-xr/Omnora/releases/tags/v3.1.0';
 const repositoryPath = '/astra-xr/Omnora/releases/download/';
 
 function windowsInstaller(release) {
@@ -28,6 +28,7 @@ async function resolveWindowsDownload() {
     });
     if (!response.ok) return;
     const release = await response.json();
+    if (release.tag_name !== 'v3.1.0') return;
     const installer = windowsInstaller(release);
     const installerUrl = verifiedAssetUrl(release, installer);
     if (!installerUrl) return;
@@ -53,7 +54,7 @@ async function resolveWindowsDownload() {
       });
     }
   } catch {
-    // The links in the HTML already lead to the latest stable release.
+    // The links in the HTML already lead to the verified release assets.
   }
 }
 

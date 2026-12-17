@@ -14,9 +14,18 @@ Windows Release 构建、后端、CTest、Qt Quick、Node 与九项桌面自检�
 - 从本机重新构建的 3.0.6 测试包开始，在中文自选目录中锁住 worker 文件，升级返回失败且旧程序、任务及产物指纹保持不变。解锁后重试成功，测试目录仅有一份主程序。通过升级前后的真实哈希任务、旧任务 ID 和历史产物复读、帮助及复习操作，卸载后复核个人样本和历史数据仍在。
 - 本机侧载模式未登记为正式安装。注册表收藏保留、已有安装拒绝另选目录和公开安装包升级由下述工作流另验。
 
-## 发行流程
+## 正式发布 · 2026-12-17
 
-发布流程先运行安装自检，再用历次公开安装包测试升级。本次矩阵加入 3.0.6。检查已有安装时拒绝另选目录，文件被占用时回滚，解除占用后沿用原目录，核对收藏、历史和个人文件，再卸载。以对应工作流的实际结果为准。
+标签 `v3.1.0` 指向 [850390b](https://github.com/astra-xr/Omnora/commit/850390b51cb293ccd7df488459dc4e69f8d89d72)。[持续集成](https://github.com/astra-xr/Omnora/actions/runs/49995992982) 4 项通过。[发布工作流](https://github.com/astra-xr/Omnora/actions/runs/49995992808) 的构建、14 组升级及发布共 16 项全部成功。
+
+- [Windows x64 完整安装包冒烟](https://github.com/astra-xr/Omnora/actions/runs/49995992808/job/154110656230) 验证了安装登记、「发送到」导入、桌面启动、内置 worker 和卸载。安装态工具实跑 182 项通过，2 项缺少可选组件，详见[测试明细](../TESTING.md)。
+- [3.0.6 → 3.1.0](https://github.com/astra-xr/Omnora/actions/runs/49995992808/job/154137083262) 与其余 13 组均拒绝另选目录，未创建第二份安装。锁定文件后旧程序与卸载器恢复，旧版可启动。解锁后不指定目录重试，登记位置不变，版本更新为 3.1.0。收藏值、历史数据库样本及个人文件保留，卸载后历史与个人文件仍在。设置检查覆盖收藏项，未逐项比对全部偏好。
+
+[官网下载](https://astra-xr.github.io/Omnora/download/) · [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.0/Omnora-3.1.0-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.0/Omnora-3.1.0-Windows-x64-Full-Setup.exe.sha256)
+
+安装包共 431,977,695 字节。GitHub 附件摘要与公开校验文件一致。
+
+`b72201ca17a6a81f6b256513f8b8814ce0c2b677ce6cc823d9ccc9220070c2a0`
 
 ## 仍待人工验证
 
