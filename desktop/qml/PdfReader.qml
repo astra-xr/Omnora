@@ -12,6 +12,8 @@ import "PdfDraftSnapshot.js" as DraftSnapshot
 SurfaceDialog {
     id: pane
     required property var controller
+    helpProvider: controller
+    helpId: "page.reader"
     required property string outputDirectory
     signal outputDirectorySelected(string directory)
     property string sourcePath: ""
@@ -48,7 +50,7 @@ SurfaceDialog {
     readonly property int forwardIndex: jumpIndex(jumpFuture)
     readonly property bool jumpEnabled: visible && shownDocument && !resetting && (!busy || action === "pages")
                                         && !fileDialog.visible && !folderDialog.visible && !discardDialog.visible
-                                        && !noteDialog.visible && !bookmarkDialog.visible && !originalNoteDialog.visible && !exportReview.visible && !readingNotesDialog.visible && !searchScopeDialog.visible && !matchExportDialog.visible && !pageSubsetDialog.visible && !ocrPrompt.visible && !draftSettings.visible
+                                        && !noteDialog.visible && !bookmarkDialog.visible && !originalNoteDialog.visible && !exportReview.visible && !readingNotesDialog.visible && !searchScopeDialog.visible && !matchExportDialog.visible && !pageSubsetDialog.visible && !pageJump.visible && !ocrPrompt.visible && !draftSettings.visible
                                         && !zoom.popup.visible && !sideMode.popup.visible
                                         && !modeSelector.popup.visible && !markColor.popup.visible
     // The request owns its action and page indices together; a late reply
@@ -79,6 +81,11 @@ SurfaceDialog {
                              organizerRevision, bookmarkQuery, true))
     readonly property var selectedAnnotationItem: userItemAt(false, selectedNote)
     readonly property var selectedBookmarkItem: userItemAt(true, selectedBookmark)
+    readonly property var bookmarkReview: ReaderNavigation.reviewQueue(bookmarkRows, sizes.length)
+    readonly property var annotationReview: ReaderNavigation.reviewQueue(annotationRows, sizes.length)
+    readonly property string reviewKind: sideMode.currentIndex === 0 ? "bookmarks"
+                                         : sideMode.currentIndex === 1 ? "annotations" : ""
+    readonly property var reviewPages: reviewKind ? reviewFor(reviewKind).pages : []
     property bool dirty: false
     readonly property int draftHistoryLimit: 30
     property var draftUndo: []
@@ -149,6 +156,7 @@ SurfaceDialog {
     property var matchExportPages: []
     property string matchExportSignature: ""
     property string pageExportSignature: ""
+    property int pageExportRevision: -1
     readonly property var bookmarkedExportPages: [...new Set(bookmarks.map(item => item.page))].sort((a, b) => a - b)
     property bool matchExportLimited: false
     readonly property bool canExportPdf: shownDocument && !busy && !controller.inspecting
@@ -225,6 +233,7 @@ SurfaceDialog {
         matchExportPages = []
         matchExportSignature = ""
         pageExportSignature = ""
+        pageExportRevision = -1
         matchExportLimited = false
         searchScopeStart = -1
         searchScopeEnd = -1
@@ -433,7 +442,7 @@ SurfaceDialog {
     }
 
     function leave() {
-        if (busy && action !== "pages")
+        if (busy && action !== "pages" && action !== "page-labels")
             return
         if (dirty) {
             switchingTo = ""
@@ -500,7 +509,11 @@ SurfaceDialog {
     }
 
     function handleReadingKey(key, modifiers, viewportOwnsFocus) {
-        if (!viewportOwnsFocus || !jumpEnabled || modifiers !== Qt.NoModifier || !validPage(currentPage))
+        if (!viewportOwnsFocus || !jumpEnabled || !validPage(currentPage))
+            return false
+        if (modifiers === Qt.ShiftModifier && (key === Qt.Key_PageUp || key === Qt.Key_PageDown))
+            return stepReview(key === Qt.Key_PageUp)
+        if (modifiers !== Qt.NoModifier)
             return false
         if (key === Qt.Key_Home)
             jumpToPage(0)
@@ -568,7 +581,7 @@ SurfaceDialog {
         // A background render started during document selection can make
         // beginDocument() ignore the user's accept/discard action.
         if (!visible || !shownDocument || controller.inspecting || renderError ||
-            fileDialog.visible || discardDialog.visible || exportReview.visible || readingNotesDialog.visible || searchScopeDialog.visible || matchExportDialog.visible || pageSubsetDialog.visible || ocrPrompt.visible || draftSettings.visible)
+            fileDialog.visible || discardDialog.visible || exportReview.visible || readingNotesDialog.visible || searchScopeDialog.visible || matchExportDialog.visible || pageSubsetDialog.visible || pageJump.visible || ocrPrompt.visible || draftSettings.visible)
             return
         if (currentPageOnly || !Object.keys(images).length) {
             if (!images[currentPage])
@@ -703,8 +716,7 @@ SurfaceDialog {
         const file = sourcePath.split(/[/\\]/).pop().replace(/[\u0000-\u001f\u007f]/g, " ")
         const suffix = "来源：" + file + "，第 " + (textPage + 1) + " 页"
         const truncated = !selected && textTruncated ? "\n（本页文字过长，摘录仅含前 50,000 字符）" : ""
-        controller.copyText(excerpt + "\n\n" + suffix + truncated)
-        message = "已复制带页码的摘录"
+        message = controller.copyText(excerpt + "\n\n" + suffix + truncated) || "已复制带页码的摘录"
     }
 
     function snapshotDraft() {
@@ -880,38 +892,52 @@ SurfaceDialog {
         const match = currentMatch
         if (!jumpEnabled || !match || !match.snippet || !validPage(match.page))
             return
-        controller.copyText(match.snippet + "\n\n第 " + (match.page + 1) + " 页")
-        message = "已复制当前命中的上下文和页码"
+        message = controller.copyText(match.snippet + "\n\n第 " + (match.page + 1) + " 页")
+                  || "已复制当前命中的上下文和页码"
     }
 
-    function beginPageSubset() {
+    function beginPageSubset(kind) {
         if (!jumpEnabled || busy || controller.inspecting)
             return
         pageExportSignature = signature
+        pageExportRevision = organizerRevision
+        pageSubsetDialog.initialReviewKind = kind || ""
         pageSubsetDialog.open()
     }
 
-    function savePageSubset(selectedPages, bundle) {
+    function savePageSubset(selectedPages, bundle, kind) {
         if (!shownDocument || busy || controller.inspecting || !pageExportSignature ||
                 signature !== pageExportSignature || !selectedPages.length)
             return
         const parsed = PageSelection.parse(PageSelection.format(selectedPages), sizes.length, 250)
         if (parsed.error || !parsed.pages.length)
             return
+        const queue = reviewFor(kind)
+        if (kind && (!queue || pageExportRevision !== organizerRevision ||
+                     queue.pages.length !== parsed.pages.length ||
+                     !queue.pages.every((page, i) => page === parsed.pages[i]))) {
+            message = "复习范围已变化，请重新确认选页。"
+            return
+        }
         pageExportSignature = ""
         exportDirectory = outputDirectory
         message = ""
-        if (bundle)
-            request("export-review-bundle", {pages: parsed.pages, annotations: annotations, bookmarks: bookmarks})
-        else
+        if (bundle) {
+            // Page membership alone must not include hidden notes on a shared page.
+            const notes = queue ? {annotations: [], bookmarks: []} : {annotations: annotations, bookmarks: bookmarks}
+            if (queue)
+                notes[kind] = queue.items
+            request("export-review-bundle", Object.assign({pages: parsed.pages}, notes))
+        } else {
             request("export-match-pages", {pages: parsed.pages})
+        }
     }
 
     function copyMatchPageRanges() {
         if (!canCollectMatchPages)
             return
-        controller.copyText(matchedPageRanges)
-        message = searchLimited ? "已复制已列出的命中页码；搜索结果有截断。" : "已复制命中页码"
+        message = controller.copyText(matchedPageRanges)
+                  || (searchLimited ? "已复制已列出的命中页码；搜索结果有截断。" : "已复制命中页码")
     }
 
     function reviewMatchPageExport() {
@@ -1033,6 +1059,28 @@ SurfaceDialog {
         if (query && !displayed)
             return "未匹配本次" + kind + "（共 " + total + " 条）"
         return "本次" + kind + " " + displayed + " / " + total
+    }
+
+    function reviewFor(kind) {
+        return kind === "bookmarks" ? bookmarkReview : kind === "annotations" ? annotationReview : null
+    }
+
+    function stepReview(backward) {
+        if (!jumpEnabled || !reviewKind || !validPage(currentPage))
+            return false
+        const queue = reviewFor(reviewKind)
+        const page = ReaderNavigation.reviewTarget(queue.pages, currentPage, backward)
+        if (page < 0)
+            return false
+        const isBookmark = reviewKind === "bookmarks"
+        const index = queue.rowByPage[page]
+        const row = (isBookmark ? bookmarkRows : annotationRows)[index]
+        if (!row || row.revision !== organizerRevision || row.item.page !== page || row.sourceIndex < 0)
+            return false
+        selectUserRow(isBookmark, row)
+        const list = isBookmark ? bookmarkList : annotationList
+        list.positionViewAtIndex(index, ListView.Contain)
+        return true
     }
 
     function userItemAt(isBookmark, index) {
@@ -1197,6 +1245,7 @@ SurfaceDialog {
     }
 
     onClosed: {
+        pageJump.close()
         pageFetch.stop()
         rememberReadingPosition()
         resetDocument()
@@ -1205,10 +1254,11 @@ SurfaceDialog {
     Timer { id: pageFetch; interval: 120; repeat: false; onTriggered: pane.fetchVisible() }
     Shortcut { sequence: "Alt+Left"; enabled: jumpBack.enabled; onActivated: pane.visitJump(true) }
     Shortcut { sequence: "Alt+Right"; enabled: jumpForward.enabled; onActivated: pane.visitJump(false) }
+    Shortcut { sequence: "Ctrl+G"; enabled: locatePage.enabled; onActivated: pageJump.open() }
     Shortcut { sequence: "Ctrl+F"; enabled: pane.jumpEnabled; onActivated: searchTerm.forceActiveFocus() }
     Shortcut {
         sequence: "Escape"
-        enabled: pane.visible && !discardDialog.visible && !noteDialog.visible && !bookmarkDialog.visible && !originalNoteDialog.visible && !exportReview.visible && !readingNotesDialog.visible && !searchScopeDialog.visible && !matchExportDialog.visible && !pageSubsetDialog.visible && !ocrPrompt.visible && !draftSettings.visible
+        enabled: pane.visible && !discardDialog.visible && !noteDialog.visible && !bookmarkDialog.visible && !originalNoteDialog.visible && !exportReview.visible && !readingNotesDialog.visible && !searchScopeDialog.visible && !matchExportDialog.visible && !pageSubsetDialog.visible && !pageJump.visible && !ocrPrompt.visible && !draftSettings.visible
         onActivated: pane.leave()
     }
     Connections {
@@ -1217,6 +1267,11 @@ SurfaceDialog {
             const submitted = pane.takeReaderReply(action, requestId)
             if (!submitted)
                 return
+            if (action === "page-labels") {
+                pageJump.finishLookup(result, error)
+                pageFetch.restart()
+                return
+            }
             if (error) {
                 if (action === "pages")
                     pane.handleRenderFailure(submitted.pages, error)
@@ -1275,6 +1330,17 @@ SurfaceDialog {
             }
             pageFetch.restart()
         }
+    }
+    PdfReaderPageJump {
+        id: pageJump
+        objectName: "pdfPageJump"
+        readerWidth: pane.width
+        pageCount: pane.sizes.length
+        readerPage: pane.currentPage
+        signature: pane.signature
+        onLookupRequested: pane.request("page-labels")
+        onPageChosen: page => pane.jumpToPage(page)
+        onClosed: pageFetch.restart()
     }
     Dialog {
         id: exportReview
@@ -1417,10 +1483,13 @@ SurfaceDialog {
         pageCount: pane.sizes.length
         readerPage: pane.currentPage
         bookmarkedPages: pane.bookmarkedExportPages
-        onSelectionReady: selectedPages => pane.savePageSubset(selectedPages, false)
-        onBundleReady: selectedPages => pane.savePageSubset(selectedPages, true)
+        bookmarkReview: pane.bookmarkReview
+        annotationReview: pane.annotationReview
+        reviewValid: pane.pageExportRevision === pane.organizerRevision
+        onSelectionReady: (selectedPages, bundle, kind) => pane.savePageSubset(selectedPages, bundle, kind)
         onClosed: {
             pane.pageExportSignature = ""
+            pane.pageExportRevision = -1
             pageFetch.restart()
         }
     }
@@ -1653,6 +1722,17 @@ SurfaceDialog {
             }
             Label { text: "/ " + pane.sizes.length }
             GlowButton { text: "›"; compact: true; Accessible.name: "下一页"; enabled: pane.currentPage + 1 < pane.sizes.length; onClicked: pane.goToPage(pane.currentPage + 1) }
+            GlowButton {
+                id: locatePage
+                objectName: "pdfLocatePage"
+                text: "定位"
+                compact: true
+                enabled: pane.jumpEnabled && !pane.busy && !pane.controller.inspecting
+                Accessible.name: "按 PDF 页标签或实际页序定位"
+                ToolTip.visible: hovered
+                ToolTip.text: "按 PDF 页标签或实际页序定位（Ctrl+G）"
+                onClicked: pageJump.open()
+            }
             ComboBox {
                 id: zoom
                 objectName: "pdfMainZoom"
@@ -1776,6 +1856,44 @@ SurfaceDialog {
                     Layout.fillWidth: true
                     model: ["目录与书签", "本次批注", "搜索结果", "页面文字", "原有批注"]
                 }
+                RowLayout {
+                    id: reviewBar
+                    Layout.fillWidth: true
+                    spacing: 3
+                    visible: pane.shownDocument && pane.reviewPages.length > 0
+                    readonly property int position: pane.reviewPages.indexOf(pane.currentPage)
+                    readonly property string kindLabel: pane.reviewKind === "bookmarks" ? "书签" : "批注"
+                    GlowButton {
+                        objectName: "pdfReviewPrevious"
+                        text: "‹"; compact: true
+                        Accessible.name: "上一个" + reviewBar.kindLabel + "复习页"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "上一复习页（阅读区 Shift+PgUp，首尾循环）"
+                        enabled: pane.jumpEnabled && ReaderNavigation.reviewTarget(pane.reviewPages, pane.currentPage, true) >= 0
+                        onClicked: pane.stepReview(true)
+                    }
+                    GlowButton {
+                        objectName: "pdfReviewSelection"
+                        Layout.fillWidth: true
+                        compact: true
+                        font.pixelSize: 11
+                        text: "复习 " + (reviewBar.position < 0 ? "–" : reviewBar.position + 1) + "/" + pane.reviewPages.length
+                        Accessible.name: reviewBar.kindLabel + text + "，查看选页和导出选项"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "按筛选出的" + reviewBar.kindLabel + "所在页复习，点击查看选页和导出选项"
+                        enabled: pane.jumpEnabled && !pane.busy && !pane.controller.inspecting
+                        onClicked: pane.beginPageSubset(pane.reviewKind)
+                    }
+                    GlowButton {
+                        objectName: "pdfReviewNext"
+                        text: "›"; compact: true
+                        Accessible.name: "下一个" + reviewBar.kindLabel + "复习页"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "下一复习页（阅读区 Shift+PgDown，首尾循环）"
+                        enabled: pane.jumpEnabled && ReaderNavigation.reviewTarget(pane.reviewPages, pane.currentPage, false) >= 0
+                        onClicked: pane.stepReview(false)
+                    }
+                }
                 StackLayout {
                     currentIndex: sideMode.currentIndex
                     Layout.fillWidth: true
@@ -1835,6 +1953,7 @@ SurfaceDialog {
                             onClicked: pane.restoreLastRemoval(true)
                         }
                         ListView {
+                            id: bookmarkList
                             objectName: "pdfBookmarksAndOutline"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -1912,6 +2031,7 @@ SurfaceDialog {
                             onClicked: pane.restoreLastRemoval(false)
                         }
                         ListView {
+                            id: annotationList
                             objectName: "pdfUserNotes"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -2261,7 +2381,7 @@ SurfaceDialog {
                     activeFocusOnTab: true
                     keyNavigationEnabled: false
                     Accessible.name: "PDF 阅读区"
-                    Accessible.description: "焦点在阅读区时，Home 和 End 跳到第一页和最后一页，Page Up 和 Page Down 逐页翻阅。"
+                    Accessible.description: "焦点在阅读区时，Home 和 End 跳到第一页和最后一页，Page Up 和 Page Down 逐页翻阅；按住 Shift 则在当前书签或批注的复习页间循环。"
                     Keys.onPressed: event => {
                         if (pane.handleReadingKey(event.key, event.modifiers, ownsReadingFocus))
                             event.accepted = true
@@ -2438,7 +2558,7 @@ SurfaceDialog {
                 enabled: pane.canExportPdf
                 onClicked: pane.exportPdf()
             }
-            GlowButton { text: "关闭"; enabled: !pane.busy || pane.action === "pages"; onClicked: pane.leave() }
+            GlowButton { text: "关闭"; enabled: !pane.busy || pane.action === "pages" || pane.action === "page-labels"; onClicked: pane.leave() }
         }
     }
 }

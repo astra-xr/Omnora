@@ -2,17 +2,27 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import "../../desktop/qml" as C
+import "../../desktop/qml/AllToolsState.js" as State
 import "../../desktop/qml/visual" as V
 Item {
     width: 960; height: 740
-    QtObject { id: backend; property var tools: []; function localPath(url){return url.toString()} }
+    QtObject {
+        id: backend
+        property var tools: []
+        property bool inspecting: false
+        function localPath(url){return url.toString()}
+        function inputMetadata(path){return {name:path, file:true, bytes:10, suffix:"PNG"}}
+    }
     ApplicationWindow {
         id: win
         width: 900; height: 700; visible: true
         property var visualUi: backdrop
         background: V.ProductionVisuals { id: backdrop; anchors.fill: parent }
         C.GlowButton { id: btn; x: 30; y: 28; text: "确定"; primary: true }
-        C.AllToolsCanvas { id: canvas; x:10; y:96; width:570; height:570; controller: backend }
+        C.AllToolsCanvas {
+            id: canvas; x:10; y:96; width:570; height:570; controller: backend
+            inputProfile: State.inputProfile(files, path => backend.inputMetadata(path))
+        }
         C.AllToolsCatalogPane { id: catalog; x:585; y:96; width:300; height:570 }
         C.FileDrop { id: drop; x:120; y:5; width:450; height:80; controller:backend; count:4 }
         V.ProductionTabTray {
@@ -69,6 +79,76 @@ Item {
             compare(menu.background.kind, "popover")
             verify(menu.background.enhanced)
             menu.close()
+        }
+        function test_skipToConflictingRows() {
+            const paths = Array.from({length:80}, (_, i) => i + ".png")
+            const queue = findChild(canvas, "allToolsInputQueue")
+            const next = findChild(canvas, "workspaceNextConflict")
+            const previous = findChild(canvas, "workspacePreviousConflict")
+            try {
+                canvas.files = paths
+                canvas.conflictRows = [2, 77]
+                tryCompare(queue, "count", 80)
+                tryVerify(() => next.visible && previous.visible && queue.height > 0 && queue.width > 0)
+                previous.clicked()
+                tryVerify(() => !!queue.itemAtIndex(77)?.located)
+                tryVerify(() => {
+                    const row = queue.itemAtIndex(77)
+                    const y = row.mapToItem(canvas.contentItem, 0, 0).y
+                    return y >= 0 && y + row.height <= canvas.contentItem.height + 1
+                })
+                next.clicked()
+                tryVerify(() => !!queue.itemAtIndex(2)?.located)
+                compare(canvas.files, paths)
+                canvas.conflictRows = [51]
+                compare(canvas.focusedConflict, -1)
+                verify(!previous.visible)
+                next.clicked()
+                tryVerify(() => !!queue.itemAtIndex(51)?.located)
+                canvas.files = paths.slice(1)
+                compare(canvas.focusedConflict, -1)
+                canvas.conflictRows = []
+                verify(!next.visible)
+            } finally {
+                canvas.conflictRows = []
+                canvas.files = []
+                canvas.contentItem.contentY = 0
+            }
+        }
+        function test_catalogRetainsRowsForEquivalentPriorities() {
+            const ids = ["pdf.a", "pdf.b", "pdf.c"]
+            try {
+                catalog.tools = ids.map(id => ({id, category:"PDF", label:id}))
+                catalog.hasInputs = true
+                catalog.recommendedIds = [ids[2]]
+                catalog.compatibleIds = ids.slice()
+                const row = findChild(catalog, "allToolsRow-pdf.c")
+                verify(!!row)
+                compare(catalog.catalog.first.id, ids[2])
+                catalog.compatibleIds = ids.slice().reverse()
+                catalog.recommendedIds = [ids[2]]
+                catalog.recentIds = [ids[0]]
+                catalog.favoriteIds = [ids[1]]
+                compare(findChild(catalog, "allToolsRow-pdf.c"), row)
+                catalog.recommendedIds = [ids[1]]
+                compare(catalog.catalog.first.id, ids[1])
+                catalog.filterMode = "inputs"
+                compare(catalog.resultCount, 3)
+                catalog.compatibleIds = null
+                compare(catalog.resultCount, 1)
+                catalog.filterMode = "recent"
+                compare(catalog.catalog.first.id, ids[0])
+                catalog.recentIds = [ids[1]]
+                compare(catalog.catalog.first.id, ids[1])
+            } finally {
+                catalog.tools = []
+                catalog.hasInputs = false
+                catalog.filterMode = "all"
+                catalog.compatibleIds = null
+                catalog.recommendedIds = []
+                catalog.recentIds = []
+                catalog.favoriteIds = []
+            }
         }
         function test_catalogScrollKeepsIcons() {
             const tools = []
@@ -152,6 +232,39 @@ Item {
                 catalog.browseFolds = ({})
             }
         }
+        function test_catalogFoldWhileScrolled() {
+            const tools = []
+            for (const group of ["doc", "privacy"])
+                for (let i = 0; i < 16; ++i)
+                    tools.push({id: group + "." + i, label: group + " " + i,
+                                category: group === "privacy" ? "隐私" : "文档"})
+            catalog.recentIds = tools.map(t => t.id)
+            catalog.filterMode = "recent"
+            catalog.tools = tools
+            const view = findChild(catalog, "allToolsCatalogScroll").contentItem
+            const header = findChild(catalog, "allToolsSection-隐私与安全")
+            function y() { return header.mapToItem(view, 0, 0).y }
+            try {
+                verify(!!header)
+                tryVerify(() => y() > view.height)
+                const expanded = view.contentHeight
+                for (let i = 0; i < 3; ++i) {
+                    view.contentY += y() - 12
+                    tryVerify(() => Math.abs(y() - 12) <= 1)
+                    mouseClick(header)
+                    tryVerify(() => view.contentHeight < expanded - 300)
+                    tryVerify(() => view.contentY + view.height <= view.contentHeight + 1)
+                    verify(y() >= 0 && y() + header.height <= view.height + 1)
+                    mouseClick(header)
+                    tryCompare(view, "contentHeight", expanded)
+                }
+            } finally {
+                view.contentY = 0
+                catalog.tools = []
+                catalog.filterMode = "all"
+                catalog.recentIds = []
+            }
+        }
         function test_lensReversal() {
             settings.visible = true
             settings.section = "general"
@@ -162,11 +275,15 @@ Item {
             const next = glass.group.children[0]
             try {
                 tryVerify(() => !lens.moving)
-                mouseMove(row, row.width / 2, row.height / 2)
-                tryVerify(() => lens.moving && lens.height > row.height + 2)
+                mouseMove(row, row.width / 2, row.height / 2, 0)
+                verify(lens.moving)
+                // Pin the real running lens at peak stretch before reversing.
+                // Polling can skip that entire frame on a loaded software renderer.
+                lens.phase = .28
+                verify(lens.height > row.height + 2)
                 verify(lens.frame(.56).y > lens.destination.y)
                 verify(lens.frame(.8).y < lens.destination.y)
-                mouseMove(next, next.width / 2, next.height / 2, 1)
+                mouseMove(next, next.width / 2, next.height / 2, 0)
                 // A mouse event can advance the animation clock by a frame.
                 // Check continuity at the captured turn, not one tick before it.
                 verify(glass.target === next && lens.origin.y > lens.destination.y + 1)

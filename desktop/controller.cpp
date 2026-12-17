@@ -1,10 +1,15 @@
 #include "controller.h"
 #include "desktopwallpaper.h"
+#include "toolhelpregistry.h"
+#include <QLocale>
 #include "queuepolicy.h"
 #include "taskcompletion.h"
+#include "taskresultoutputs.h"
+#include "taskresultpairs.h"
 #include "taskworkerlifecycle.h"
 #include "reportexports.h"
 #include "taskhistoryreview.h"
+#include "studyarchiverecord.h"
 #include <QCryptographicHash>
 #include <QDate>
 #include "jobpreflight.h"
@@ -17,7 +22,6 @@
 #endif
 #include <QCoreApplication>
 #include <QDateTime>
-#include <QClipboard>
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
@@ -38,15 +42,6 @@
 #include <utility>
 
 namespace {
-bool canOpenResult(const QFileInfo &file) {
- const auto suffix = file.suffix().toLower();
- static const QStringList formats = {"pdf", "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif",
-     "ico", "docx", "xlsx", "pptx", "rtf", "txt", "json", "csv", "zip", "mp4", "mkv", "webm",
-     "mov", "avi", "srt", "vtt", "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus", "html", "7z", "tar", "gz",
-     "md", "odt", "ods", "odp", "epub"};
- return file.isDir() || formats.contains(suffix);
-}
-
 QString batchSession(const QJsonObject &request) {
  if (request.value("tool").toString() != "folder.batch") return {};
  const auto id = request.value("params").toObject().value("session").toString();
@@ -65,6 +60,8 @@ bool resumable(const QJsonObject &request)
 Controller::Controller(const QString &taskDirectory, QObject *parent)
  : QObject(parent), engineRegistry(QCoreApplication::applicationDirPath()),
    toolRegistry([this](QProcess &process) { configure(process); }),
+   viewer([this](QProcess &process, const QVariantMap *paths) { configure(process, paths); }),
+   inputAssistance([this](QProcess &process, const QVariantMap *paths) { configure(process, paths); }),
    inspection([this](QProcess &process, const QVariantMap *paths) {
     configure(process, paths);
     auto env = process.processEnvironment();
@@ -78,6 +75,7 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
    }),
    previews(inspection), taskStore(taskDirectory), projectCatalog(taskDirectory), extensionStore(taskDirectory), flowSchedule(taskDirectory) {
  loadHistory();
+ connect(this, &Controller::projectsChanged, this, &Controller::draftTasksChanged);
  m_presets = QSettings().value("tools/presets").toList();
  const QSettings preferences;
  m_favorites = preferences.value("tools/favorites").toStringList();
@@ -87,6 +85,7 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
   setStatus(QStringLiteral("正在加载工具…"));
  });
  connect(&toolRegistry, &ToolRegistry::changed, this, [this] {
+  helpSearchReady = false;
   emit toolsChanged();
   setStatus({});
  });
@@ -158,6 +157,7 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
      }
     }
     findings["matches"] = matches;
+    findings["studyRevision"] = studyReview.capture(request, findings);
    }
    emit librarySearchReady(id, findings, {});
   }
@@ -244,6 +244,49 @@ void Controller::configure(QProcess &process, const QVariantMap *overrides)
 {
  configureWorkerProcess(process, engineRegistry, overrides);
 }
+QVariantMap Controller::helpEntry(const QString &id) const
+{
+ return ToolHelpRegistry::entry(id, QLocale().bcp47Name());
+}
+
+QVariantList Controller::helpTopics(const QString &query, const QString &kind,
+                                    const QString &group, int limit) const
+{
+ // Index only the bundled guides and registered metadata, on first use.
+ // No worker process, user input, task history, or preference is read here.
+ if (!helpSearchReady) {
+  helpSearch.rebuild(toolRegistry.tools(), QLocale().bcp47Name());
+  helpSearchReady = true;
+ }
+ return helpSearch.topics(query, kind, group, limit);
+}
+
+QString Controller::helpFormat(const QVariantMap &tool) const
+{
+ const auto id = tool.value("id").toString();
+ return ToolHelpRegistry::inputDetails(toolRegistry.find(id), helpEntry(id));
+}
+
+QVariantList Controller::helpParameters(const QVariantMap &tool) const
+{
+ const auto id = tool.value("id").toString();
+ return ToolHelpRegistry::parameterDetails(toolRegistry.find(id), helpEntry(id));
+}
+
+QString Controller::helpTip(const QVariantMap &tool, const QString &key) const
+{
+ const auto id = tool.value("id").toString();
+ const auto guide = helpEntry(id);
+ if (guide.isEmpty()) return {};
+ const auto tip = ToolHelpRegistry::parameterTip(guide, key);
+ if (!tip.isEmpty()) return tip;
+ for (const auto &row : ToolHelpRegistry::parameterDetails(toolRegistry.find(id), guide)) {
+  const auto field = row.toMap();
+  if (field.value("key").toString() == key) return field.value("tip").toString();
+ }
+ return {};
+}
+
 void Controller::reload(){toolRegistry.reload();}
 QString Controller::localPath(const QUrl &url)const{return url.isLocalFile()?url.toLocalFile():QString();}
 
@@ -347,33 +390,31 @@ QVariantMap Controller::compareTaskResults(const QString &before, const QString 
 }
 
 QVariantList Controller::resultItems(int index) const {
- if (index < 0 || index >= m_jobs.size()) return {};
- const auto job = m_jobs.at(index).toMap();
- const QFileInfo directory(job.value("directory").toString());
- QVariantList items;
- for (const auto &value : job.value("outputs").toList()) {
-  auto item = value.toMap();
-  const QFileInfo file(item.value("path").toString());
-  const bool available = isTaskOutput(directory, file);
-  const auto recordedSize = item.value("bytes", -1).toLongLong();
-  item.insert("available", available);
-  item.insert("canOpen", available && canOpenResult(file));
-  item.insert("sizeChanged", available && file.isFile() && recordedSize >= 0 && recordedSize != file.size());
-  item.insert("pdf", file.isFile() && file.suffix().compare("pdf", Qt::CaseInsensitive) == 0);
-  items.append(item);
- }
- return items;
+ return TaskResultOutputs::review(m_jobs.value(index).toMap());
+}
+
+bool Controller::isDocumentFormat(const QString &name) const
+{
+ return TaskResultOutputs::isDocumentName(name, viewer.formatFilters());
+}
+
+QVariantList Controller::readableTaskDocuments(int index, const QString &taskId, const QVariantList &paths) const
+{
+ return TaskResultOutputs::readableDocuments(m_jobs.value(index).toMap(), taskId, paths, viewer.formatFilters());
+}
+
+QVariantMap Controller::taskDocumentPairs(const QString &oldId, const QString &newId) const
+{
+ return TaskResultPairs::candidates(m_jobs, oldId, newId, viewer.formatFilters());
+}
+
+QVariantList Controller::readableTaskPair(const QString &oldId, const QString &newId, const QString &relative) const
+{
+ return TaskResultPairs::checkedPair(m_jobs, oldId, newId, relative, viewer.formatFilters());
 }
 
 QVariantList Controller::useResults(int index, const QVariantList &paths) const {
- const auto available = resultItems(index);
- QVariantList selected;
- for (const auto &value : available) {
-  const auto item = value.toMap();
-  if (item.value("available").toBool() && paths.contains(item.value("path")))
-   selected.append(item.value("path"));
- }
- return selected;
+ return TaskResultOutputs::checkedPaths(m_jobs.value(index).toMap(), paths);
 }
 
 QVariantMap Controller::scanQualityPages(int index, const QString &reportPath) const
@@ -437,9 +478,8 @@ QString Controller::addTaskResultsToLibrary(const QString &libraryId, const QStr
 }
 
 bool Controller::openResult(int index, const QString &path) {
- if (useResults(index, {path}).isEmpty()) return false;
- const QFileInfo file(path);
- if (!canOpenResult(file)) return false;
+ if (TaskResultOutputs::checkedPaths(m_jobs.value(index).toMap(), {path}, TaskResultOutputs::Use::Open).isEmpty())
+  return false;
  return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
@@ -526,10 +566,6 @@ void Controller::clearStudioPreview() {
 
 void Controller::playStudioSample(const QUrl &url) {
  previews.playStudioSample(url);
-}
-
-void Controller::copyText(const QString &text) {
- if (text.size() <= 500000) QGuiApplication::clipboard()->setText(text);
 }
 
 void Controller::previewPdfCompression(const QVariantList &inputs, const QString &pages, int targetKiB, int page) {
@@ -785,6 +821,7 @@ QString Controller::validateLibraryCollectionHit(const QString &id, const QStrin
 QString Controller::startLibrarySearch(const QString &id, const QVariantMap &filter, const QStringList &shown,
                                       const QString &command, QJsonObject request) {
  if (inspecting()) return QStringLiteral("请等待当前检查完成");
+ studyReview = {};
  auto scope = projectCatalog.librarySearchScope(id, filter, shown);
  std::unique_ptr<QLockFile> lock;
  if (command == "search-project" && scope.value("indexEnabled").toBool()) {
@@ -929,7 +966,9 @@ bool Controller::submitPreset(const QString &identity, const QString &tool, cons
                               const QVariantList &inputs, const QVariantMap &params, const QString &output)
 {
  const auto key = presetUsageKey(identity);
- if (key.isEmpty() || inputs.isEmpty() || output.trimmed().isEmpty() ||
+ // Templates are the only input-free preset. Markdown drafts are internal
+ // and intentionally never stored in a preset.
+ if (key.isEmpty() || (inputs.isEmpty() != (tool == "doc.template")) || output.trimmed().isEmpty() ||
      (steps.isEmpty() == tool.isEmpty()) || steps.size() > 32)
   return false;
  QVariantMap request{{"inputs", inputs}, {"output", output}, {"_presetUsageKey", key}};
@@ -982,7 +1021,7 @@ QString Controller::submitImageTargetRetry(int index, const QVariantList &output
   if (item == items.cend()) return QStringLiteral("选中的图片不属于此任务");
   const auto row = item->toMap();
   const auto detail = row.value("imageTargetRetry").toMap();
-  if (!row.value("available").toBool() || row.value("sizeChanged").toBool() || detail.isEmpty())
+  if (!row.value("canReuse").toBool() || detail.isEmpty())
    return QStringLiteral("选中的图片已变化或不是超出目标的结果");
   const auto currentTarget = row.value("target_bytes").toLongLong();
   const auto currentFormat = detail.value("format").toString();
@@ -1012,6 +1051,11 @@ QString Controller::submitImageTargetRetry(int index, const QVariantList &output
                                     {"params", params}, {"output", output}}),
          QStringLiteral("重试压缩所选原图"));
  return m_jobs.size() > before ? QString{} : QStringLiteral("未能添加重试任务");
+}
+
+QVariantMap Controller::checkStudyArchiveRecord(const QString &library, const QString &path) const
+{
+ return StudyArchiveRecord::inspect(m_jobs, projectCatalog.libraryView(), library, path);
 }
 
 QString Controller::submitScanRetry(int index, const QString &report, const QVariantList &paths, const QString &output)
@@ -1347,7 +1391,8 @@ QVariantMap Controller::inputMetadata(const QString &path) const
  if (!info.isAbsolute() || !info.exists()) return {};
  const bool regular = info.isFile();
  return {{"name", info.fileName()}, {"directory", info.isDir()}, {"file", regular},
-         {"suffix", info.suffix().toUpper()}, {"bytes", regular ? info.size() : -1}};
+         {"suffix", info.suffix().toUpper()}, {"bytes", regular ? info.size() : -1},
+         {"modifiedMs", regular ? info.lastModified().toMSecsSinceEpoch() : -1}};
 }
 
 void Controller::enqueue(QJsonObject json, QString title, int existing, const QString &jobId,
@@ -1454,6 +1499,9 @@ void Controller::startJob(WorkerSlot &slot, Request request, bool heavy)
  slot.index = request.index;
  slot.heavy = heavy;
  slot.request = std::move(request.json);
+ const auto tool = slot.request.value("tool").toString();
+ slot.draft = tool.isEmpty() || TaskStore::hasPassword(slot.request)
+     ? TaskDrafts::Entry{} : TaskDrafts::capture(slot.request, toolRegistry.find(tool));
  slot.reply = {};
  slot.cancelTimedOut = false;
  slot.temp = std::make_unique<QTemporaryDir>();
@@ -1512,9 +1560,16 @@ void Controller::finishJob(WorkerSlot &slot, QVariantMap values){
   values.insert("canResume", canResume);
  }
  const int finished=slot.index;
+ const auto draft = std::exchange(slot.draft, {});
+ const bool remember = state == QStringLiteral("完成") && !draft.tool.isEmpty();
+ if (remember) {
+  const auto job = m_jobs.at(finished).toMap();
+  taskDrafts.remember(job.value("taskId").toString(), job.value("projectId").toString(), draft);
+ }
  slot.index=-1;
  slot.temp.reset();
  update(finished,values,&request);
+ if (remember) emit draftTasksChanged();
  QTimer::singleShot(0,this,&Controller::startNext);
 }
 void Controller::cancel(int index) {
@@ -1670,6 +1725,67 @@ QString Controller::taskDiagnosticBatch(const QStringList &taskIds)
      [this](const QString &id) { return taskStore.events(id); });
 }
 
+QString Controller::applicationLogPreview(int limit, bool problemsOnly, bool summaryOnly, const QString &format) const
+{
+ if (!TaskHistoryReview::validLogLimit(limit)) return {};
+ return TaskHistoryReview::applicationLog(
+     taskStore.recentLogEvents(limit + 1, problemsOnly), toolRegistry.tools(), limit, problemsOnly, summaryOnly, format);
+}
+
+QString Controller::copyApplicationLogSummary(const QString &preview, int limit, bool problemsOnly)
+{
+ const auto report = applicationLogPreview(limit, problemsOnly, true, "txt");
+ if (report.isEmpty() || report != preview)
+  return QStringLiteral("摘要或所选范围已变化，请刷新预览后再复制。");
+ return copyText(report);
+}
+
+static QString writeReviewedLog(const QUrl &destination, const QString &report, const QString &format)
+{
+ const auto path = destination.isLocalFile() ? destination.toLocalFile() : QString{};
+ if (path.isEmpty() || !destination.host().isEmpty() || comparableTaskPath(path).startsWith("//") ||
+     destination.hasQuery() || destination.hasFragment())
+  return QStringLiteral("请选择本地文件位置");
+ const auto failure = QStringLiteral("无法保存应用日志，请检查文件夹权限或选择新文件名。");
+ return format == "txt" ? ReportExports::writeNewTextReport(QFileInfo(path), report.toUtf8(), failure)
+                        : ReportExports::writeNewJsonReport(QFileInfo(path), report.toUtf8(), failure);
+}
+
+QString Controller::exportApplicationLog(const QString &preview, const QUrl &destination,
+                                         int limit, bool problemsOnly, bool summaryOnly, const QString &format) const
+{
+ const auto report = applicationLogPreview(limit, problemsOnly, summaryOnly, format);
+ if (report.isEmpty() || report != preview)
+  return QStringLiteral("任务记录、引擎状态或格式已变化，请刷新预览后再保存。");
+ return writeReviewedLog(destination, report, format);
+}
+
+QVariantMap Controller::taskLogPreview(const QString &taskId, int limit, bool problemsOnly,
+                                       bool summaryOnly, const QString &format) const
+{
+ if (!TaskHistoryReview::validLogLimit(limit)) return {};
+ return TaskHistoryReview::taskLog(taskStore.recentLogEvents(limit + 1, problemsOnly, taskId),
+                                   toolRegistry.tools(), m_jobs, taskId, limit, problemsOnly, summaryOnly, format);
+}
+
+QString Controller::copyTaskLogSummary(const QString &taskId, const QVariantMap &reviewed,
+                                       int limit, bool problemsOnly)
+{
+ const auto current = taskLogPreview(taskId, limit, problemsOnly, true, "txt");
+ if (current.isEmpty() || current != reviewed)
+  return QStringLiteral("所选任务或摘要已变化，请刷新预览后再复制。");
+ return copyText(current.value("text").toString());
+}
+
+QString Controller::exportTaskLog(const QString &taskId, const QVariantMap &reviewed, const QUrl &destination,
+                                  int limit, bool problemsOnly, bool summaryOnly, const QString &format) const
+{
+ const auto current = taskLogPreview(taskId, limit, problemsOnly, summaryOnly, format);
+ if (current.isEmpty() || current != reviewed)
+  return QStringLiteral("所选任务、范围或内容已变化，请刷新预览后再保存。");
+ return writeReviewedLog(destination, current.value("text").toString(), format);
+}
+
 QString Controller::exportTaskDiagnosticBatch(const QStringList &taskIds, const QUrl &destination)
 {
  const auto report = taskDiagnosticBatch(taskIds);
@@ -1711,6 +1827,8 @@ void Controller::clearHistory(){
  if (settings.status() != QSettings::NoError)
   reportHistoryError(QStringLiteral("无法清除旧版历史备份"));
  m_jobs.clear();
+ taskDrafts.clear();
+ emit draftTasksChanged();
  retryRequests.clear();
  scanQualitySources.clear();
  workflowSamples.clear();

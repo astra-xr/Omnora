@@ -1,8 +1,16 @@
 .pragma library
 
 const keywords = {
+    "helpCenter": "帮助中心 使用说明 说明文档 操作指南 使用指南 离线帮助 help manual docs guide",
+    "viewer": "文档预览 只读 打开文件 查看文档 阅读 电子书 源代码 文档阅读器 全文查找 十六进制 office word excel powerpoint docx xlsx pptx odt ods odp pdf epub fb2 rtf ebook md markdown json csv tsv txt xml html yaml toml hex source",
+    "data.csv_group": "分组统计 分组汇总 按键汇总 计数 精确求和 分组求和 按列合计 group by sum aggregate count csv tsv",
+    "data.csv_unpivot": "宽表转长表 取消透视 反透视 列转行 指标展开 melt unpivot csv tsv tidy wide to long",
+    "doc.split_markdown": "Markdown 按标题拆分 拆章 分章 拆讲义 拆笔记 章节 索引 围栏 md markdown mdown mkd atx split headings chapters",
+    "doc.join_markdown": "合并 Markdown 合订讲义 拼接笔记 合并笔记 章节 拼回 原样拼接 拆章还原 编号 md markdown mdown mkd join merge reassemble chapters",
     "doc.pdf": "office word excel powerpoint doc docx xlsx pptx odt 文档转换 办公转pdf export pdf",
     "pdf.merge": "合并文件 合并文档 拼接 combine join merge",
+    "pdf.split_spread": "双页分割 扫描拆页 书籍拆页 跨页拆开 拆左右页 扫描书页 中缝 对开 split spread facing page scan",
+    "pdf.booklet": "双面打印 小册子 对折 装订 拼版 骑马订 印刷 booklet imposition print saddle stitch duplex",
     "pdf.split": "拆页 拆分 拆开 分页 split extract pages",
     "pdf.compress_target": "减小pdf体积 压缩PDF 变小 缩小 optimize shrink compress",
     "pdf.ocr": "文字识别 扫描件 转文字 图片文字 可搜索 recognize scan searchable",
@@ -22,7 +30,9 @@ const keywords = {
     "file.dedupe_collection": "重复文件 清理重复项 hash duplicate dedup",
     "file.archive": "打包 加压 解压 压缩包 zip 7z tar gz archive unzip",
     "text.encoding": "乱码 utf8 utf-8 gbk bom encoding",
-    "data.convert": "转换表格 json yaml yml csv xml 数据格式"
+    "text.normalize_newlines": "统一文本换行 行尾 行结束符 回车 转换换行 lf crlf cr line endings newline",
+    "data.convert": "转换表格 json yaml yml csv xml 数据格式",
+    "data.csv_join": "横向拼表 按键合并 两表关联 主键匹配 组合键 左连接 内连接 vlookup csv tsv join lookup"
 }
 
 function normalized(value) {

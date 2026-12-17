@@ -13,6 +13,8 @@ SurfaceDialog {
     height: Math.min(610, parent.height - 40)
     modal: true
     required property var controller
+    helpProvider: controller
+    helpId: "page.flowRules"
     required property var editor
     property var rules: []
     property string ruleId: ""

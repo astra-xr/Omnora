@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import "ToolHelpData.js" as HelpData
 
 SurfaceDialog {
     id: editor
@@ -13,6 +14,8 @@ SurfaceDialog {
     height: parent.height - 22
     modal: true
     required property var controller
+    helpProvider: controller
+    helpId: "page.flowEditor"
     property var files: []
     property string outputDirectory: ""
     property var nodes: []
@@ -22,6 +25,7 @@ SurfaceDialog {
     property point wireEnd: Qt.point(0, 0)
     property var moving: null
     property bool showNodeProperties: true
+    property bool reviewed: false
     readonly property var selected: nodes.find(node => node.id === chosenId) || null
     readonly property var tools: Array.from(controller.tools).filter(item => item.id !== "folder.batch"
         && !item.params.some(param => param.kind === "password"))
@@ -317,9 +321,10 @@ SurfaceDialog {
         return {version: 1, nodes: nodes}
     }
 
-    function runToSelected() {
+    function planFor(stopId) {
+        if (!stopId) return model()
         const required = new Set()
-        const queue = [chosenId]
+        const queue = [stopId]
         while (queue.length) {
             const id = queue.pop()
             const node = nodes.find(entry => entry.id === id)
@@ -327,9 +332,45 @@ SurfaceDialog {
             required.add(id)
             queue.push(...node.from)
         }
-        const plan = {version: 1, nodes: nodes.filter(node => required.has(node.id))}
-        const error = controller.submitGraph(plan, files, outputDirectory)
-        notice = error || "已提交所选节点及其上游，可在任务中心查看产物"
+        return {version: 1, nodes: nodes.filter(node => required.has(node.id))}
+    }
+
+    function locateNode(id, guidance) {
+        if (!nodes.some(node => node.id === id)) return
+        chosenId = id
+        showNodeProperties = true
+        notice = id + "：" + guidance
+        // The properties pane changes the available width. Centre only after
+        // the layout has settled, keeping the canvas and all links unmodified.
+        Qt.callLater(() => {
+            if (chosenId !== id || !diagram[id]) return
+            const point = diagram[id], view = area.contentItem
+            view.contentX = Math.max(0, Math.min(view.contentWidth - view.width, point.x + 68 - view.width / 2))
+            view.contentY = Math.max(0, Math.min(view.contentHeight - view.height, point.y + 22 - view.height / 2))
+            properties.contentItem.contentY = 0
+        })
+    }
+
+    function startPlan(stopId, preview) {
+        const leaf = !stopId && unfinishedBranch()
+        if (leaf) {
+            locateNode(leaf.id, "此筛选分支还没有处理步骤，请连接工具节点。")
+            return
+        }
+        // A direct run is still direct. Once the user has reviewed a plan,
+        // going back to the canvas must not bypass the preview safeguards.
+        if (preview || reviewed) {
+            reviewed = true
+            previewBox.showPlan(stopId)
+            return
+        }
+        notice = controller.submitGraph(planFor(stopId), files, outputDirectory)
+        if (!notice) afterSubmit(stopId)
+    }
+
+    function afterSubmit(stopId) {
+        if (stopId) notice = "已提交所选节点及其上游，可在任务中心查看产物"
+        else close()
     }
 
     function unfinishedBranch() {
@@ -418,7 +459,18 @@ SurfaceDialog {
         }
     }
 
-    FlowPreview { id: previewBox; controller: editor.controller }
+    FlowPreview {
+        id: previewBox
+        objectName: "editorFlowPreview"
+        controller: editor.controller
+        editorRef: editor
+        onSubmitted: editor.afterSubmit(stopId)
+        onLocate: (id, advice) => editor.locateNode(id, advice)
+    }
+    onClosed: {
+        previewBox.close()
+        reviewed = false
+    }
 
     FileDialog {
         id: pickFiles
@@ -648,9 +700,10 @@ SurfaceDialog {
             }
             GlowButton {
                 compact: true
+                objectName: "runFlowToNode"
                 text: "运行至此节点"
                 enabled: editor.files.length > 0 && !!editor.outputDirectory && !!editor.selected && editor.selected.kind === "tool"
-                onClicked: editor.runToSelected()
+                onClicked: editor.startPlan(editor.chosenId, false)
             }
             GlowButton { text: "打开"; compact: true; quiet: true; onClicked: openGraph.open() }
             GlowButton { text: "保存"; compact: true; quiet: true; enabled: !!editor.nodes.length; onClicked: saveGraph.open() }
@@ -664,15 +717,10 @@ SurfaceDialog {
                 onClicked: editor.showNodeProperties = !editor.showNodeProperties
             }
             GlowButton {
+                objectName: "previewEditorFlow"
                 text: "预演"; glyph: "search"
                 enabled: !!editor.nodes.length && !editor.controller.inspecting
-                onClicked: {
-                    if (editor.unfinishedBranch()) {
-                        editor.notice = "每条分支都要连接到工具节点"
-                        return
-                    }
-                    previewBox.showPlan(editor.model(), editor.files)
-                }
+                onClicked: editor.startPlan("", true)
             }
         }
         RowLayout {
@@ -701,6 +749,7 @@ SurfaceDialog {
                 border.color: Theme.border
                 ScrollView {
                     id: area
+                    objectName: "flowCanvasScroll"
                     anchors.fill: parent
                     anchors.margins: 2
                     clip: true
@@ -911,33 +960,22 @@ SurfaceDialog {
                         currentIndex: editor.selected && editor.selected.mode === "batch" ? 1 : 0
                         onActivated: editor.update({mode: currentIndex ? "batch" : "each"})
                     }
+                    ToolHelp {
+                        id: nodeGuide
+                        Layout.fillWidth: true
+                        provider: editor.controller
+                        tool: editor.spec
+                    }
                     Repeater {
                         model: editor.spec ? editor.spec.params.filter(param => param.kind !== "internal") : []
-                        delegate: ColumnLayout {
-                            id: option
+                        delegate: ToolParameterEditor {
                             required property var modelData
-                            readonly property var value: editor.selected && editor.selected.params
-                                ? editor.selected.params[modelData.key] ?? modelData.default : modelData.default
+                            parameter: modelData
                             Layout.fillWidth: true
-                            Label { text: option.modelData.label; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                            ComboBox {
-                                Layout.fillWidth: true
-                                visible: option.modelData.kind === "choice"
-                                model: option.modelData.choices
-                                currentIndex: model.indexOf(option.value)
-                                onActivated: editor.editParam(option.modelData.key, currentText)
-                            }
-                            CheckBox {
-                                visible: option.modelData.kind === "bool"
-                                checked: String(option.value) === "true"
-                                onToggled: editor.editParam(option.modelData.key, checked ? "true" : "false")
-                            }
-                            TextField {
-                                Layout.fillWidth: true
-                                visible: !["choice", "bool"].includes(option.modelData.kind)
-                                text: String(option.value ?? "")
-                                onTextEdited: editor.editParam(option.modelData.key, text)
-                            }
+                            value: editor.selected?.params?.[modelData.key] ?? modelData.default
+                            defaultChoice: false
+                            hint: HelpData.tip(editor.controller, editor.spec, modelData, nodeGuide.guideEntry)
+                            onEdited: value => editor.editParam(modelData.key, value)
                         }
                     }
                     GlowButton {
@@ -949,22 +987,16 @@ SurfaceDialog {
                 }
             }
         }
-        Label { Layout.fillWidth: true; text: editor.notice; visible: !!text; wrapMode: Text.Wrap; color: Theme.secondary }
+        Label { Layout.fillWidth: true; text: editor.notice; visible: !!text; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; color: Theme.secondary }
     }
     footer: RowLayout {
         Item { Layout.fillWidth: true }
         GlowButton { text: "关闭"; onClicked: editor.close() }
         GlowButton {
-            text: "运行工作流"; primary: true; Layout.margins: 8
+            objectName: "runEditorFlow"
+            text: editor.reviewed ? "预演后运行" : "运行工作流"; primary: true; Layout.margins: 8
             enabled: editor.nodes.length > 0 && editor.files.length > 0 && !!editor.outputDirectory
-            onClicked: {
-                if (editor.unfinishedBranch()) {
-                    editor.notice = "每条分支都要连接到工具节点"
-                    return
-                }
-                editor.notice = editor.controller.submitGraph(editor.model(), editor.files, editor.outputDirectory)
-                if (!editor.notice) editor.close()
-            }
+            onClicked: editor.startPlan("", false)
         }
     }
 }

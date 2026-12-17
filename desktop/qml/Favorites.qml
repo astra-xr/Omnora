@@ -4,6 +4,8 @@ import QtQuick.Layouts
 
 SurfaceDialog {
     id: pane
+    helpProvider: pane.controller
+    helpId: "page.favorites"
     required property var controller
     required property var defaults
     property var order: []

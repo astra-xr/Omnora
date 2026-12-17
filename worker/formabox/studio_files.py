@@ -16,6 +16,8 @@ import zipfile
 from .core import (BatchPaused, Context, checked_path, copy_content, display_path, extended_path, integer, invoke,
                    output_path, param, path_is_link, regular_files, safe_name, tool, truth, walk_tree)
 
+from .office_batch import PDF_SUFFIXES, position as office_position
+
 LIMIT = 5000
 
 
@@ -235,7 +237,7 @@ def archive_tool(ctx, inputs, params):
 BATCH = {
     '转换为 JPEG': ('image.convert', {'format': 'jpg'}, {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff', '.avif'}),
     '图片压到 100 KiB': ('image.compress', {'format': 'jpg', 'target_kib': '100'}, {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff', '.avif'}),
-    'Office 转 PDF': ('doc.pdf', {}, {'.doc', '.docx', '.odt', '.xls', '.xlsx', '.ppt', '.pptx', '.rtf'}),
+    'Office 转 PDF': ('doc.pdf', {}, PDF_SUFFIXES),
     '视频转换为 MP4': ('video.convert', {'format': 'mp4'}, {'.avi', '.mp4', '.mkv', '.mov', '.webm', '.m4v'}),
     '音频转换为 MP3': ('audio.convert', {'format': 'mp3'}, {'.wav', '.flac', '.ogg', '.aac', '.opus', '.mp3', '.m4a'}),
 }
@@ -345,7 +347,7 @@ def run_folder_batch(ctx, inputs, params):
             ctx.check()
             if ctx.cancel and ctx.cancel.with_name(ctx.cancel.name + '.pause').is_file():
                 raise BatchPaused('已在文件边界暂停，已提交结果将保留')
-            ctx.tick(index, len(records), name)
+            ctx.tick(index, len(records), office_position(index, len(records)) if spec == 'doc.pdf' else name)
             relative = PurePosixPath(name)
             parent = results.joinpath(*relative.parts[:-1]) if truth(options['preserve']) else results
             key = hashlib.sha256(name.encode('utf-8')).hexdigest()[:16]
@@ -385,5 +387,9 @@ def run_folder_batch(ctx, inputs, params):
                                          ensure_ascii=False, indent=2), encoding='utf-8')
         temporary.replace(summary)
         if errors:
+            if spec == 'doc.pdf':
+                first = next(i for i, row in enumerate(records) if row[0] == errors[0]['file'])
+                raise ValueError(f"{office_position(first, len(records))} 未完成，共 {len(errors)} 份失败。"
+                                 f"可续跑，详见输出目录中的 {directory.name}/{summary.name}")
             raise ValueError(f'{len(errors)} 个文件未完成。可续跑，报告位于 {display_path(summary)}')
         return dict(directory=output_path(directory), files=[output_path(results), output_path(summary)])

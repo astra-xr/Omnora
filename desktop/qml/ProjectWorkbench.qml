@@ -7,6 +7,8 @@ import QtQuick.Dialogs
 SurfaceDialog {
     id: pane
     required property var controller
+    helpProvider: controller
+    helpId: "page.projects"
     required property var libraryView
     signal inputsActivated(var paths)
     signal previewRequested(string path)

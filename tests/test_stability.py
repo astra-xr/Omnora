@@ -93,3 +93,60 @@ def test_workflow_on_windows_long_unicode_paths(tmp_path):
     result, = map(Path, reply['files'])
     assert result.read_text(encoding='utf-8') == '测试文字\n'
     assert source.is_file()
+
+
+def test_cancel_at_publication_leaves_no_partial_success(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    source = tmp_path / '原件.txt'
+    original = '点了取消后原件仍在'.encode()
+    source.write_bytes(original)
+    output = tmp_path / 'results'
+    cancel = tmp_path / 'cancel'
+    task_id = 'db' * 16
+    request = dict(tool='file.split', inputs=[str(source)], output=str(output),
+                   output_commit_id=task_id, cancel=str(cancel))
+
+    @contextmanager
+    def cancel_after_receipt():
+        # Inject only the timing: execute() still writes and flushes the real
+        # receipt, handles cancellation and performs its own staging cleanup.
+        marker, = output.glob('.formabox-*/.omnora-commit.json')
+        receipt = json.loads(marker.read_text(encoding='utf-8'))
+        assert receipt['task_id'] == task_id and len(receipt['outputs']) == 2
+        cancel.touch()
+        yield
+
+    with monkeypatch.context() as injection:
+        injection.setattr(core, 'nullcontext', cancel_after_receipt)
+        with pytest.raises(core.Cancelled):
+            core.execute(request)
+    assert list(output.iterdir()) == [] and source.read_bytes() == original
+
+    cancel.unlink()
+    result = core.execute(request)
+    committed = output / f'Omnora-{task_id}'
+    assert Path(result['directory']) == committed and len(result['files']) == 2
+    assert Path(result['files'][1]).read_bytes() == original
+    with pytest.raises(FileExistsError):
+        core.execute(request)
+    assert list(output.iterdir()) == [committed] and source.read_bytes() == original
+
+
+def test_marker_cancellation_reaps_live_engine(tmp_path, monkeypatch):
+    cancel = tmp_path / 'cancel'
+    spawn = subprocess.Popen
+    children = []
+
+    def track(*args, **kwargs):
+        children.append(spawn(*args, **kwargs))
+        return children[-1]
+
+    monkeypatch.setattr(core.subprocess, 'Popen', track)
+    with pytest.raises(core.Cancelled):
+        core.Context(tmp_path, cancel).run([
+            sys.executable, '-c',
+            'import pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); time.sleep(30)',
+            str(cancel),
+        ], timeout=10)
+    assert cancel.exists() and len(children) == 1 and children[0].returncode is not None

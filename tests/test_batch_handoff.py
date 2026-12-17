@@ -5,12 +5,13 @@ import random
 import stat
 import subprocess
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from PIL import Image
 
-from formabox.core import execute
+from formabox import batch_handoff, delivery_verify, folder_hash_manifest
+from formabox.core import Context, execute
 
 
 def run(tool, sources, destination, **params):
@@ -66,6 +67,72 @@ def test_no_partial_result_for_collision(tmp_path, tool):
     with pytest.raises(ValueError, match='相对路径冲突'):
         run(tool, [a, b], out)
     assert list(out.iterdir()) == []
+
+
+def test_zip_and_reader_share_inclusive_limits_and_roll_back_overflow(tmp_path, monkeypatch):
+    source = tmp_path / '资料'
+    (source / '空').mkdir(parents=True)
+    (source / '一').write_bytes(b'abc')
+    (source / '二').write_bytes(b'de')
+    first = Path(run('file.zip_handoff', [source], tmp_path / 'baseline')['files'][0])
+    with zipfile.ZipFile(first) as packed:
+        marker_size = packed.getinfo(batch_handoff.MANIFEST).file_size
+        # Small archive without a comment: 22 bytes follow the central directory.
+        directory_size = first.stat().st_size - packed.start_dir - 22
+    limits = [
+        (folder_hash_manifest, 'MAX_FILE_BYTES', 3, '大小上限'),
+        (folder_hash_manifest, 'MAX_TOTAL_BYTES', 5, '大小上限'),
+        (delivery_verify, 'MAX_ZIP_ENTRIES', 5, '条目'),
+        (delivery_verify, 'MAX_MANIFEST', marker_size, '清单超过'),
+        (delivery_verify, 'MAX_ZIP_DIRECTORY', directory_size, '目录记录'),
+    ]
+    for module, key, bound, _ in limits:
+        monkeypatch.setattr(module, key, bound)
+    accepted = run('file.zip_handoff', [source], tmp_path / 'zip')['files']
+    report, = run('file.verify_zip_handoff', accepted, tmp_path / 'checks')['files']
+    result = json.loads(Path(report).read_bytes())
+    assert result['verdict'] == 'match' and result['counts']['matched'] == 2
+    for module, key, bound, message in limits:
+        out = tmp_path / key
+        with monkeypatch.context() as patch:
+            patch.setattr(module, key, bound - 1)
+            if key != 'MAX_ZIP_DIRECTORY':
+                patch.setattr(batch_handoff, '_write_exact', lambda *a, **kw: pytest.fail('payload read'))
+            with pytest.raises(ValueError, match=message):
+                run('file.zip_handoff', [source], out)
+        assert not list(out.iterdir())
+    assert (source / '一').read_bytes() == b'abc' and (source / '二').read_bytes() == b'de'
+
+
+def test_zip_path_budget_includes_files_prefix(tmp_path):
+    # POSIX can have a much lower absolute path limit. Test the format bound
+    # independently of the host filesystem with 64 portable components.
+    source = tmp_path / 'file'
+    source.touch()
+    member = PurePosixPath(*(['d' * 255] * 63), 'f' * 250)
+    assert len(f'files/{member}') == 16_384
+    ctx = Context(tmp_path)
+    batch_handoff._plan_zip(ctx, [(source, member, source.stat())])
+    with pytest.raises(ValueError, match='路径超过'):
+        batch_handoff._plan_zip(ctx, [(source, member.with_name('f' * 251), source.stat())])
+
+
+def test_copy_tree_does_not_inherit_zip_budgets_or_hash_payloads(tmp_path, monkeypatch):
+    source = tmp_path / 'example.bin'
+    source.write_bytes(b'not a handoff')
+    monkeypatch.setattr(folder_hash_manifest, 'MAX_FILE_BYTES', 0)
+    monkeypatch.setattr(folder_hash_manifest, 'MAX_TOTAL_BYTES', 0)
+    monkeypatch.setattr(delivery_verify, 'MAX_MANIFEST', 0)
+    monkeypatch.setattr(delivery_verify, 'MAX_ZIP_DIRECTORY', 0)
+    original = batch_handoff.transfer_stable_file
+
+    def copy_only(*args, **kwargs):
+        assert not kwargs['hash_bytes']
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(batch_handoff, 'transfer_stable_file', copy_only)
+    copied, = run('file.copy_tree', [source], tmp_path / 'out')['files']
+    assert (Path(copied) / source.name).read_bytes() == source.read_bytes()
 
 
 @pytest.mark.parametrize('tool', ['file.copy_tree', 'file.zip_handoff'])
@@ -141,3 +208,91 @@ def test_real_oversize_image_shortlist_and_retry_from_original(tmp_path):
     with pytest.raises(ValueError, match='原图自压缩后已变化'):
         run('image.compress', [noisy], out, format='png', target_kib=1, retry_sources=[verified])
     assert len(list(out.iterdir())) == 2
+
+
+@pytest.mark.parametrize('tool', ['file.copy_tree', 'file.zip_handoff'])
+@pytest.mark.parametrize('change', ['replacement', 'late_edit', 'new_child'])
+def test_handoff_rejects_changed_tree_without_publication(tmp_path, tool, change):
+    source = tmp_path / 'selected'
+    source.mkdir()
+    first, last = source / 'a.txt', source / 'z.txt'
+    first.write_bytes(b'hello')
+    last.write_bytes(b'world')
+    replacement = tmp_path / 'replacement'
+    replacement.write_bytes(b'other')
+    out = tmp_path / 'out'
+    changed = False
+
+    def progress(event, **details):
+        nonlocal changed
+        if event != 'progress' or changed:
+            return
+        member = details.get('message')
+        if change == 'replacement' and member == first.name:
+            replacement.replace(first)
+        elif change == 'late_edit' and member == last.name:
+            first.write_bytes(b'HELLO!')
+        elif change == 'new_child' and member == last.name:
+            (source / 'new.txt').write_bytes(b'new')
+        else:
+            return
+        changed = True
+
+    with pytest.raises(ValueError, match='已变化'):
+        execute(dict(tool=tool, inputs=[str(source)], output=str(out), params={}), progress)
+    assert changed and list(out.iterdir()) == []
+
+
+def test_cli_handoff_hash_and_sync_agree_on_whole_tree(tmp_path):
+    import sys
+
+    def invoke(tool, inputs, destination, **params):
+        request = dict(tool=tool, inputs=list(map(str, inputs)), output=str(destination), params=params)
+        run = subprocess.run(
+            [sys.executable, '-m', 'formabox', 'run', '--request', '-'],
+            input=json.dumps(request), capture_output=True, encoding='utf-8',
+            env={**os.environ, 'PYTHONIOENCODING': 'utf-8'}, timeout=60,
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        return list(map(Path, json.loads(run.stdout.splitlines()[-1])['files']))
+
+    source, reference = tmp_path / '资料源', tmp_path / '对照'
+    source.mkdir()
+    reference.mkdir()
+    originals = {}
+    before = {}
+    for n in range(240):
+        name = f'分组{n // 20:02}/数据{n:03}.txt'
+        target = source / name
+        target.parent.mkdir(exist_ok=True)
+        originals[name] = f'{n} 中文内容'.encode() * 30
+        target.write_bytes(originals[name])
+        if n % 3:
+            side = reference / name
+            side.parent.mkdir(exist_ok=True)
+            before[name] = originals[name] if n % 3 == 1 else b'old version'
+            side.write_bytes(before[name])
+
+    archive, = invoke('file.zip_handoff', [source], tmp_path / 'zip')
+    tree, = invoke('file.copy_tree', [source], tmp_path / 'tree')
+    sha, = invoke('folder.file_hash_manifest', [source], tmp_path / 'sha')
+    plan, = invoke('folder.sync_plan', [source, reference], tmp_path / 'plan')
+    package, summary = invoke('folder.sync_apply', [plan], tmp_path / 'sync', include_updates=True)
+    manifest = json.loads(sha.read_bytes())['files']
+    with zipfile.ZipFile(archive) as packed:
+        assert packed.testzip() is None
+        entries = {row['path']: row for row in json.loads(packed.read('SHA256-MANIFEST.json'))['files']}
+        assert len(entries) == len(manifest) == len(originals)
+        for row in manifest:
+            name = row['path']
+            entry = f'files/{source.name}/{name}'
+            body = originals[name]
+            assert entries[entry] == {**row, 'path': entry}
+            assert (tree / source.name / name).read_bytes() == packed.read(entry) == body
+            assert row['sha256'] == hashlib.sha256(body).hexdigest()
+    report = json.loads(summary.read_bytes())
+    assert len(report['copied']) == len(report['staged_updates']) == 80
+    assert report['original_target_modified'] is False
+    for name in report['copied'] + report['staged_updates']:
+        assert (package / name).read_bytes() == originals[name]
+    assert {p.relative_to(reference).as_posix(): p.read_bytes() for p in reference.rglob('*.txt')} == before

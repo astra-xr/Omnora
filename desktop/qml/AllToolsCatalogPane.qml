@@ -30,8 +30,8 @@ FocusScope {
     readonly property string query: catalogSearch.text.trim() || externalQuery.trim()
     readonly property bool filtered: filterMode !== "all" || query !== ""
     readonly property string inputFilterTitle: compatibleIds === null ? "推荐" : "适用"
-    readonly property var recommended: new Set(recommendedIds || [])
-    readonly property var compatible: new Set(compatibleIds || [])
+    readonly property bool hasCompatibility: compatibleIds !== null
+    property var priorityById: Object.create(null)
     readonly property var saved: new Set(favoriteIds || [])
     readonly property var used: new Set(recentIds || [])
     readonly property var catalog: buildCatalog()
@@ -42,19 +42,33 @@ FocusScope {
         catalogSearch.forceActiveFocus(Qt.ShortcutFocusReason)
     }
 
+    // A reorder, or an additional file of the same kind, can leave every
+    // badge unchanged. Keep the live delegates, focus and scroll in that case.
+    function updatePriorities() {
+        const next = Object.create(null)
+        for (const id of (compatibleIds || [])) next[id] = 1
+        for (const id of (recommendedIds || [])) next[id] = 0
+        const keys = Object.keys(next)
+        if (!priorityById || keys.length !== Object.keys(priorityById).length ||
+                keys.some(id => next[id] !== priorityById[id]))
+            priorityById = next
+    }
+
+    onCompatibleIdsChanged: updatePriorities()
+    onRecommendedIdsChanged: updatePriorities()
+    Component.onCompleted: updatePriorities()
+
     function priority(tool) {
         if (!hasInputs || (tool.missing_engines || []).length)
             return 2
-        return recommended.has(tool.id) ? 0 : compatible.has(tool.id) ? 1 : 2
+        return priorityById[tool.id] ?? 2
     }
 
     function buildCatalog() {
         const source = Array.from(tools || []).filter(tool => !!tool?.id)
-        const favorites = Array.from(favoriteIds || [])
-        const recent = Array.from(recentIds || [])
         const available = filterMode === "favorite" ? source.filter(tool => saved.has(tool.id)) :
                           filterMode === "recent" ? source.filter(tool => used.has(tool.id)) :
-                          filterMode === "inputs" ? source.filter(tool => priority(tool) < (compatibleIds === null ? 1 : 2)) :
+                          filterMode === "inputs" ? source.filter(tool => priority(tool) < (hasCompatibility ? 2 : 1)) :
                           source
         const categoryFilter = category && !["全部工具", "收藏", "最近使用", "常用"].includes(category) && !query
         const filteredTools = categoryFilter ? available.filter(tool => ToolNavigation.toolSection(tool) === category) :
@@ -65,7 +79,10 @@ FocusScope {
         }))
         // Preserve relevance for text search. Without a query surface suitable
         // tools first, then the order users set or last used.
-        const order = filterMode === "recent" ? recent : filterMode === "favorite" ? favorites : []
+        // Do not subscribe the entire default catalog to every job progress
+        // notification (recentIds) or star toggle when its order is unchanged.
+        const order = filterMode === "recent" ? Array.from(recentIds || []) :
+                      filterMode === "favorite" ? Array.from(favoriteIds || []) : []
         const indexById = new Map(order.map((id, index) => [id, index]))
         const ranked = query ? ToolSearch.rank(entries, query) : entries.slice().sort((a, b) =>
             priority(a.tool) - priority(b.tool) ||

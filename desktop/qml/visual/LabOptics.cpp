@@ -134,6 +134,7 @@ bool OpticsScene::loadWallpaper(const QUrl &source) {
     selected = source;
     original = photo;
     notice.clear();
+    emit wallpaperChanged();
     polish();
     return true;
 }
@@ -148,6 +149,7 @@ void OpticsScene::configure(int mode, bool dark, const QUrl &source) {
         selected = requested;
         original = {};
         notice = QStringLiteral("无法读取原壁纸，已显示默认背景。请重新选择图片。");
+        emit wallpaperChanged();
     }
     polish();
 }

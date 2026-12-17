@@ -17,6 +17,8 @@ Item {
     property string wallpaperSource: ""
     property int wallpaperStrength: 32
     property string wallpaperError: ""
+    // Keep the saved URL for a future restart, but do not style a missing image.
+    readonly property bool wallpaperActive: field.hasWallpaper
     readonly property string wallpaperNotice: wallpaperError || field.imageNotice
     function chooseWallpaper(source) {
         if (!field.loadWallpaper(source)) {

@@ -5,6 +5,9 @@ import QtQuick.Layouts
 SurfaceDialog {
     id: pane
     required property var controller
+    helpProvider: controller
+    helpId: toolId
+    helpTool: controller.tools?.find(spec => spec.id === helpId) || null
     signal taskSubmitted(string taskId)
     signal indexedPdfRequested(string path, int page)
     property string toolId: ""
@@ -571,7 +574,7 @@ SurfaceDialog {
                     GlowButton {
                         visible: pane.textResult !== ""
                         text: "复制识别结果"
-                        onClicked: { pane.controller.copyText(pane.textResult); pane.note = "文字已复制" }
+                        onClicked: pane.note = pane.controller.copyText(pane.textResult) || "文字已复制"
                     }
                     Label {
                         visible: pane.cells.length > 0

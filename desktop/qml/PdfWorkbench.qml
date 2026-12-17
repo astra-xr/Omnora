@@ -1,11 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "ToolHelpData.js" as HelpData
 import QtQuick.Dialogs
 
 SurfaceDialog {
     id: pane
     required property var controller
+    helpProvider: controller
+    helpId: "page.pages"
     required property string outputDirectory
     property var pages: []
     property int activeIndex: -1
@@ -361,6 +364,10 @@ SurfaceDialog {
             CheckBox { id: limitExport; text: "限制导出大小"; enabled: !pane.working }
             SpinBox {
                 id: targetSize
+                readonly property string fieldHelp: HelpData.pageTip(pane.helpEntry, "targetSize", "限制导出大小")
+                hoverEnabled: !!fieldHelp
+                Accessible.description: fieldHelp
+                ToolHelpTip { target: targetSize; description: targetSize.fieldHelp }
                 from: 1; to: 262144; value: 4882; stepSize: 100
                 editable: true
                 enabled: limitExport.checked && !pane.working

@@ -11,9 +11,7 @@
 #include <QTemporaryFile>
 
 namespace ReportExports {
-QString writeNewJsonReport(const QFileInfo &target, const QByteArray &data, const QString &failure) {
- if (!target.isAbsolute() || target.suffix().compare("json", Qt::CaseInsensitive) != 0)
-  return QStringLiteral("请选择本地 JSON 文件位置");
+static QString writeNewReport(const QFileInfo &target, const QByteArray &data, const QString &failure) {
  if (target.exists() || target.isSymLink() || target.isJunction())
   return QStringLiteral("目标已存在，请选择新文件名");
  QTemporaryFile temporary(target.dir().filePath(".omnora-report-XXXXXX"));
@@ -22,6 +20,19 @@ QString writeNewJsonReport(const QFileInfo &target, const QByteArray &data, cons
   return failure;
  temporary.setAutoRemove(false);
  return {};
+}
+
+QString writeNewJsonReport(const QFileInfo &target, const QByteArray &data, const QString &failure) {
+ if (!target.isAbsolute() || target.suffix().compare("json", Qt::CaseInsensitive) != 0)
+  return QStringLiteral("请选择本地 JSON 文件位置");
+ return writeNewReport(target, data, failure);
+}
+
+QString writeNewTextReport(const QFileInfo &target, const QByteArray &data, const QString &failure) {
+ if (!target.isAbsolute() || target.suffix().compare("txt", Qt::CaseInsensitive) != 0)
+  return QStringLiteral("请选择本地 TXT 文件位置");
+ if (data.isEmpty()) return failure;
+ return writeNewReport(target, data, failure);
 }
 
 QByteArray libraryMaintenanceReport(const QVariantMap &snapshot, bool includePaths) {

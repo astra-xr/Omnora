@@ -251,7 +251,7 @@ bool TaskStore::write(const Record &record, bool inFlight, bool imported)
         return fail(query.lastError().text());
     if (query.numRowsAffected() != 1)
         return fail(QStringLiteral("任务正在另一个万象窗口运行或已处理"));
-    return addEvent(view, imported, inFlight) && writeArtifacts(view);
+    return addEvent(view, imported, inFlight) && writeArtifacts(view, imported);
 }
 
 bool TaskStore::addEvent(const QVariantMap &view, bool imported, bool inFlight)
@@ -300,11 +300,15 @@ bool TaskStore::importSnapshots()
     return true;
 }
 
-bool TaskStore::writeArtifacts(const QVariantMap &view)
+bool TaskStore::writeArtifacts(const QVariantMap &view, bool legacy)
 {
-    const auto outputs = view.value("outputs").toList();
-    if (view.value("state").toString() != QStringLiteral("完成") || outputs.isEmpty())
+    if (view.value("state").toString() != QStringLiteral("完成"))
         return true;
+    const auto outputs = view.value("outputs").toList();
+    // Old QSettings/SQLite snapshots may lack an artifact list. A current
+    // completion is all-or-nothing, including the event and every output row.
+    if (outputs.isEmpty())
+        return legacy || fail(QStringLiteral("完成任务缺少产物记录"));
 
     QSqlQuery completion(m_database);
     completion.prepare("SELECT sequence FROM task_events WHERE task_id=? AND state=? ORDER BY sequence DESC LIMIT 1");
@@ -320,13 +324,17 @@ bool TaskStore::writeArtifacts(const QVariantMap &view)
         return fail(insert.lastError().text());
     for (qsizetype index = 0; index < outputs.size(); ++index) {
         const auto item = outputs.at(index).toMap();
-        if (item.value("path").toString().isEmpty())
-            continue;
+        if (item.value("path").toString().isEmpty()) {
+            if (legacy) continue;
+            return fail(QStringLiteral("任务产物路径为空，未写入完成记录"));
+        }
         insert.bindValue(0, eventId);
         insert.bindValue(1, index);
         insert.bindValue(2, QJsonDocument::fromVariant(item).toJson(QJsonDocument::Compact));
         if (!insert.exec())
             return fail(insert.lastError().text());
+        if (insert.numRowsAffected() != 1)
+            return fail(QStringLiteral("任务产物未完整写入"));
     }
     return true;
 }
@@ -348,7 +356,7 @@ bool TaskStore::importArtifacts()
     if (!query.prepare("UPDATE tasks SET snapshot=? WHERE id=?"))
         return fail(query.lastError().text());
     for (const auto &view : legacy) {
-        if (!writeArtifacts(view))
+        if (!writeArtifacts(view, true))
             return false;
         query.bindValue(0, encodeSnapshot(view));
         query.bindValue(1, view.value("taskId"));
@@ -393,6 +401,47 @@ QVariantList TaskStore::events(const QString &taskId)
                                   {"errorCode", query.value(4)}});
     }
     return events;
+}
+
+std::optional<QVariantList> TaskStore::recentLogEvents(int limit, bool problemsOnly,
+                                                         std::optional<QString> taskId) const
+{
+    if (!available() || limit < 1)
+        return std::nullopt;
+    // One bounded read, without loading messages, requests, paths or artifacts.
+    // Do not report another active window's in-flight work.
+    QSqlQuery query(m_database);
+    query.setForwardOnly(true);
+    // Filter before LIMIT: recent successful work must not hide an older failure.
+    QString sql = QStringLiteral("SELECT e.task_id, e.attempt, e.state, e.occurred_at, e.error_code, e.sequence "
+                                 "FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE ");
+    if (taskId) {
+        // Check the unfiltered latest state in the same snapshot. An old failure
+        // must not qualify a task retried, completed or claimed by another window.
+        static const QRegularExpression validId(R"(\A[0-9a-f]{32}\z)");
+        if (!validId.match(*taskId).hasMatch()) return std::nullopt;
+        sql += QStringLiteral("e.task_id=? AND t.owner IS NULL AND "
+                              "(SELECT state FROM task_events WHERE task_id=t.id "
+                              "ORDER BY sequence DESC LIMIT 1) IN ('失败','已中断') ");
+    } else {
+        sql += QStringLiteral("(t.owner IS NULL OR t.owner=?) ");
+    }
+    if (problemsOnly) sql += QStringLiteral("AND e.state IN ('失败','已中断') ");
+    if (!query.prepare(sql + QStringLiteral("ORDER BY e.sequence DESC LIMIT ?")))
+        return std::nullopt;
+    query.addBindValue(taskId.value_or(m_session));
+    query.addBindValue(limit);
+    if (!query.exec())
+        return std::nullopt;
+    QVariantList rows;
+    while (query.next()) {
+        rows.append(QVariantMap{{"taskId", query.value(0)}, {"attempt", query.value(1)},
+                                {"state", query.value(2)}, {"timestamp", query.value(3)},
+                                {"errorCode", query.value(4)}, {"sequence", query.value(5)}});
+    }
+    if (query.lastError().isValid() || (taskId && rows.isEmpty()))
+        return std::nullopt;
+    return rows;
 }
 
 bool TaskStore::prune()

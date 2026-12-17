@@ -104,6 +104,72 @@ def test_sync_rejects_another_file_at_the_same_path(tmp_path, monkeypatch):
             replacement.replace(source)
         return real_check_path(path)
 
-    monkeypatch.setattr(sync_copy, 'checked_path', replace_after_read)
+    if sync_copy.os.name == 'nt':
+        # The Windows CRT handle denies delete sharing. Exercise a real swap
+        # between the named snapshot and open, while replacement is possible.
+        from formabox import file_snapshot
+        snapshot = file_snapshot._regular_snapshot
+
+        def replace_before_open(path, message):
+            info = snapshot(path, message)
+            if path == source and replacement.exists():
+                replacement.replace(source)
+            return info
+
+        monkeypatch.setattr(file_snapshot, '_regular_snapshot', replace_before_open)
+    else:
+        monkeypatch.setattr(sync_copy, 'checked_path', replace_after_read)
     with pytest.raises(ValueError, match='文件变化'):
         sync_copy._read(Context(tmp_path), source)
+    assert source.read_bytes() == b'new'
+
+
+def test_sync_detects_early_source_edit_during_target_scan(tmp_path, monkeypatch):
+    run, _, src, dst = fixture(tmp_path)
+    real_read = sync_copy._read
+    changed = False
+
+    def edit_source(ctx, path, output=None):
+        nonlocal changed
+        result = real_read(ctx, path, output)
+        if path.parent == dst and not changed:
+            changed = True
+            (src / 'new.txt').write_bytes(b'edited')
+        return result
+
+    monkeypatch.setattr(sync_copy, '_read', edit_source)
+    out = tmp_path / 'unstable'
+    with pytest.raises(ValueError, match='文件变化'):
+        run('folder.sync_plan', [src, dst], out)
+    assert changed and not list(out.iterdir())
+
+
+def test_sync_flags_case_and_normalized_unicode_collisions(tmp_path):
+    run, _, src, dst = fixture(tmp_path)
+    (src / 'Ascii.txt').write_text('original')
+    (dst / 'ASCII.txt').write_text('different')
+    (src / 'Café.txt').write_text('original')
+    (dst / 'Cafe\u0301.txt').write_text('different')
+    package, = run('folder.sync_plan', [src, dst], tmp_path / 'portable')['files']
+    data = json.loads(Path(package).read_text())
+    assert 'Ascii.txt' in data['conflicts'] and 'Café.txt' in data['conflicts']
+    assert not {'Ascii.txt', 'Café.txt'}.intersection(data['copy'])
+
+
+def test_sync_does_not_export_internal_task_receipts(tmp_path):
+    run, _, src, dst = fixture(tmp_path)
+    (src / '.omnora-commit.json').write_text('private receipt')
+    plan, = run('folder.sync_plan', [src, dst], tmp_path / 'receipt-plan')['files']
+    package, _ = run('folder.sync_apply', [Path(plan)], tmp_path / 'receipt-package')['files']
+    assert '.omnora-commit.json' not in Path(plan).read_text()
+    assert not (Path(package) / '.omnora-commit.json').exists()
+
+
+def test_sync_depth_bound_fails_without_output(tmp_path, monkeypatch):
+    run, _, src, dst = fixture(tmp_path)
+    (src / 'deep' / 'nested').mkdir(parents=True)
+    monkeypatch.setattr(sync_copy, 'MAX_DEPTH', 1)
+    out = tmp_path / 'too-deep'
+    with pytest.raises(ValueError, match='层级'):
+        run('folder.sync_plan', [src, dst], out)
+    assert not list(out.iterdir())

@@ -5,6 +5,8 @@ import QtQuick.Dialogs
 
 SurfaceDialog {
     id: pane
+    helpProvider: pane.controller
+    helpId: "page.engines"
     required property var controller
     property var paths: ({})
     property var results: ({})

@@ -18,6 +18,7 @@ const reader = {
     searchScopeDialog: { visible: false },
     matchExportDialog: { visible: false },
     pageSubsetDialog: { visible: false },
+    pageJump: { visible: false },
     ocrPrompt: { visible: false },
     draftSettings: { visible: false },
     currentPage: 10, sizes: Array(30), images: { 0: 'first.png' },
@@ -39,7 +40,7 @@ reader.readingNotesDialog.visible = true;
 reader.fetchVisible();
 assert.equal(requests.length, 0);
 reader.readingNotesDialog.visible = false;
-for (const dialog of [reader.fileDialog, reader.discardDialog]) {
+for (const dialog of [reader.fileDialog, reader.discardDialog, reader.pageJump]) {
     dialog.visible = true;
     reader.fetchVisible();
     assert.equal(requests.length, 0);

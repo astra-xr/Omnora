@@ -14,6 +14,7 @@ SurfaceDialog {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     header: null
+    helpId: "page.commandPalette"
     property var entries: []
     property var favoriteEntries: []
     signal openingPalette()
@@ -50,7 +51,12 @@ SurfaceDialog {
     onMatchesChanged: list.currentIndex = matches.length ? 0 : -1
 
     contentItem: ColumnLayout {
-        spacing: 12
+        spacing: 6
+        ToolHelp {
+            Layout.fillWidth: true
+            provider: pane.helpProvider
+            guideId: pane.helpId
+        }
         RowLayout {
             spacing: 8
             LineIcon { name: "search"; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }

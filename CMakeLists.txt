@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 3.0.6 LANGUAGES CXX)
+project(Omnora VERSION 3.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -60,22 +60,32 @@ qt_add_executable(Omnora WIN32
     desktop/qml/visual/LabOptics.cpp desktop/qml/visual/LabOptics.h
     desktop/desktopselftest.h desktop/desktopselftest_helpers.h
     desktop/desktopselftest_ui.cpp desktop/desktopselftest_runtime.cpp desktop/desktopselftest_library.cpp
-    desktop/desktopselftest_visual.cpp
+    desktop/desktopselftest_visual.cpp desktop/desktopselftest_study.cpp desktop/desktopselftest_review.cpp
+    desktop/studyreview.cpp desktop/studyreview.h
     desktop/controller.cpp desktop/controller.h
     desktop/desktopwallpaper.cpp desktop/desktopwallpaper.h
     desktop/clipboardinput.cpp
     desktop/committedoutput.cpp desktop/committedoutput.h
     desktop/engineregistry.cpp desktop/engineregistry.h
+    desktop/documentviewerservice.cpp desktop/documentviewerservice.h desktop/documentformatmatch.h
+    desktop/inputassistservice.cpp desktop/inputassistservice.h
+    desktop/viewersearchreport.cpp desktop/viewersearchreport.h
     desktop/inspectionrunner.cpp desktop/inspectionrunner.h
+    desktop/appupdate.cpp desktop/appupdate.h
     desktop/previewservice.cpp desktop/previewservice.h desktop/outputpath.h
     desktop/taskstore.cpp desktop/taskstore.h
+    desktop/desktopselftest_drafts.cpp desktop/desktopselftest_viewer.cpp desktop/desktopselftest_inputassist.cpp desktop/desktopselftest_reading.cpp desktop/desktopselftest_help.cpp
+    desktop/taskdrafts.cpp desktop/taskdrafts.h
     desktop/toolregistry.cpp desktop/toolregistry.h
+    desktop/toolhelpregistry.cpp desktop/toolhelpregistry.h
+    desktop/toolhelpsearch.cpp desktop/toolhelpsearch.h
     desktop/workerprocess.cpp desktop/workerprocess.h
     desktop/workflowsamples.cpp desktop/workflowsamples.h
     desktop/taskhistoryreview.cpp desktop/taskhistoryreview.h desktop/reportexports.cpp desktop/reportexports.h
     desktop/jobpreflight.cpp desktop/jobpreflight.h desktop/queuepolicy.cpp desktop/queuepolicy.h
     desktop/taskreplydecoder.cpp desktop/taskreplydecoder.h
     desktop/taskcompletion.cpp desktop/taskcompletion.h desktop/taskresultoutputs.cpp desktop/taskresultoutputs.h
+    desktop/taskresultpairs.cpp desktop/taskresultpairs.h
     desktop/taskworkerlifecycle.cpp desktop/taskworkerlifecycle.h)
 # The QML module also occupies a build directory named Omnora. On
 # platforms without an executable suffix, keep the binary beside it.
@@ -105,10 +115,22 @@ target_sources(Omnora PRIVATE desktop/extensionstore.cpp desktop/extensionstore.
 target_sources(Omnora PRIVATE desktop/flowschedule.cpp desktop/flowschedule.h)
 qt_add_resources(Omnora "flow_templates" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox"
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox/flow_templates.json")
-set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml CommandPalette.qml ToolSearch.js ToolNavigation.js AllToolsState.js AllToolsCatalogPane.qml AllToolsCanvas.qml TaskList.qml AppearanceSettings.qml FileDrop.qml
+qt_add_resources(Omnora "viewer_formats" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox/viewer_formats.json")
+file(GLOB OMNORA_HELP_CONTENT CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox/help/*/*.json")
+qt_add_resources(Omnora "tool_help" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox"
+    FILES ${OMNORA_HELP_CONTENT})
+set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml CommandPalette.qml ToolSearch.js ToolNavigation.js AllToolsState.js AllToolsCatalogPane.qml AllToolsCanvas.qml TaskList.qml AppearanceSettings.qml UpdateSettings.qml FileDrop.qml
+    TaskDraftDialog.qml ToolHelp.qml ToolHelpButton.qml ToolHelpTip.qml ToolParameterEditor.qml ToolHelpData.js
+    HelpCenter.qml HelpCenterResults.qml HelpCenterArticle.qml WorkspaceInputFilter.qml WorkspaceInputFilter.js InputBatchReview.qml WorkspaceIntakeBatch.js
+    InputOrderReview.qml WorkspaceInputOrder.js
     GlowButton.qml PdfWorkbench.qml EngineSettings.qml TaskResults.qml TaskComparison.qml TaskHistory.qml RenamePreview.qml StudioPreview.qml
-    Favorites.qml ImageWorkbench.qml ImageComparePane.qml PdfReader.qml PdfReaderNavigation.js PdfDraftSnapshot.js PdfSearchScopeDialog.qml PdfPageSubsetDialog.qml PdfPageSelection.js PdfReadingPage.qml ToolWorkspace.qml MediaStudio.qml
-    DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml LibraryReferenceCheck.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowPreview.qml FlowRules.qml
+    Favorites.qml ImageWorkbench.qml ImageComparePane.qml PdfReader.qml PdfReaderPageJump.qml PdfReaderNavigation.js PdfDraftSnapshot.js PdfSearchScopeDialog.qml PdfPageSubsetDialog.qml PdfPageSelection.js PdfReadingPage.qml ToolWorkspace.qml MediaStudio.qml
+    DocumentViewer.qml ViewerText.qml ViewerTable.qml ViewerTools.js ViewerSession.qml ViewerSession.js ViewerHistory.js ViewerMarks.qml ViewerMarks.js
+    ViewerCollectionSearch.qml ViewerCollection.js ViewerCollectionSummary.qml ViewerTextCompare.qml ViewerCompare.js
+    InputAssistance.qml InputAssistRules.js CsvColumnGuide.qml CsvColumnChoices.js PdfSpreadGuide.qml
+    ViewerChoice.qml ViewerEmptyState.qml ViewerOutline.qml ViewerReadOptions.qml ViewerSearchBar.qml ViewerSemantic.qml
+    DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml StudyArchive.qml StudyArchiveHistory.js StudyReview.qml LibraryReferenceCheck.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowPreview.qml FlowPreviewReview.js FlowRules.qml
     ExtensionManager.qml NativeExtensionManager.qml NativePluginCatalog.qml ImagePrivacy.qml
     visual/LabMaterial.qml visual/ProductionVisuals.qml visual/ProductionSurface.qml
     visual/ElasticLens.qml visual/GlassSurface.qml GlassDialogButtons.qml visual/ProductionTabTray.qml)

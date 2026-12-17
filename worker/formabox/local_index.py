@@ -19,11 +19,12 @@ MAX_TEXT = 12_000_000
 PLAIN_TEXT_SUFFIXES = frozenset(('txt', 'md', 'csv', 'log', 'json', 'srt', 'vtt'))
 TEXT_SUFFIXES = PLAIN_TEXT_SUFFIXES | {'pdf', 'docx'}
 HAN = r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]'
+HAN_WORD = re.compile(HAN + '+')
 HAN_SPACES = re.compile(rf'(?<={HAN})\s+(?={HAN})')
 
 
 def scan_text(text):
-    return HAN_SPACES.sub('', text)
+    return text if text.isascii() else HAN_SPACES.sub('', text)
 
 
 @contextmanager
@@ -120,7 +121,11 @@ def project_files(paths, ctx, on_error):
 
 
 def project_excerpt(text, query):
-    folded = text.casefold()
+    # A Han-only query cannot be produced or removed by Unicode case
+    # folding. Search the original string to avoid folding each page and
+    # mapping offsets back across expansions such as ß→ss. In particular,
+    # FTS5 trigrams cannot prefilter one- or two-character study terms.
+    folded = text if not query.isascii() and HAN_WORD.fullmatch(query) else text.casefold()
     offset = folded.find(query)
     if offset < 0:
         return None

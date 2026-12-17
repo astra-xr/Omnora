@@ -67,7 +67,10 @@ def normalize_workflow(graph):
             node['prompt'] = prompt.strip()
         elif node['kind'] == 'filter':
             extensions = raw.get('extensions', [])
-            conditions = normalize_conditions(raw.get('conditions', []))
+            try:
+                conditions = normalize_conditions(raw.get('conditions', []))
+            except InvalidRequest as error:
+                raise InvalidRequest(f'{node_id}：{error}') from error
             match = raw.get('match', 'include')
             if (set(raw) - {'id', 'from', 'kind', 'extensions', 'match', 'conditions'} - allowed_layout
                     or match not in ('include', 'exclude')

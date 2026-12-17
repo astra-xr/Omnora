@@ -92,6 +92,11 @@ def main():
     sub.add_parser('doctor',help='检查本地依赖')
     sub.add_parser('check-engines', help='使用样本运行外部引擎')
     sub.add_parser('check-bundled-engines', help='仅离线试跑随安装提供的引擎')
+    sub.add_parser('document-viewer', help='在本机只读预览文档，不创建任务')
+    sub.add_parser('document-collection-search', help='只读查找查看器中明确打开的本机文档，不创建任务')
+    sub.add_parser('document-text-compare', help='只读逐行比较两份明确指定的本机源文档')
+    sub.add_parser('preview-csv-header', help='只读预览明确指定的本机 CSV/TSV 表头')
+    sub.add_parser('preview-pdf-spread', help='为切线辅助渲染一张明确选择的 PDF 页面')
     sub.add_parser('preview-pdf', help='从 stdin 读取页面工作台预览请求')
     sub.add_parser('preview-pdf-compression', help='从 stdin 读取 PDF 压缩预览请求')
     sub.add_parser('preview-rename', help='从 stdin 读取批量改名预览请求')
@@ -191,13 +196,29 @@ def main():
         return 0
     if args.command in ('check-engines', 'check-bundled-engines', 'preview-pdf', 'preview-pdf-compression', 'preview-rename', 'preview-tool',
                         'preview-image-workbench', 'preview-pdf-reader', 'preview-workflow', 'search-project',
-                        'search-library-files', 'manage-native-plugins', 'preview-image-privacy'):
+                        'search-library-files', 'manage-native-plugins', 'preview-image-privacy', 'document-viewer', 'document-collection-search',
+                        'preview-csv-header', 'preview-pdf-spread', 'document-text-compare'):
         request = None
         try:
             if args.command not in ('check-engines', 'check-bundled-engines'):
                 request = read_request(sys.stdin.buffer)
                 validate_request(request)
-            if args.command == 'preview-pdf':
+            if args.command == 'document-viewer':
+                from .document_viewer import read_document
+                result = read_document(request)
+            elif args.command == 'document-collection-search':
+                from .viewer_collection_search import search_collection
+                result = search_collection(request)
+            elif args.command == 'document-text-compare':
+                from .viewer_text_compare import compare_text
+                result = compare_text(request)
+            elif args.command == 'preview-csv-header':
+                from .csv_header_preview import preview_header
+                result = preview_header(request)
+            elif args.command == 'preview-pdf-spread':
+                from .pdf_spread_preview import preview_spread
+                result = preview_spread(request)
+            elif args.command == 'preview-pdf':
                 from .pdfworkbench import preview_pages
                 result = preview_pages(request)
             elif args.command == 'preview-pdf-compression':
@@ -249,8 +270,10 @@ def main():
         specs=[spec for spec,_ in TOOLS.values()]
         if args.check_engines:
             from .flow_preview import accepted_formats, output_format
+            from .input_contract import contracts
             availability=engine_availability()
             specs=[dict(spec, missing_engines=[engine for engine in spec['engines'] if not availability.get(engine)],
+                        input_contract=contracts().get(spec['id']),
                         flow_accepts=sorted(accepted_formats(spec['id']) or ()),
                         flow_produces=output_format(spec['id'], {})) for spec in specs]
         print(json.dumps(specs,ensure_ascii=False))

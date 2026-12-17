@@ -6,6 +6,9 @@ import QtQuick.Layouts
 ListView {
     id: hits
     required property bool inspectionBusy
+    property bool selectable: false
+    property var selectedRows: []
+    signal selectionChangedByUser(int index, bool checked)
     signal hitChosen(var hit)
     signal originChosen(var hit)
     clip: true
@@ -14,7 +17,14 @@ ListView {
     delegate: RowLayout {
         id: hit
         required property var modelData
+        required property int index
         width: hits.width - 12
+        CheckBox {
+            visible: hits.selectable
+            checked: hits.selectedRows.includes(hit.index)
+            Accessible.name: "复习第 " + (hit.index + 1) + " 条 · " + hit.modelData.name
+            onToggled: hits.selectionChangedByUser(hit.index, checked)
+        }
         ColumnLayout {
             Layout.fillWidth: true
             Label {

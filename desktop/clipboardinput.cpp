@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "clipboardtext.h"
 
 #include <QClipboard>
 #include <QDir>
@@ -7,6 +8,11 @@
 #include <QMimeData>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+
+QString Controller::copyText(const QString &text)
+{
+    return ClipboardText::write(QGuiApplication::clipboard(), text);
+}
 
 QVariantMap Controller::pasteClipboardInput() const
 {

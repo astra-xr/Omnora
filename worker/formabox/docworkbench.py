@@ -9,13 +9,9 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from .core import choice, extended_path, param, tool
+from .office_batch import OFFICE_GROUPS, check_office_inputs
 from .textops import office_export
 
-OFFICE_GROUPS = {
-    'docx': {'doc', 'docx', 'odt', 'rtf'}, 'odt': {'doc', 'docx', 'odt', 'rtf'},
-    'xlsx': {'xls', 'xlsx', 'ods'}, 'ods': {'xls', 'xlsx', 'ods'},
-    'pptx': {'ppt', 'pptx', 'odp'}, 'odp': {'ppt', 'pptx', 'odp'},
-}
 MARKDOWN_LIMIT = 250000
 TEMPLATES = {
     '项目说明': [('背景', '说明项目要解决的问题。'), ('使用方法', '列出安装和使用步骤。'),
@@ -32,9 +28,7 @@ TEMPLATES = {
       description='在文档、表格、演示文稿各自类别内批量转换。')
 def convert_office(ctx, inputs, params):
     target = choice(params, 'format', OFFICE_GROUPS)
-    for path in inputs:
-        if path.suffix.lower().removeprefix('.') not in OFFICE_GROUPS[target]:
-            raise ValueError(f'{path.name}: 与 {target.upper()} 不是同一文档类别')
+    check_office_inputs(ctx, inputs, target)
     return office_export(ctx, inputs, target)
 
 

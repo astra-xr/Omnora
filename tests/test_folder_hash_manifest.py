@@ -128,7 +128,45 @@ def test_bad_root_and_names(tmp_path):
     source.touch()
     with pytest.raises(ValueError, match='普通目录'):
         run(tmp_path, source)
-    for name in ('abc\u202edef', 'x/other', 'C:drive', 'a\nb'):
+    for name in ('abc\u202edef', 'x/other', 'C:drive', 'a\nb', '文' * 86):
         with pytest.raises(ValueError, match='名称|文件名'):
             manifest.portable_name(name)
     assert not list((tmp_path/'导出').iterdir())
+
+
+@pytest.mark.parametrize('first,second,as_dirs', [
+    ('Straße.txt', 'STRASSE.txt', False),
+    ('Café', 'Cafe\u0301', True),
+    ('Archive', 'archive', True),
+])
+def test_ambiguous_names_rejected_before_hashing(tmp_path, monkeypatch, first, second, as_dirs):
+    source = tmp_path / '私有目录'
+    source.mkdir()
+    for index, name in enumerate((first, second)):
+        path = source / name
+        if path.exists():
+            pytest.skip('host filesystem merges these two spellings')
+        if as_dirs:
+            path.mkdir()
+            path = path / f'different-{index}.bin'
+        path.write_bytes(b'abc')
+    monkeypatch.setattr(manifest, 'sha256', lambda *a: pytest.fail('hash before name check'))
+    with pytest.raises(ValueError, match='Unicode'):
+        run(tmp_path)
+    assert not list((tmp_path / '导出').iterdir())
+
+
+def test_distinct_parents_may_use_same_basename_and_reader_budget_applies(tmp_path, monkeypatch):
+    from formabox import delivery_verify
+
+    source = tmp_path / '私有目录'
+    for relative in ('a/Café.txt', 'b/Cafe\u0301.txt'):
+        target = source / relative
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'data')
+    raw = run(tmp_path)
+    assert json.loads(raw)['file_count'] == 2
+    monkeypatch.setattr(delivery_verify, 'MAX_MANIFEST', len(raw) - 1)
+    with pytest.raises(ValueError, match='清单超过'):
+        run(tmp_path)
+    assert len(list((tmp_path / '导出').iterdir())) == 1

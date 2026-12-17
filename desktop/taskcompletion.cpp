@@ -11,6 +11,16 @@ QVariantMap resolve(const QJsonObject &request, const QJsonObject &reply, const 
     if (!protocolError.isEmpty() || !normalResult) {
         const auto recovered = recover();
         if (!recovered.isEmpty()) return recovered;
+    } else {
+        // Only a complete, independently validated commit may win the race
+        // between the cancellation deadline and the final process exit.
+        const auto id = request.value("output_commit_id").toString();
+        if (!cancelTimedOut || !id.isEmpty()) {
+            const auto result = TaskResultOutputs::validate(request.value("output").toString(), reply, id);
+            if (!result.isEmpty()) return result;
+        }
+        if (!cancelTimedOut)
+            return {{"state", "失败"}, {"message", "工作进程返回的结果文件无效或与提交回执不符"}, {"errorCode", "invalid_output"}};
     }
     if (cancelTimedOut)
         return {{"state", "已取消"}, {"message", "取消等待超时，已终止工作进程"}, {"errorCode", "cancel_timeout"}};
@@ -19,11 +29,6 @@ QVariantMap resolve(const QJsonObject &request, const QJsonObject &reply, const 
     if (exitStatus == QProcess::CrashExit)
         return {{"state", "失败"}, {"message", QStringLiteral("工作进程崩溃（退出码 %1）").arg(exitCode)},
                 {"errorCode", "process_crashed"}};
-    if (normalResult) {
-        const auto result = TaskResultOutputs::validate(request.value("output").toString(), reply);
-        if (!result.isEmpty()) return result;
-        return {{"state", "失败"}, {"message", "工作进程返回的结果文件无效"}, {"errorCode", "invalid_output"}};
-    }
     if (exitStatus == QProcess::NormalExit) {
         const auto message = reply.value("message").toString();
         if (event == "approval_required" && exitCode == 4)

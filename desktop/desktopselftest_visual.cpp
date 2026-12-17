@@ -160,13 +160,24 @@ bool verifyVisualUi(QQmlApplicationEngine &engine, QObject *root, Controller &co
         painter.setPen(Qt::NoPen);
         painter.drawEllipse(QPoint(750, 190), 89, 89);
     }
+    auto *strength = root->findChild<QQuickItem *>("windowWallpaperStrength");
+    const auto defaultMuted = root->property("muted");
+    if (!strength || strength->isVisible()) return fail("no wallpaper strength without a photo");
     const QImage before = window->grabWindow();
     if (!photo.save(path) || !choose(url) || !snap("07-wallpaper") ||
+        !strength->isVisible() || root->property("muted") == defaultMuted ||
         before == window->grabWindow() || ui.property("wallpaperSource").toString() != url)
         return fail("apply wallpaper");
     if (choose(url + ".missing") || ui.property("wallpaperSource").toString() != url ||
         ui.property("wallpaperNotice").toString().isEmpty())
         return fail("reject missing wallpaper without changing selection");
+    // A saved URL (as opposed to a rejected picker choice) may point to a
+    // missing photo. Keep that preference while restoring the plain theme.
+    ui.setProperty("wallpaperSource", url + ".missing");
+    if (ui.property("wallpaperActive").toBool() || strength->isVisible() ||
+        ui.property("wallpaperSource").toString() != url + ".missing" ||
+        root->property("muted") != defaultMuted || !choose(url) || !strength->isVisible())
+        return fail("missing saved wallpaper contrast and recovery");
     // Check the composed pixels, including any background behind the catalog.
     // A translucent child on top of a solid parent must fail this regression.
     auto *side = root->findChild<QQuickItem *>("allToolsCatalog");

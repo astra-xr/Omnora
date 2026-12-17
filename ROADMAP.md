@@ -2,6 +2,30 @@
 
 说明：✅ 表示已有具体后端实现（并非所有格式、平台均验证）；◐ 表示部分实现；○ 表示未完成，不能作为当前发布功能宣传。
 
+## 3.1.0 · 讲义合订、文档阅读与复习自测
+
+[发布验收](docs/maintenance/RELEASE-3.1.0.md) · [更新日志](CHANGELOG.md)
+
+- ✅ [合订讲义与回看刚才的位置](docs/maintenance/NOTEBOOK-REASSEMBLY.md)：R13 接入 Markdown 合并、队列缺口与重号提示、查看器前进／返回、按轮自测。共 184 个处理工具。
+- ✅ [整理讲义与重练难点](docs/maintenance/NOTEBOOK-AND-ORDER.md)：R12 接入按章另存、可撤销排序、目录检索和复习难点。共 183 个处理工具。
+- ✅ [复核同名产物、定位差异、预演筛读与换行副本](docs/maintenance/REVIEW-FLOWS-AND-NEWLINES.md)：R11 以实际结果复核为主；共 182 个处理工具。
+- ✅ [工作台与任务结果就地阅读、两份源文对照](docs/maintenance/WORKSPACE-RESULT-READING.md)：R10 保留输入、原件和任务，内置处理工具仍为 181 项。
+- ✅ [既有工具的真实表头与切线预览](docs/maintenance/INPUT-PREVIEW-GUIDES.md)：R9 改进两处输入参数体验，保持 181 项处理工具。
+- ✅ [TXT 查找摘要、双页扫描拆分、CSV 按键分组](docs/maintenance/SEARCH-SUMMARY-SPREAD-GROUP.md)：R8 深入已有阅读和本地流程，共 181 项内置工具。
+- ✅ [已打开文档查找、PDF 小册子拼版、CSV 宽转长](docs/maintenance/SEARCH-BOOKLET-UNPIVOT.md)：R7 保留只读/另存边界，当前 179 项内置工具。
+- ✅ [阅读标记、临时批次和按键表格关联](docs/maintenance/LOCAL-REVIEW-BATCHES.md)：会话内重新读取定位；确认后才处理筛得的子集；按唯一右键扩展左表。3.1.0 R6 目录为 177 工具。
+- ✅ [统一功能说明](docs/maintenance/TOOL-HELP.md)：R4 覆盖当时的 176 个工具、38 个入口；R6 现有 177 个内置工具、38 个独立/分组入口及 339 个可见参数均可使用。说明默认收起；内置离线中文内容，保留语言包接口。
+- ✅ [入口与输入改进](docs/maintenance/INTERACTION-UPGRADES.md)：工具及页面说明离线搜索、查看器多文档会话、全部工具清单仅显示筛选。未增加处理工具或格式数量。
+- ✅ [万能文档查看器](docs/maintenance/DOCUMENT-VIEWER.md)：114 个后缀，PDF 原页，常见 Office、电子书和网页结构，表格与数据/代码源文。目录、全文查找、编码、大文件分页和未知格式原文/十六进制。旧式 DOC/XLS/PPT 与 Office 原版式渲染仍未接入。
+- ✅ 跨文件整理正文检索结果，支持遮词自测、待复习筛选、核对来源、复制或另存清单。
+- ✅ 从近期成功任务取回可复用参数，换一批文件或选上次原件中的几份，带入工作区后手动执行。
+- ✅ 大批量输入共用兼容性信息，中文短词检索减少重复计算。保留既有任务、资料库及索引格式。
+- ○ 在独立 Windows 环境实测安装态与原位升级；不以源码候选代替公开版本。[详见本轮记录](docs/maintenance/RELEASE-3.1.0-CANDIDATE.md)
+
+## 3.0.7 R13 本地候选
+
+已合入学习资料分批归档、PDF 筛选复习、工作流预演、Office 批处理校验、交付复核、单任务脱敏排障和手动更新包复核。详见[候选说明](docs/maintenance/RELEASE-3.0.7-CANDIDATE.md)及[本机验收](docs/TESTING.md)。安装态升级、回滚和真实更新服务待验。
+
 ## 3.0.6 工作台与窗口壁纸
 
 ✅ 支持本地图片壁纸与浓度调整，统一工作台玻璃材质。修复工具组收起后留白、凸镜经过间隙时回跳以及滚动时图标闪动。[验收记录](docs/maintenance/RELEASE-3.0.6.md)

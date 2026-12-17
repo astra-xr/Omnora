@@ -5,6 +5,7 @@
 #include <QLockFile>
 #include <QSqlDatabase>
 #include <QVariant>
+#include <optional>
 
 class TaskStore final {
 public:
@@ -27,6 +28,10 @@ public:
     bool migrate(const QList<Record> &records);
     QList<Record> load();
     QVariantList events(const QString &taskId);
+    // Newest first; nullopt means unreadable, distinct from empty history.
+    // An explicit ID is restrictive even if empty. Only released problem tasks qualify.
+    std::optional<QVariantList> recentLogEvents(int limit, bool problemsOnly = false,
+                                               std::optional<QString> taskId = std::nullopt) const;
     bool contains(const QString &taskId) const;
     bool save(const Record &record, bool inFlight);
     bool clearHistory();
@@ -36,7 +41,7 @@ private:
     bool addEvent(const QVariantMap &view, bool imported, bool inFlight);
     bool importSnapshots();
     bool importArtifacts();
-    bool writeArtifacts(const QVariantMap &view);
+    bool writeArtifacts(const QVariantMap &view, bool legacy = false);
     QVariantList readArtifacts(const QString &taskId);
     bool commit();
     bool prune();

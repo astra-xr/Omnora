@@ -17,22 +17,30 @@
 #include "extensionstore.h"
 #include "flowschedule.h"
 #include "inspectionrunner.h"
+#include "documentviewerservice.h"
+#include "inputassistservice.h"
 #include "librarycomparison.h"
 #include "previewservice.h"
 #include "projectcatalog.h"
+#include "studyreview.h"
 #include "taskstore.h"
+#include "taskdrafts.h"
 #include "toolregistry.h"
+#include "toolhelpsearch.h"
 namespace QueuePolicy { struct Capacity; }
 
 class Controller final : public QObject {
  Q_OBJECT
  Q_PROPERTY(QVariantList tools READ tools NOTIFY toolsChanged)
  Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
+ Q_PROPERTY(QStringList draftTaskIds READ draftTaskIds NOTIFY draftTasksChanged)
  Q_PROPERTY(QString status READ status NOTIFY statusChanged)
  Q_PROPERTY(QString historyWarning READ historyWarning NOTIFY historyWarningChanged)
  Q_PROPERTY(bool busy READ busy NOTIFY jobsChanged)
  Q_PROPERTY(QString outputDefault READ outputDefault CONSTANT)
  Q_PROPERTY(bool systemDark READ systemDark NOTIFY systemThemeChanged)
+ Q_PROPERTY(QObject *documentViewer READ documentViewer CONSTANT)
+ Q_PROPERTY(QObject *inputAssist READ inputAssist CONSTANT)
  Q_PROPERTY(bool inspecting READ inspecting NOTIFY inspectionChanged)
  Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
  Q_PROPERTY(QStringList favorites READ favorites NOTIFY favoritesChanged)
@@ -46,12 +54,24 @@ public:
  explicit Controller(const QString &taskDirectory, QObject *parent=nullptr);
  ~Controller() override;
  QVariantList tools() const {return toolRegistry.tools();}
+ Q_INVOKABLE QVariantMap helpEntry(const QString &id) const;
+ Q_INVOKABLE QVariantList helpTopics(const QString &query, const QString &kind,
+                                     const QString &group, int limit) const;
+ Q_INVOKABLE QString helpFormat(const QVariantMap &tool) const;
+ Q_INVOKABLE QVariantList helpParameters(const QVariantMap &tool) const;
+ Q_INVOKABLE QString helpTip(const QVariantMap &tool, const QString &key) const;
  QVariantList jobs() const {return m_jobs;}
+ QStringList draftTaskIds() const { return taskDrafts.ids(m_activeProject); }
+ Q_INVOKABLE QVariantMap reviewTaskDraft(const QString &id, const QVariantList &inputs) const {
+  return taskDrafts.review(id, m_activeProject, inputs);
+ }
  QString status() const {return m_status;}
  QString historyWarning() const { return m_historyWarning; }
  bool busy() const;
  QString outputDefault() const;
  bool systemDark() const;
+ QObject *documentViewer() { return &viewer; }
+ QObject *inputAssist() { return &inputAssistance; }
  bool inspecting() const { return inspection.busy(); }
  QVariantList presets() const { return m_presets; }
  QStringList favorites() const { return m_favorites; }
@@ -148,6 +168,10 @@ public:
  Q_INVOKABLE QString configureLibraryIndex(const QString &id, bool enabled, bool clear) const {
   return projectCatalog.configureLibraryIndex(id, enabled, clear);
  }
+ Q_INVOKABLE void discardStudyReview(const QString &revision) { studyReview.discard(revision); }
+ Q_INVOKABLE QVariantMap studyReviewPreview(const QVariantMap &selection) const;
+ Q_INVOKABLE QString copyStudyReview(const QVariantMap &selection, const QVariantMap &preview);
+ Q_INVOKABLE QString saveStudyReview(const QVariantMap &selection, const QVariantMap &preview, const QUrl &destination) const;
  Q_INVOKABLE QString validateLibraryHit(const QString &id, const QVariantMap &filter, const QStringList &shown, const QVariantMap &hit) const;
  Q_INVOKABLE QVariantMap libraryHitOrigin(const QString &id, const QVariantMap &filter, const QStringList &shown, const QVariantMap &hit) const;
  Q_INVOKABLE QString setProjectIndexEnabled(const QString &id, bool enabled);
@@ -161,7 +185,7 @@ public:
                                 const QVariantMap &options);
  Q_INVOKABLE void clearStudioPreview();
  Q_INVOKABLE void playStudioSample(const QUrl &url);
- Q_INVOKABLE void copyText(const QString &text);
+ Q_INVOKABLE QString copyText(const QString &text);
  Q_INVOKABLE void toggleWindowMaximized(QWindow *window);
  bool hasBundledEngines() const { return engineRegistry.hasBundledEngines(); }
  QVariantList engineOptions() const { return engineRegistry.options(); }
@@ -170,6 +194,10 @@ public:
  Q_INVOKABLE QString removePreset(const QString &name);
  Q_INVOKABLE QString saveWorkflowPreset(QString name, const QVariantList &steps, const QVariantList &inputs);
  Q_INVOKABLE QVariantList resultItems(int index) const;
+ Q_INVOKABLE bool isDocumentFormat(const QString &name) const;
+ Q_INVOKABLE QVariantList readableTaskDocuments(int index, const QString &taskId, const QVariantList &paths) const;
+ Q_INVOKABLE QVariantMap taskDocumentPairs(const QString &oldId, const QString &newId) const;
+ Q_INVOKABLE QVariantList readableTaskPair(const QString &oldId, const QString &newId, const QString &relative) const;
  Q_INVOKABLE QVariantMap scanQualityPages(int index, const QString &reportPath) const;
  Q_INVOKABLE QVariantMap compareTaskResults(const QString &before, const QString &after) const;
  Q_INVOKABLE QString presetUsageKey(const QString &identity) const;
@@ -180,6 +208,18 @@ public:
  Q_INVOKABLE bool openResult(int index, const QString &path);
  Q_INVOKABLE QVariantList taskEvents(const QString &taskId);
  Q_INVOKABLE QString taskDiagnostic(const QString &taskId);
+ Q_INVOKABLE QString applicationLogPreview(int limit = 100, bool problemsOnly = false, bool summaryOnly = false,
+                                          const QString &format = "json") const;
+ Q_INVOKABLE QString exportApplicationLog(const QString &preview, const QUrl &destination,
+                                         int limit = 100, bool problemsOnly = false, bool summaryOnly = false,
+                                         const QString &format = "json") const;
+ Q_INVOKABLE QString copyApplicationLogSummary(const QString &preview, int limit, bool problemsOnly);
+ Q_INVOKABLE QVariantMap taskLogPreview(const QString &taskId, int limit, bool problemsOnly,
+                                        bool summaryOnly, const QString &format) const;
+ Q_INVOKABLE QString copyTaskLogSummary(const QString &taskId, const QVariantMap &reviewed,
+                                        int limit, bool problemsOnly);
+ Q_INVOKABLE QString exportTaskLog(const QString &taskId, const QVariantMap &reviewed, const QUrl &destination,
+                                   int limit, bool problemsOnly, bool summaryOnly, const QString &format) const;
  Q_INVOKABLE QVariantMap jobPreflight(const QStringList &toolIds, const QVariantList &inputs, const QString &output) const;
  Q_INVOKABLE QString taskDiagnosticBatch(const QStringList &taskIds);
  Q_INVOKABLE QString exportTaskDiagnosticBatch(const QStringList &taskIds, const QUrl &destination);
@@ -206,6 +246,7 @@ public:
  Q_INVOKABLE QString saveWorkbench(const QString &kind, const QString &output, int revision = -1);
  Q_INVOKABLE QString submit(QString tool,QVariantList inputs,QVariantMap params,QString output);
  Q_INVOKABLE QString submitImageTargetRetry(int index, const QVariantList &outputs, const QString &output);
+ Q_INVOKABLE QVariantMap checkStudyArchiveRecord(const QString &library, const QString &path) const;
  Q_INVOKABLE QString submitScanRetry(int index, const QString &report, const QVariantList &paths, const QString &output);
  Q_INVOKABLE void submitWorkflow(QVariantList steps,QVariantList inputs,QString output);
  Q_INVOKABLE QString submitGraph(const QVariantMap &workflow, const QVariantList &inputs, const QString &output);
@@ -238,6 +279,7 @@ signals:
  void libraryRelocationPreviewed(const QString &id, const QVariantMap &result);
  void toolsChanged(); void jobsChanged(); void statusChanged(); void systemThemeChanged();
  void historyWarningChanged();
+ void draftTasksChanged();
  void taskEventsChanged(const QString &taskId);
  void inspectionChanged();
  void presetsChanged();
@@ -264,6 +306,7 @@ private:
   QTimer cancelDeadline;
   QTimer progressTimer;
   QJsonObject request;
+  TaskDrafts::Entry draft;
   WorkerProtocol::TaskReplyDecoder reply;
   QVariantMap pendingProgress;
   std::unique_ptr<QTemporaryDir> temp;
@@ -274,10 +317,16 @@ private:
  WorkflowSamples workflowSamples;
  const EngineRegistry engineRegistry;
  ToolRegistry toolRegistry;
+ mutable ToolHelpSearch helpSearch;
+ mutable bool helpSearchReady = false;
+ DocumentViewerService viewer;
+ InputAssistService inputAssistance;
  InspectionRunner inspection;
  PreviewService previews;
  TaskStore taskStore;
+ TaskDrafts taskDrafts;
  ProjectCatalog projectCatalog;
+ StudyReview studyReview;
  ExtensionStore extensionStore;
  std::unique_ptr<QLockFile> projectIndexLock;
  QString projectIndexPath;

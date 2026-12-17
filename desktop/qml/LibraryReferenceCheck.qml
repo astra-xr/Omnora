@@ -7,6 +7,8 @@ import QtQuick.Layouts
 SurfaceDialog {
     id: pane
     required property var controller
+    helpProvider: controller
+    helpId: "page.libraryReference"
     signal referencesChanged()
     property string libraryId: ""
     property string libraryName: ""
@@ -167,6 +169,7 @@ SurfaceDialog {
         }
         Item { Layout.fillWidth: true }
         GlowButton {
+            objectName: "reviewSelectedLibraryRemoval"
             text: "移出所选引用" + (pane.selected.length ? " (" + pane.selected.length + ")" : "")
             enabled: !pane.pending && pane.selected.length > 0
             onClicked: removeConfirm.open()
@@ -176,12 +179,22 @@ SurfaceDialog {
 
     Dialog {
         id: removeConfirm
+        objectName: "libraryRemovalConfirmation"
+        // Size from the host and font rather than feeding the implicit size
+        // of the wrapping text and button box back into their own layout.
+        implicitWidth: Math.max(0, Math.min(420, pane.width - 24))
+        implicitHeight: Math.min(pane.height, Math.max(148, 7 * promptFont.height + 32))
+        FontMetrics { id: promptFont; font: removeConfirm.font }
         modal: true
         anchors.centerIn: Overlay.overlay
         title: "移出资料库引用"
         footer: GlassDialogButtons {}
         standardButtons: Dialog.Discard | Dialog.Cancel
-        Label { text: "将所选 " + pane.selected.length + " 项移出当前资料库。磁盘文件会保留。" }
+        contentItem: Label {
+            text: "将所选 " + pane.selected.length + " 项移出当前资料库。磁盘文件会保留。"
+            wrapMode: Text.Wrap
+            verticalAlignment: Text.AlignVCenter
+        }
         onDiscarded: pane.removeSelected()
     }
     SurfaceDialog {

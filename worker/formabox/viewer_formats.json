@@ -1,0 +1,57 @@
+{
+  "pdf": {
+    "kind": "pdf", "label": "PDF",
+    "extensions": [".pdf"]
+  },
+  "office": {
+    "kind": "office", "label": "办公文档",
+    "extensions": [".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"]
+  },
+  "ebook": {
+    "kind": "ebook", "label": "电子书与富文本文档",
+    "extensions": [".epub", ".fb2", ".xhtml", ".rtf"]
+  },
+  "plain": {
+    "kind": "text", "label": "文本与写作源文",
+    "extensions": [".txt", ".text", ".log", ".rst", ".adoc", ".org", ".tex"]
+  },
+  "markdown": {
+    "kind": "text", "label": "Markdown",
+    "extensions": [".md", ".markdown", ".mdown", ".mkd"]
+  },
+  "data": {
+    "kind": "text", "label": "表格与数据源文",
+    "extensions": [".json", ".jsonc", ".json5", ".jsonl", ".ndjson", ".csv", ".tsv",
+                   ".yaml", ".yml", ".toml", ".xml", ".xsd", ".xsl", ".xslt", ".sql", ".graphql"]
+  },
+  "web": {
+    "kind": "text", "label": "网页与样式源文",
+    "extensions": [".html", ".htm", ".css", ".scss", ".less", ".svg", ".vue", ".svelte"]
+  },
+  "source": {
+    "kind": "text", "label": "编程源代码",
+    "extensions": [".py", ".pyw", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
+                   ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".cs", ".java", ".kt", ".kts",
+                   ".swift", ".rs", ".go", ".rb", ".php", ".lua", ".r", ".dart", ".m", ".mm",
+                   ".vb", ".fs", ".fsx"]
+  },
+  "script": {
+    "kind": "text", "label": "脚本源代码",
+    "extensions": [".sh", ".bash", ".zsh", ".fish", ".ps1", ".psm1", ".psd1", ".bat", ".cmd"]
+  },
+  "config": {
+    "kind": "text", "label": "配置源文",
+    "extensions": [".ini", ".cfg", ".conf", ".config", ".properties", ".reg", ".service", ".desktop"],
+    "filenames": [".editorconfig", ".gitignore", ".gitattributes", ".dockerignore"]
+  },
+  "build": {
+    "kind": "text", "label": "工程、界面与补丁源文",
+    "extensions": [".cmake", ".mk", ".gradle", ".sln", ".csproj", ".vcxproj", ".props", ".targets",
+                   ".xaml", ".qrc", ".ui", ".qml", ".patch", ".diff"],
+    "filenames": ["Makefile", "Dockerfile", "meson.build"]
+  },
+  "subtitles": {
+    "kind": "text", "label": "字幕与歌词源文",
+    "extensions": [".srt", ".vtt", ".ass", ".ssa", ".lrc"]
+  }
+}

@@ -2,12 +2,14 @@
 
 from codecs import BOM_UTF8
 import csv
+from dataclasses import dataclass
 from io import StringIO
 import os
+import re
 
 from .core import choice, extended_path, param, report, tool, truth
 from .datatools import csv_field
-from .file_snapshot import file_stamp
+from .file_snapshot import file_stamp, read_stable_file
 
 ENCODINGS = {'utf-8': 'utf-8-sig', 'gb18030': 'gb18030'}
 DELIMITERS = {'逗号': ',', '分号': ';', '制表符': '\t'}
@@ -19,24 +21,41 @@ MAX_ROWS = 100_000
 MAX_COLUMNS = 512
 MAX_HEADER_CHARS = 256
 MAX_CELLS = 1_000_000
+_CANONICAL_DECIMAL = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?')
 
 
-def read_csv(ctx, path, ordinal, encoding, delimiter, *, remaining_bytes, remaining_rows, remaining_cells):
+@dataclass(frozen=True)
+class GeneratedDecimal:
+    """A program-computed, canonical decimal, never an untrusted cell string."""
+
+    text: str
+
+    def __post_init__(self):
+        if (not isinstance(self.text, str) or not 1 <= len(self.text) <= 96
+                or self.text == '-0' or not _CANONICAL_DECIMAL.fullmatch(self.text)):
+            raise ValueError('无法写出非标准的计算数值')
+
+
+def read_csv(ctx, path, ordinal, encoding, delimiter, *, remaining_bytes, remaining_rows, remaining_cells,
+             validate=None, action='合并'):
     ctx.check()
     label = f'第 {ordinal} 份输入'
     path = extended_path(path)
-    if path.suffix.lower() not in ('.csv', '.tsv') or not path.is_file():
+    if path.suffix.lower() not in ('.csv', '.tsv'):
         raise ValueError(f'{label}不是 CSV/TSV 文件')
+    changed = f'{label}不是普通文件或在读取期间发生变化'
+    limit = min(FILE_BYTES, remaining_bytes)
+    too_large = f'{label}超出单份 8 MiB 或全部输入大小上限'
     try:
-        with path.open('rb') as stream:
+        with read_stable_file(path, changed, validate=validate) as (stream, size):
+            if size > limit:
+                raise ValueError(too_large)
             stamp = file_stamp(os.fstat(stream.fileno()))
-            raw = stream.read(min(FILE_BYTES, remaining_bytes) + 1)
-            if file_stamp(os.fstat(stream.fileno())) != stamp:
-                raise ValueError(f'{label}在读取期间发生变化')
+            raw = stream.read(size + 1)
+            if len(raw) != size:
+                raise ValueError(changed)
     except OSError:
         raise ValueError(f'无法读取{label}') from None
-    if len(raw) > min(FILE_BYTES, remaining_bytes):
-        raise ValueError(f'{label}超出单份 8 MiB 或全部输入 32 MiB 上限')
     try:
         if encoding == 'gb18030' and raw.startswith(BOM_UTF8):
             raise UnicodeError
@@ -61,7 +80,7 @@ def read_csv(ctx, path, ordinal, encoding, delimiter, *, remaining_bytes, remain
             if index % 128 == 0:
                 ctx.check()
             if index > row_budget:
-                raise ValueError('合并限 100000 条数据行及 100 万原始或输出数据单元格')
+                raise ValueError(f'{action}限 100000 条数据行及 100 万原始或输出数据单元格')
             if len(row) != width:
                 raise ValueError(f'{label}第 {index + 1} 条逻辑记录的列数与表头不符')
             data.append(row)
@@ -71,14 +90,14 @@ def read_csv(ctx, path, ordinal, encoding, delimiter, *, remaining_bytes, remain
     return headers, data, len(raw), stamp
 
 
-def check_sources(paths, stamps):
+def check_sources(paths, stamps, *, action='合并'):
     for ordinal, (path, expected) in enumerate(zip(paths, stamps), 1):
         try:
             if file_stamp(extended_path(path).stat()) == expected:
                 continue
         except OSError:
             pass
-        raise ValueError(f'第 {ordinal} 份输入在合并期间发生变化或无法读取，请重试')
+        raise ValueError(f'第 {ordinal} 份输入在{action}期间发生变化或无法读取，请重试')
 
 
 def write_csv(ctx, target, headers, groups):
@@ -118,8 +137,14 @@ def write_csv(ctx, target, headers, groups):
             for index, row in enumerate(rows):
                 if index % 128 == 0:
                     ctx.check()
-                protected = [csv_field(value) for value in row]
-                protected_values += sum(left != right for left, right in zip(row, protected))
+                protected = []
+                for value in row:
+                    if type(value) is GeneratedDecimal:
+                        protected.append(value.text)
+                    else:
+                        safe = csv_field(value)
+                        protected_values += value != safe
+                        protected.append(safe)
                 write_row('' if slot is None else protected[slot] for slot in projection)
     return dict(protected_header_cells=protected_headers, protected_data_cells=protected_values,
                 missing_cells_filled=blanks_added)

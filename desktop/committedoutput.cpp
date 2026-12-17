@@ -15,6 +15,24 @@ QVariantMap Receipt::recoveredState() const
             {"progress", 1.0}, {"message", QStringLiteral("已恢复 %1 项已提交的输出").arg(files.size())}};
 }
 
+bool Receipt::matches(const QVariantMap &result) const
+{
+    const auto outputs = result.value("outputs").toList();
+    if (!*this || files.size() != outputs.size() ||
+        normalizedTaskPathKey(directory) != normalizedTaskPathKey(result.value("directory").toString()))
+        return false;
+    for (qsizetype index = 0; index < files.size(); ++index) {
+        const auto committed = files.at(index).toMap();
+        const auto reported = outputs.at(index).toMap();
+        if (normalizedTaskPathKey(committed.value("path").toString()) !=
+                normalizedTaskPathKey(reported.value("path").toString()) ||
+            committed.value("folder") != reported.value("folder") ||
+            committed.value("bytes") != reported.value("bytes"))
+            return false;
+    }
+    return true;
+}
+
 Receipt read(const QVariantMap &task)
 {
     const auto id = task.value("taskId").toString();
@@ -69,7 +87,7 @@ void acknowledge(const QVariantMap &task)
     if (task.value("state").toString() != QStringLiteral("完成"))
         return;
     const auto receipt = read(task);
-    if (receipt && QFileInfo(receipt.directory) == QFileInfo(task.value("directory").toString()))
+    if (receipt.matches(task))
         QFile::remove(receipt.path);
 }
 }

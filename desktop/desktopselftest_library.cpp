@@ -957,6 +957,15 @@ static bool verifyLibraryReferenceRepair(QQmlApplicationEngine &engine, QObject 
         row(first).value("members").toList().size() != 3 || !QDir().rmdir(folder))
         return fail("reject stale removals atomically");
     checks.setProperty("selected", engine.toScriptValue(QStringList{directoryAsset, artifactAsset}));
+    auto *removeButton = check->findChild<QObject *>("reviewSelectedLibraryRemoval");
+    auto *removal = check->findChild<QObject *>("libraryRemovalConfirmation");
+    if (!removeButton || !removal || !QMetaObject::invokeMethod(removeButton, "clicked") ||
+        !waitForVerification([&] { return removal->property("opened").toBool(); }) ||
+        removal->property("width").toReal() <= 0 || removal->property("width").toReal() > check->property("width").toReal() ||
+        !invokeQml(engine.newQObject(removal), "reject") ||
+        !waitForVerification([&] { return !removal->property("visible").toBool(); }) ||
+        checks.property("selected").property("length").toInt() != 2 || row(first).value("members").toList().size() != 3)
+        return fail("sized reference removal confirmation and non-destructive cancel");
     if (!invokeQml(checks, "removeSelected") || !waited() ||
         row(first).value("members").toList().size() != 1 || !QFileInfo::exists(artifact) ||
         !QFileInfo::exists(replacement) || checks.property("issues").property("length").toInt() != 0 ||
@@ -1484,7 +1493,23 @@ bool verifyLibraryWorkflow(QQmlApplicationEngine &engine, QObject *root, Control
         controller.jobs().size() != jobsBefore) return fail("reject the stale selection before creating a task");
     if (!QFile::rename(moved, image) || !invokeQml(previewView, "scan") || !ready())
         return fail("preview after restoring the file");
-    if (!runTask(controller, [&] { return click(run); }, 25000)) return fail("execute the previewed workflow");
+    const auto rewriteNote = [&](const QByteArray &content) {
+        if (!text.open(QIODevice::WriteOnly | QIODevice::Truncate) || text.write(content) != content.size())
+            return false;
+        text.close();
+        return true;
+    };
+    if (!rewriteNote("other\nother\n") || !click(run) ||
+        !waitForVerification([&] { return !preview->property("pending").toBool(); }) ||
+        preview->property("ready").toBool() || !preview->property("notice").toString().contains(QStringLiteral("已变化")) ||
+        controller.jobs().size() != jobsBefore || QFileInfo::exists(destination))
+        return fail("reject a same-size edit to a selected input after preview without queuing");
+    if (!rewriteNote("entry\nentry\n") || !invokeQml(previewView, "scan") || !ready())
+        return fail("require a fresh preview before entering the queue");
+    if (!runTask(controller, [&] {
+            return click(run) && waitForVerification([&] { return controller.jobs().size() == jobsBefore + 1; });
+        }, 25000)) return fail("execute the explicitly reconfirmed workflow once");
+    qInfo("Library flow rejected a same-size edit, rescanned and submitted exactly one verified workflow.");
     const int index = int(controller.jobs().size() - 1);
     const auto task = controller.jobs().constLast().toMap();
     auto resultView = engine.newQObject(results);

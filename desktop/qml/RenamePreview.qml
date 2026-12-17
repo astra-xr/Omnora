@@ -6,6 +6,9 @@ import QtQuick.Layouts
 SurfaceDialog {
     id: dialog
     required property var controller
+    helpProvider: controller
+    helpId: "file.rename"
+    helpTool: controller.tools?.find(spec => spec.id === helpId) || null
     signal taskSubmitted(string taskId)
     property var rows: []
     property var inputs: []

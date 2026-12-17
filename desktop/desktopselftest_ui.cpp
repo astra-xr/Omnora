@@ -18,6 +18,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QMenu>
+#include <QPageLayout>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QQmlApplicationEngine>
@@ -651,6 +652,27 @@ static bool verifyStudio(QQmlApplicationEngine &engine, QObject *root, Controlle
     return invokeQml(dialog, "close") && evaluated;
 }
 
+// Six real PDF pages. The preface uses i/ii and both chapters restart at 1.
+static QByteArray pageLabelFixture(bool malformed)
+{
+    QList<QByteArray> objects{
+        "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> "
+        "2 << /S /D >> 4 << /S /D >>] >> >>",
+        "<< /Type /Pages /Count 6 /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R 8 0 R] >>"};
+    if (malformed)
+        objects.first().replace("/S /r", "/S /Q");
+    for (int i = 0; i < 6; ++i)
+        objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 250 400] /Resources << >> >>");
+    QByteArray pdf("%PDF-1.5\n"), xref("xref\n0 9\n0000000000 65535 f \n");
+    int number = 1;
+    for (const auto &body : objects) {
+        xref += QByteArray::number(pdf.size()).rightJustified(10, '0') + " 00000 n \n";
+        pdf += QByteArray::number(number++) + " 0 obj\n" + body + "\nendobj\n";
+    }
+    return pdf + xref + "trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n"
+         + QByteArray::number(pdf.size()) + "\n%%EOF\n";
+}
+
 static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObject *root,
                                             Controller &controller)
 {
@@ -793,11 +815,11 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     auto *mainZoom = readerDialog->findChild<QObject *>("pdfMainZoom");
     auto *readingViewport = readerDialog->findChild<QQuickItem *>("pdfPageList");
     auto *keyWindow = qobject_cast<QQuickWindow *>(root);
-    const auto readingKey = [&](int key) {
+    const auto readingKey = [&](int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
         readingViewport->forceActiveFocus();
         if (!readingViewport->property("ownsReadingFocus").toBool())
             return false;
-        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+        QKeyEvent press(QEvent::KeyPress, key, modifiers);
         QCoreApplication::sendEvent(keyWindow, &press);
         return true;
     };
@@ -922,6 +944,53 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
                !jumpBack->property("enabled").toBool() && !jumpForward->property("enabled").toBool() &&
                reader.property("pinnedPage").toInt() == -1;
     };
+    auto *locate = readerDialog->findChild<QObject *>("pdfLocatePage");
+    auto *locator = readerDialog->findChild<QObject *>("pdfPageJump");
+    auto *query = readerDialog->findChild<QObject *>("pdfLocateQuery");
+    auto *choices = readerDialog->findChild<QObject *>("pdfLocateChoices");
+    auto *go = readerDialog->findChild<QObject *>("pdfLocateGo");
+    const auto openLocator = [&] {
+        return waitUntil([&] { return locate->property("enabled").toBool(); }) &&
+               QMetaObject::invokeMethod(locate, "clicked") && waitUntil([&] {
+                   return locator->property("visible").toBool() && !controller.inspecting() &&
+                          (locator->property("ready").toBool() ||
+                           !locator->property("lookupError").toString().isEmpty());
+               });
+    };
+    const auto labeledPdf = files.filePath(QStringLiteral("分章标签.pdf"));
+    const auto invalidPdf = files.filePath(QStringLiteral("损坏标签.pdf"));
+    const auto saveFixture = [](const QString &path, const QByteArray &data) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly | QIODevice::NewOnly) && file.write(data) == data.size();
+    };
+    if (!locate || !locator || !query || !choices || !go ||
+        !saveFixture(labeledPdf, pageLabelFixture(false)) || !saveFixture(invalidPdf, pageLabelFixture(true)) ||
+        !openLocator() || !locator->property("physical").toBool() ||
+        !query->setProperty("text", "33") || go->property("enabled").toBool() ||
+        !query->setProperty("text", "3") || !go->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(go, "clicked") || !readingAt(2) || !closeReader() ||
+        !resumeFile(labeledPdf, 0) || !openLocator() || locator->property("physical").toBool() ||
+        !query->property("text").toString().isEmpty() || !query->setProperty("text", "I") ||
+        go->property("enabled").toBool() || !query->setProperty("text", "1") ||
+        !choices->property("visible").toBool() || choices->property("count").toInt() != 2 ||
+        go->property("enabled").toBool() || !QMetaObject::invokeMethod(query, "accepted") ||
+        !locator->property("visible").toBool() || reader.property("currentPage").toInt() != 0 ||
+        !QMetaObject::invokeMethod(choices, "activated", Q_ARG(int, 1)) ||
+        !go->property("enabled").toBool() || !query->setProperty("text", "2") ||
+        go->property("enabled").toBool() || !QMetaObject::invokeMethod(choices, "activated", Q_ARG(int, 1)) ||
+        !QMetaObject::invokeMethod(go, "clicked") || !readingAt(5) ||
+        !openLocator() || !query->setProperty("text", "ii") || !QMetaObject::invokeMethod(query, "accepted") ||
+        !readingAt(1) || !QMetaObject::invokeMethod(jumpBack, "clicked") || !readingAt(5) ||
+        !QMetaObject::invokeMethod(jumpForward, "clicked") || !readingAt(1) || !closeReader() ||
+        !resumeFile(invalidPdf, 0) || !openLocator() || locator->property("lookupError").toString().isEmpty() ||
+        go->property("enabled").toBool() || !invokeQml(engine.newQObject(locator), "reject") ||
+        !invokeQml(reader, "jumpToPage", {QJSValue(2)}) || !readingAt(2) || !closeReader() ||
+        contents(labeledPdf) != pageLabelFixture(false) || contents(invalidPdf) != pageLabelFixture(true) ||
+        !resumeFile(pdf, 2)) {
+        qWarning("PDF label lookup, duplicate choice, history, physical fallback or source check failed.");
+        return false;
+    }
+    qInfo("PDF labels passed: i/ii, duplicate disambiguation, changed query, physical fallback, malformed catalog, jump history and unchanged originals.");
     const auto otherPdf = files.filePath(QStringLiteral("续读隔离.pdf"));
     if (!QFile::copy(pdf, otherPdf) ||
         !invokeQml(reader, "jumpToPage", {QJSValue(13)}) || !readingAt(13) ||
@@ -1003,6 +1072,59 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     auto *copyQuote = readerDialog->findChild<QObject *>("pdfCopyPageQuote");
     auto *textView = readerDialog->findChild<QObject *>("pdfPageTextView");
     auto *clipboard = QGuiApplication::clipboard();
+    qInfo() << "PDF clipboard check: Qt platform" << QGuiApplication::platformName();
+#ifdef Q_OS_WIN
+    // A hidden Qt window is not necessarily a non-interactive window station.
+    // Log evidence only: the same write and readback assertions apply in either case.
+    USEROBJECTFLAGS stationFlags{};
+    BOOL inputDesktop = FALSE;
+    const auto station = GetProcessWindowStation();
+    const auto desktop = GetThreadDesktop(GetCurrentThreadId());
+    const bool stationKnown = station && GetUserObjectInformationW(
+        station, UOI_FLAGS, &stationFlags, sizeof(stationFlags), nullptr);
+    const bool desktopKnown = desktop && GetUserObjectInformationW(
+        desktop, UOI_IO, &inputDesktop, sizeof(inputDesktop), nullptr);
+    qInfo() << "PDF clipboard environment: station-visible"
+            << (!stationKnown ? "unknown" : (stationFlags.dwFlags & WSF_VISIBLE) ? "yes" : "no")
+            << "desktop-receiving-input" << (!desktopKnown ? "unknown" : inputDesktop ? "yes" : "no");
+#endif
+    const auto copyAndCheck = [&](QObject *button, const char *stage, const auto &matches) {
+        if (!clipboard || !button || !button->property("enabled").toBool()) {
+            qWarning() << "PDF clipboard unavailable or action disabled:" << stage;
+            return false;
+        }
+        reader.setProperty("message", QString{});
+        if (!QMetaObject::invokeMethod(button, "clicked") ||
+            !reader.property("message").toString().startsWith(QStringLiteral("已复制"))) {
+            qWarning() << "PDF clipboard action/write not confirmed:" << stage;
+            return false;
+        }
+        // Verify the real clipboard, not the Qt status message or a cached copy.
+        // One snapshot per click; don't log the contents, even on mismatch.
+        const auto actual = clipboard->text(QClipboard::Clipboard);
+        if (!matches(actual)) {
+            qWarning() << (actual.isEmpty() ? "PDF clipboard unreadable or empty:"
+                                            : "PDF clipboard content mismatch:") << stage;
+            return false;
+        }
+#ifdef Q_OS_WIN
+        // These two simulated user clicks otherwise run back to back in one
+        // call stack. Let Windows clipboard listeners finish after the first
+        // read. Never retry a failed write or skip the exact readback.
+        if (QLatin1StringView(stage) == QLatin1StringView("full-page")) {
+            QElapsedTimer betweenClicks;
+            betweenClicks.start();
+            if (!waitUntil([&] {
+                    return betweenClicks.elapsed() >= 300 && !reader.property("busy").toBool()
+                           && button->property("enabled").toBool();
+                })) {
+                qWarning() << "PDF excerpt action did not become ready after full-page copy";
+                return false;
+            }
+        }
+#endif
+        return true;
+    };
     const auto textAt = [&](int page) {
         return waitUntil([&] {
             return !controller.inspecting() && reader.property("textPage").toInt() == page;
@@ -1013,13 +1135,14 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         !sidebarMode->setProperty("currentIndex", 3) ||
         !QMetaObject::invokeMethod(readText, "clicked") || !textAt(13) ||
         !textView->property("text").toString().contains("Additional page 14") ||
-        !copyQuote->property("enabled").toBool() ||
-        !QMetaObject::invokeMethod(copyQuote, "clicked") ||
-        !clipboard->text().contains("Additional page 14") ||
-        !clipboard->text().endsWith(citation) || clipboard->text().contains(files.path()) ||
+        !copyAndCheck(copyQuote, "full-page", [&](const QString &actual) {
+            return actual.contains("Additional page 14") && actual.endsWith(citation) &&
+                   !actual.contains(files.path());
+        }) ||
         !QMetaObject::invokeMethod(textView, "select", Q_ARG(int, 0), Q_ARG(int, 10)) ||
-        !QMetaObject::invokeMethod(copyQuote, "clicked") ||
-        clipboard->text() != QStringLiteral("Additional\n\n") + citation ||
+        !copyAndCheck(copyQuote, "selected-text", [&](const QString &actual) {
+            return actual == QStringLiteral("Additional\n\n") + citation;
+        }) ||
         !invokeQml(reader, "jumpToPage", {QJSValue(31)}) || !readingAt(31) ||
         copyQuote->property("enabled").toBool() ||
         !QMetaObject::invokeMethod(readText, "clicked") || !textAt(31) ||
@@ -1131,11 +1254,10 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     }
     qInfo("PDF scoped search passed: reversed range blocked, inclusive PDF pages 6-8, whole-word excludes substrings, restore 28 full-document hits.");
     auto *copyContext = readerDialog->findChild<QObject *>("pdfCopyMatchContext");
-    if (!copyContext || !copyContext->property("enabled").toBool() ||
-        !QMetaObject::invokeMethod(copyContext, "clicked") ||
-        !clipboard->text().contains("Additional page 4") ||
-        !clipboard->text().endsWith(QStringLiteral("第 4 页")) ||
-        clipboard->text().contains(QFileInfo(pdf).fileName())) {
+    if (!copyAndCheck(copyContext, "search-context", [&](const QString &actual) {
+            return actual.contains("Additional page 4") && actual.endsWith(QStringLiteral("第 4 页")) &&
+                   !actual.contains(QFileInfo(pdf).fileName());
+        })) {
         qWarning("PDF search context copy omitted the real excerpt or exposed source identity.");
         return false;
     }
@@ -1337,7 +1459,49 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     }
     qInfo("PDF integrated review bundle saved after selecting bookmark pages; draft and original retained.");
 
-
+    auto *previousReview = readerDialog->findChild<QObject *>("pdfReviewPrevious");
+    auto *nextReview = readerDialog->findChild<QObject *>("pdfReviewNext");
+    auto *reviewSelection = readerDialog->findChild<QObject *>("pdfReviewSelection");
+    const auto reviewCount = [&] { return reader.property("reviewPages").property("length").toInt(); };
+    const auto reviewClick = [](QObject *button) {
+        return button && button->property("visible").toBool() && button->property("enabled").toBool() &&
+               QMetaObject::invokeMethod(button, "clicked");
+    };
+    const auto beforeReview = controller.jobs().size();
+    if (!readingAt(0) || reviewCount() != 2 || !reviewClick(nextReview) || !readingAt(3) ||
+        reader.property("selectedBookmark").toInt() != 1 ||
+        !readingKey(Qt::Key_PageDown, Qt::ShiftModifier) || !readingAt(0) ||
+        !reviewClick(jumpBack) || !readingAt(3) || !reviewClick(previousReview) || !readingAt(0) ||
+        !readerDialog->setProperty("bookmarkQuery", "Nonmatching") || reviewCount() != 0 ||
+        !sidebarMode->setProperty("currentIndex", 1) || reviewCount() != 1 ||
+        nextReview->property("enabled").toBool() ||
+        !readerDialog->setProperty("annotationsCurrentOnly", false) || reviewCount() != 2 ||
+        !readingKey(Qt::Key_PageUp, Qt::ShiftModifier) || !readingAt(3) ||
+        !reviewClick(reviewSelection) || !waitUntil([&] { return subsetDialog->property("opened").toBool(); }) ||
+        subsetMode->property("currentIndex").toInt() != 3 || !subsetSummary->property("text").toString().endsWith("1,4") ||
+        !readerDialog->setProperty("annotationQuery", QStringLiteral("高亮")) ||
+        subsetSave->property("enabled").toBool() || saveBundle->property("enabled").toBool() ||
+        !invokeQml(engine.newQObject(subsetDialog), "reject") ||
+        !waitUntil([&] { return !subsetDialog->property("visible").toBool(); }) ||
+        controller.jobs().size() != beforeReview) {
+        qWarning("PDF review navigation, focus, page scope or stale-filter rejection failed.");
+        return false;
+    }
+    if (!readerDialog->setProperty("annotationQuery", "") ||
+        !readerDialog->setProperty("annotationsCurrentOnly", true) ||
+        !sidebarMode->setProperty("currentIndex", 0) ||
+        !readerDialog->setProperty("bookmarkQuery", "fourthtoken") || reviewCount() != 1 ||
+        !reviewClick(reviewSelection) || !waitUntil([&] { return subsetDialog->property("opened").toBool(); }) ||
+        subsetMode->property("currentIndex").toInt() != 2 || !subsetSummary->property("text").toString().endsWith(QStringLiteral("：4")) ||
+        controller.jobs().size() != beforeReview || !reviewClick(saveBundle) ||
+        !waitUntil([&] { return controller.jobs().size() == beforeReview + 1 && !controller.inspecting() &&
+                                lastOutput(controller, "reading-review.zip").isFile(); }) ||
+        !readerDialog->setProperty("bookmarkQuery", "") || !reviewClick(nextReview) || !readingAt(0) ||
+        !reader.property("dirty").toBool() || contents(pdf) != initialPdf) {
+        qWarning("PDF review did not confirm a filtered bundle or preserve the draft and original.");
+        return false;
+    }
+    qInfo("PDF filtered review passed: both lists, focus-scoped Shift+PgUp/PgDown, wrap, history, stale denial, confirmed bookmark bundle.");
 
     auto *bookmarkMatches = readerDialog->findChild<QObject *>("pdfAddSearchBookmarks");
     auto *bookmarkPreview = readerDialog->findChild<QObject *>("pdfSearchBookmarkStatus");
@@ -1365,8 +1529,9 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         !openScope() || !rangeStart->setProperty("value", 6) || !rangeEnd->setProperty("value", 8) ||
         !finishScope(rangeApply, 5, 7) || !searchEnter(Qt::NoModifier) ||
         !waitUntil([&] { return reader.property("matches").property("length").toInt() == 3; }) ||
-        !readingAt(5) || !copyMatchPages->property("enabled").toBool() ||
-        !QMetaObject::invokeMethod(copyMatchPages, "clicked") || clipboard->text() != "6-8" ||
+        !readingAt(5) || !copyAndCheck(copyMatchPages, "matched-pages", [](const QString &actual) {
+            return actual == "6-8";
+        }) ||
         !exportMatchPages->property("enabled").toBool() || !QMetaObject::invokeMethod(exportMatchPages, "clicked") ||
         !waitUntil([&] { return matchExportDialog->property("opened").toBool(); }) ||
         !matchExportRanges->property("text").toString().endsWith("6-8") ||
@@ -2378,6 +2543,8 @@ static bool verifyWorkerFailure(Controller &controller)
     });
     QTimer::singleShot(6500, &wait, &QEventLoop::quit);
     const auto privateName = QStringLiteral("private-diagnostic-marker.mp4");
+    const auto previousLog = controller.applicationLogPreview();
+    const auto previousText = controller.applicationLogPreview(100, false, true, "txt");
     controller.submit("video.convert", {fixture.filePath(privateName)}, {}, fixture.filePath("out"));
     if (controller.busy())
         wait.exec();
@@ -2390,6 +2557,12 @@ static bool verifyWorkerFailure(Controller &controller)
     const auto task = report.value("task").toObject();
     const auto events = task.value("events").toArray();
     const auto destination = QUrl::fromLocalFile(fixture.filePath("diagnostic.json"));
+    const auto textDestination = QUrl::fromLocalFile(fixture.filePath("diagnostic.txt"));
+    if (previousText.isEmpty() || previousText == controller.applicationLogPreview(100, false, true, "txt") ||
+        controller.exportApplicationLog(previousText, textDestination, 100, false, true, "txt").isEmpty() ||
+        QFileInfo::exists(textDestination.toLocalFile())) return false;
+    if (controller.exportApplicationLog(previousLog, destination).isEmpty() || QFileInfo::exists(destination.toLocalFile()))
+        return false;
     if (job.value("state") != QStringLiteral("失败") || job.value("errorCode") != "file_not_found" ||
         !job.value("canRetry").toBool() || QFileInfo(fixture.filePath("out")).exists() ||
         !job.value("message").toString().contains(privateName) || safeReport.contains(privateName) ||
@@ -2405,6 +2578,217 @@ static bool verifyWorkerFailure(Controller &controller)
     if (!json.open(QIODevice::ReadOnly) || json.readAll() != safeReport.toUtf8())
         return false;
     qInfo("Task diagnostic export verified: version, engine, events, redaction and overwrite refusal.");
+    return true;
+}
+
+static bool verifyApplicationLogUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    auto history = engine.newQObject(root->findChild<QObject *>("taskHistory"));
+    auto review = engine.newQObject(root->findChild<QObject *>("taskDiagnosticReview"));
+    auto *preview = root->findChild<QQuickItem *>("previewApplicationLog");
+    auto *refresh = root->findChild<QQuickItem *>("refreshApplicationLog");
+    const auto jobs = controller.jobs();
+    if (!preview || !refresh || !history.isObject() || !review.isObject() || jobs.isEmpty() ||
+        !invokeQml(engine.newQObject(root), "showTasks") || !preview->isVisible() ||
+        !QMetaObject::invokeMethod(preview, "clicked") || !review.property("visible").toBool() ||
+        !history.property("reviewingApplicationLog").toBool()) return false;
+    const auto before = history.property("diagnosticText").toString();
+    const auto report = QJsonDocument::fromJson(before.toUtf8()).object();
+    const auto events = report.value("events").toArray();
+    const auto id = jobs.last().toMap().value("taskId").toString();
+    if (before != controller.applicationLogPreview() || before.contains(id) || before.contains("private-diagnostic-marker") ||
+        before.contains("time_utc") || report.value("application_version").toString() != QCoreApplication::applicationVersion() ||
+        !report.value("catalogue_engine_availability").toObject().contains("ffmpeg") ||
+        events.size() < 3 || events.last().toObject().value("error_code").toString() != "file_not_found" ||
+        events.last().toObject().value("phase").toString() != "failed") return false;
+    QTemporaryDir dir;
+    if (!dir.isValid()) return false;
+    QFile file(dir.filePath(QStringLiteral("应用日志.json")));
+    const auto target = QUrl::fromLocalFile(file.fileName());
+    if (controller.exportApplicationLog(before, QUrl("file://server/share/report.json")).isEmpty() ||
+        controller.exportApplicationLog(before, QUrl("https://example.invalid/report.json")).isEmpty()) return false;
+    history.setProperty("diagnosticText", before + " ");
+    if (!invokeQml(history, "saveReviewedDiagnostic", {engine.toScriptValue(target)}) || file.exists() ||
+        history.property("diagnosticError").toString().isEmpty() || !review.property("visible").toBool() ||
+        !QMetaObject::invokeMethod(refresh, "clicked") || history.property("diagnosticText").toString() != before ||
+        !history.property("diagnosticError").toString().isEmpty()) return false;
+    if (!invokeQml(history, "saveReviewedDiagnostic", {engine.toScriptValue(target)}) ||
+        review.property("visible").toBool() || controller.exportApplicationLog(before, target).isEmpty() ||
+        !file.open(QIODevice::ReadOnly) || file.readAll() != before.toUtf8() || controller.jobs() != jobs) return false;
+    auto *range = root->findChild<QQuickItem *>("applicationLogLimit");
+    auto *problems = root->findChild<QQuickItem *>("applicationLogProblems");
+    auto *brief = root->findChild<QQuickItem *>("applicationLogSummaryOnly");
+    if (!range || !problems || !brief || !QMetaObject::invokeMethod(preview, "clicked") ||
+        !QMetaObject::invokeMethod(range, "activated", Q_ARG(int, 0)) ||
+        !problems->setProperty("checked", true) || !QMetaObject::invokeMethod(problems, "toggled")) return false;
+    const auto filtered = history.property("diagnosticText").toString();
+    const auto selected = QJsonDocument::fromJson(filtered.toUtf8()).object();
+    const auto matched = selected.value("events").toArray();
+    if (filtered != controller.applicationLogPreview(25, true) || filtered == before ||
+        matched.isEmpty() || matched.size() > 25 || selected.value("event_limit").toInt() != 25 ||
+        selected.value("event_filter").toString() != "failed_or_interrupted" ||
+        matched.last().toObject().value("error_code").toString() != "file_not_found") return false;
+    for (const auto &entry : matched) {
+        const auto phase = entry.toObject().value("phase").toString();
+        if (phase != "failed" && phase != "interrupted") return false;
+    }
+
+    QFile summaryFile(dir.filePath(QStringLiteral("应用日志摘要.json")));
+    const auto summaryUrl = QUrl::fromLocalFile(summaryFile.fileName());
+    if (!brief->setProperty("checked", true) || !QMetaObject::invokeMethod(brief, "toggled")) return false;
+    const auto summary = history.property("diagnosticText").toString();
+    const auto counts = QJsonDocument::fromJson(summary.toUtf8()).object().value("summary").toObject();
+    if (summary != controller.applicationLogPreview(25, true, true) || summary.contains("since_first") ||
+        summary.contains("attempt") || counts.value("events").toInt() != matched.size() ||
+        counts.value("failed").toInt() < 1 || !controller.applicationLogPreview(26, true, true).isEmpty() ||
+        controller.exportApplicationLog(filtered, summaryUrl, 25, true, true).isEmpty() ||
+        controller.exportApplicationLog(summary, summaryUrl, 50, true, true).isEmpty() ||
+        controller.exportApplicationLog(summary, summaryUrl, 25, false, true).isEmpty() || summaryFile.exists() ||
+        !QMetaObject::invokeMethod(refresh, "clicked") || history.property("diagnosticText").toString() != summary ||
+        !invokeQml(history, "saveReviewedDiagnostic", {engine.toScriptValue(summaryUrl)}) ||
+        review.property("visible").toBool() || !summaryFile.open(QIODevice::ReadOnly) ||
+        summaryFile.readAll() != summary.toUtf8() || controller.jobs() != jobs) return false;
+    auto *format = root->findChild<QQuickItem *>("applicationLogFormat");
+    auto *copy = root->findChild<QQuickItem *>("copyApplicationLogSummary");
+    if (!format || !copy || !QMetaObject::invokeMethod(preview, "clicked") ||
+        history.property("diagnosticText").toString() != before || copy->isVisible() ||
+        !QMetaObject::invokeMethod(format, "activated", Q_ARG(int, 1)) || !copy->isVisible() ||
+        !brief->property("checked").toBool() || brief->isEnabled()) return false;
+    const auto text = history.property("diagnosticText").toString();
+    QFile textFile(dir.filePath(QStringLiteral("排查摘要.txt")));
+    const auto textUrl = QUrl::fromLocalFile(textFile.fileName());
+    const auto wrongUrl = QUrl::fromLocalFile(dir.filePath("wrong.json"));
+    if (text != controller.applicationLogPreview(100, false, true, "txt") || text.contains(id) ||
+        text.contains("private-diagnostic-marker") || !text.contains("file_not_found") ||
+        !text.contains(QStringLiteral("找不到文件")) || !text.contains("ffmpeg") ||
+        controller.exportApplicationLog(text, wrongUrl, 100, false, true, "txt").isEmpty() ||
+        QFileInfo::exists(wrongUrl.toLocalFile()) ||
+        controller.exportApplicationLog(before, textUrl, 100, false, true, "txt").isEmpty() ||
+        controller.exportApplicationLog(text, textUrl, 100, false, false, "txt").isEmpty() ||
+        controller.exportApplicationLog(text, textUrl, 50, false, true, "txt").isEmpty() ||
+        controller.exportApplicationLog(text, textUrl, 100, true, true, "txt").isEmpty() ||
+        textFile.exists()) return false;
+    // Do not touch a real user's clipboard during an unattended runtime check.
+    if (QGuiApplication::platformName() == "offscreen") {
+        auto *clipboard = QGuiApplication::clipboard();
+        if (!clipboard) return false;
+        clipboard->setText("untouched");
+        history.setProperty("diagnosticText", text + " ");
+        if (!QMetaObject::invokeMethod(copy, "clicked") || history.property("logCopied").toBool() ||
+            history.property("diagnosticError").toString().isEmpty() || clipboard->text() != "untouched" ||
+            !QMetaObject::invokeMethod(refresh, "clicked") || clipboard->text() != "untouched" ||
+            !QMetaObject::invokeMethod(copy, "clicked") || !history.property("logCopied").toBool() ||
+            clipboard->text() != text || !review.property("visible").toBool()) return false;
+        qInfo("Application log clipboard verified: offscreen Qt, explicit copy, stale refusal and exact readback.");
+    }
+    if (!invokeQml(history, "saveReviewedDiagnostic", {engine.toScriptValue(textUrl)}) ||
+        review.property("visible").toBool() || controller.exportApplicationLog(text, textUrl, 100, false, true, "txt").isEmpty() ||
+        !textFile.open(QIODevice::ReadOnly) || textFile.readAll() != text.toUtf8() || controller.jobs() != jobs ||
+        !QMetaObject::invokeMethod(preview, "clicked") || history.property("diagnosticText").toString() != before ||
+        copy->isVisible() || !invokeQml(review, "close")) return false;
+    qInfo("Application log text verified: redaction, guidance, stale/format/scope refusal, exact TXT, no replacement, JSON reset.");
+    qInfo("Application log filters verified: range, problems, summary, mismatched scope, refresh, save and reopen.");
+    qInfo("Application log verified: real worker events, redaction, stale preview, refresh, exact JSON and overwrite refusal.");
+    return true;
+}
+
+// Drive the real history dialog on the private-name worker failure above. No
+// user clipboard access on interactive platforms, no writes outside this fixture.
+static bool verifyScopedLogUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    const auto jobs = controller.jobs();
+    QTemporaryDir dir;
+    auto history = engine.newQObject(root->findChild<QObject *>("taskHistory"));
+    auto review = engine.newQObject(root->findChild<QObject *>("taskDiagnosticReview"));
+    auto *open = root->findChild<QQuickItem *>("previewSelectedTaskLog");
+    auto *format = root->findChild<QQuickItem *>("applicationLogFormat");
+    auto *refresh = root->findChild<QQuickItem *>("refreshApplicationLog");
+    auto *copy = root->findChild<QQuickItem *>("copyApplicationLogSummary");
+    if (!dir.isValid() || jobs.isEmpty() || !open || !format || !refresh || !copy) return false;
+    const auto job = jobs.last().toMap();
+    const auto id = job.value("taskId").toString();
+    const auto openPreview = [&]() {
+        return open->isVisible() && QMetaObject::invokeMethod(open, "clicked") &&
+               review.property("visible").toBool() && history.property("reviewingTaskLog").toBool();
+    };
+    if (!invokeQml(history, "showTask", {QJSValue(id), QJSValue(job.value("title").toString())}) ||
+        !openPreview() || !copy->isVisible()) return false;
+    const auto text = history.property("diagnosticText").toString();
+    const auto reviewed = controller.taskLogPreview(id, 25, true, true, "txt");
+    QFile summary(dir.filePath("summary.txt"));
+    const auto url = QUrl::fromLocalFile(summary.fileName());
+    if (text != reviewed.value("text").toString() || !text.contains("file_not_found") ||
+        !text.contains(QStringLiteral("找不到文件")) || text.contains(id) || text.contains("private-diagnostic-marker") ||
+        text.contains(reviewed.value("revision").toString()) ||
+        controller.exportTaskLog({}, reviewed, url, 25, true, true, "txt").isEmpty() ||
+        controller.exportTaskLog(id, reviewed, url, 50, true, true, "txt").isEmpty() ||
+        controller.exportTaskLog(id, reviewed, url, 25, false, true, "txt").isEmpty() ||
+        controller.exportTaskLog(id, reviewed, url, 25, true, true, "json").isEmpty() ||
+        controller.exportApplicationLog(text, url, 25, true, true, "txt").isEmpty() || summary.exists()) return false;
+    history.setProperty("logRevision", "stale");
+    if (!invokeQml(history, "saveReviewedDiagnostic", {engine.toScriptValue(url)}) || summary.exists() ||
+        history.property("diagnosticError").toString().isEmpty()) return false;
+    if (QGuiApplication::platformName() == "offscreen") {
+        auto *clipboard = QGuiApplication::clipboard();
+        if (!clipboard) return false;
+        clipboard->setText("untouched");
+        if (!QMetaObject::invokeMethod(copy, "clicked") || clipboard->text() != "untouched" ||
+            !QMetaObject::invokeMethod(refresh, "clicked") || !QMetaObject::invokeMethod(copy, "clicked") ||
+            !history.property("logCopied").toBool() || clipboard->text() != text) return false;
+    }
+    if (!QMetaObject::invokeMethod(refresh, "clicked") ||
+        !invokeQml(history, "saveReviewedDiagnostic", {engine.toScriptValue(url)}) ||
+        review.property("visible").toBool() || !history.property("diagnosticText").toString().isEmpty() ||
+        !summary.open(QIODevice::ReadOnly) || summary.readAll() != text.toUtf8() ||
+        controller.exportTaskLog(id, reviewed, url, 25, true, true, "txt").isEmpty() ||
+        !openPreview() || !QMetaObject::invokeMethod(format, "activated", Q_ARG(int, 0))) return false;
+    const auto json = history.property("diagnosticText").toString();
+    const auto report = QJsonDocument::fromJson(json.toUtf8()).object();
+    QFile detail(dir.filePath("detail.json"));
+    const auto target = QUrl::fromLocalFile(detail.fileName());
+    if (report.value("report") != "single_task_log" || report.value("events").toArray().size() != 1 ||
+        json.contains(id) || json.contains("private-diagnostic-marker") || json.contains("revision") ||
+        !invokeQml(history, "saveReviewedDiagnostic", {engine.toScriptValue(target)}) ||
+        !detail.open(QIODevice::ReadOnly) || detail.readAll() != json.toUtf8() ||
+        !invokeQml(history, "close") || controller.jobs() != jobs) return false;
+    qInfo("Single-task log verified: worker failure, TXT/JSON previews, stale and scope refusal, exact local saves.");
+    return true;
+}
+
+// Exercise the filtered list on the real failed worker job created above.
+static bool verifyTaskHistoryFilters(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    auto window = engine.newQObject(root);
+    auto list = engine.newQObject(root->findChild<QObject *>("historyList"));
+    auto history = engine.newQObject(root->findChild<QObject *>("taskHistory"));
+    auto review = engine.newQObject(root->findChild<QObject *>("taskDiagnosticReview"));
+    auto *preview = root->findChild<QQuickItem *>("previewFilteredDiagnostics");
+    auto *clear = root->findChild<QQuickItem *>("clearAllTaskHistory");
+    if (!preview || !clear || !list.isObject() || !history.isObject() || !review.isObject() ||
+        !invokeQml(window, "showTasks")) return false;
+    const auto jobs = controller.jobs();
+    const auto id = jobs.constLast().toMap().value("taskId").toString();
+    list.setProperty("stateFilter", 1);
+    list.setProperty("query", QStringLiteral("private-diagnostic-marker FILE_NOT_FOUND ") + id);
+    const auto rows = list.property("entries");
+    if (rows.property("length").toInt() != 1 || rows.property(0).property("index").toInt() != jobs.size() - 1 ||
+        clear->isEnabled() || !preview->isVisible() || !preview->isEnabled() ||
+        !QMetaObject::invokeMethod(preview, "clicked") || !review.property("visible").toBool()) return false;
+    const auto report = history.property("diagnosticText").toString();
+    if (report.isEmpty() || report.contains("private-diagnostic-marker") || report.contains("file_not_found") ||
+        report != controller.taskDiagnosticBatch({id})) return false;
+    QTemporaryDir temp;
+    if (!temp.isValid()) return false;
+    QFile file(temp.filePath("filtered.json"));
+    if (!invokeQml(history, "saveReviewedDiagnostic", {engine.toScriptValue(QUrl::fromLocalFile(file.fileName()))}) ||
+        review.property("visible").toBool() || !file.open(QIODevice::ReadOnly) || file.readAll() != report.toUtf8())
+        return false;
+    list.setProperty("query", QStringLiteral("not-a-matching-query ") + id);
+    if (list.property("entries").property("length").toInt() || preview->isEnabled() ||
+        !invokeQml(list, "clearFilters") || list.property("filtered").toBool() ||
+        list.property("entries").property("length").toInt() != jobs.size() || !clear->isEnabled() ||
+        controller.jobs() != jobs) return false;
+    qInfo("Task history verified: combined filters, exact redacted preview and saved JSON, no-match and reset.");
     return true;
 }
 
@@ -2743,6 +3127,296 @@ bool benchmarkPdfPages(QQmlApplicationEngine &engine, QObject *root, Controller 
     return true;
 }
 
+static bool verifyShownInputFilter(QQmlApplicationEngine &engine, QObject *root, Controller &controller,
+                                  const QVariantList &paths, const QString &destination)
+{
+    const auto fail = [](const char *step) { qWarning() << "Input filter verification:" << step; return false; };
+    auto window = engine.newQObject(root);
+    auto *output = root->findChild<QObject *>("outputDirectory");
+    if (!output || paths.size() != 3 || !QDir().mkpath(destination)) return fail("fixture");
+    const auto originalInputs = window.property("inputs");
+    const auto originalOutput = output->property("text");
+    const auto restore = qScopeGuard([&] {
+        window.setProperty("inputs", originalInputs);
+        output->setProperty("text", originalOutput);
+        invokeQml(window, "showCategory", {QJSValue(QStringLiteral("常用"))});
+    });
+    auto *quickWindow = qobject_cast<QQuickWindow *>(root);
+    if (!quickWindow || !invokeQml(window, "showCategory", {QJSValue(QStringLiteral("全部工具"))}) ||
+        !invokeQml(window, "reopenTool", {QJSValue("file.hash")}))
+        return fail("filter after tool selection");
+    window.setProperty("inputs", engine.toScriptValue(paths));
+    // A Loader may still own an old, unparented canvas queued for deletion.
+    // For test interactions find the visible one, not the first QObject match.
+    const auto findVisible = [](QQuickItem *start, const QString &name, const auto &self) -> QQuickItem * {
+        if (!start || !start->isVisible()) return nullptr;
+        if (start->objectName() == name) return start;
+        for (auto *child : start->childItems())
+            if (auto *item = self(child, name, self)) return item;
+        return nullptr;
+    };
+    QQuickItem *canvas = nullptr;
+    QJSValue canvasView;
+    const auto shown = [&] { return canvasView.property("visibleInputs").property("length").toInt(); };
+    if (!waitForVerification([&] {
+        canvas = findVisible(quickWindow->contentItem(), QStringLiteral("allToolsCanvas"), findVisible);
+        canvasView = canvas ? engine.newQObject(canvas) : QJSValue{};
+        return canvas && shown() == paths.size();
+    })) return fail("full input presentation");
+    auto *query = findVisible(canvas, QStringLiteral("workspaceInputQuery"), findVisible);
+    auto *run = findVisible(quickWindow->contentItem(), QStringLiteral("runSelectedTool"), findVisible);
+    if (!query || !run) return fail("workbench controls");
+    auto queryView = engine.newQObject(query);
+    queryView.setProperty("text", QJSValue("no matching basename in fixture"));
+    if (!waitForVerification([&] { return canvasView.property("filteringInputs").toBool() && shown() == 0; }))
+        return fail("query did not hide input rows");
+    if (window.property("inputs").toVariant().toList() != paths)
+        return fail("query changed the task input collection");
+    engine.newQObject(output).setProperty("text", QJSValue(destination));
+    if (!waitForVerification([&] { return run->property("enabled").toBool(); }) ||
+        !runTask(controller, [&] { return QMetaObject::invokeMethod(run, "clicked"); }) ||
+        window.property("inputs").toVariant().toList() != paths || shown() != 0)
+        return fail("hash job submission with hidden inputs");
+    QFile report(lastOutput(controller, "hashes.json").filePath());
+    if (!report.open(QIODevice::ReadOnly) || QJsonDocument::fromJson(report.readAll()).array().size() != paths.size())
+        return fail("hash report did not contain all three inputs");
+    qInfo("Workspace input filter verified: no visible rows; all three original inputs included in real hash job.");
+
+    auto *review = root->findChild<QObject *>("inputBatchReview");
+    auto batchReview = engine.newQObject(review);
+    const auto isExpectedChoice = [&] {
+        const auto rows = canvasView.property("visibleInputs");
+        return shown() == 1 && rows.property(quint32(0)).property("source").toInt() == 1;
+    };
+    const auto routeReview = [&] {
+        auto *start = findVisible(canvas, QStringLiteral("workspaceStartInputBatch"), findVisible);
+        if (!start || !start->isEnabled() || !QMetaObject::invokeMethod(start, "clicked"))
+            return fail("temporary batch control not clickable");
+        if (!waitForVerification([&] { return review->property("canConfirm").toBool(); })) {
+            qWarning() << "Batch review state: visible" << review->property("visible")
+                       << "stale" << review->property("stale") << "valid" << review->property("validPlan")
+                       << "count" << review->property("includedCount")
+                       << "projection" << canvasView.property("currentFilteredSourceIndices").callWithInstance(canvasView).toVariant();
+            return fail("temporary batch review not confirmable");
+        }
+        return true;
+    };
+    const auto currentInputs = [&] { return window.property("inputs").toVariant().toList(); };
+    const auto beforeBatch = controller.jobs().size();
+    queryView.setProperty("text", QJSValue("other"));
+    if (!review) return fail("find temporary batch review");
+    if (!waitForVerification(isExpectedChoice)) return fail("one row filter for temporary batch");
+    if (!routeReview()) return false;
+    if (review->property("originalCount").toInt() != 3 || review->property("includedCount").toInt() != 1 ||
+        currentInputs() != paths) return fail("preview keeps original task scope");
+    queryView.setProperty("text", QJSValue("a different source"));
+    if (!waitForVerification([&] { return review->property("stale").toBool() && !review->property("canConfirm").toBool(); }) ||
+        !invokeQml(batchReview, "close") || !waitForVerification([&] { return !review->property("visible").toBool(); }) ||
+        currentInputs() != paths || controller.jobs().size() != beforeBatch)
+        return fail("stale temporary selection must not apply or submit");
+
+    queryView.setProperty("text", QJSValue("other"));
+    const QVariantList subset{paths.at(1)};
+    if (!waitForVerification(isExpectedChoice) || !routeReview() || !invokeQml(batchReview, "confirmReview") ||
+        !waitForVerification([&] { return currentInputs() == subset && !review->property("visible").toBool(); }) ||
+        controller.jobs().size() != beforeBatch ||
+        !runTask(controller, [&] { return QMetaObject::invokeMethod(run, "clicked"); }))
+        return fail("explicit temporary batch with one separately confirmed job");
+    QFile batchReport(lastOutput(controller, "hashes.json").filePath());
+    if (!batchReport.open(QIODevice::ReadOnly))
+        return fail("temporary batch output unavailable");
+    const auto hashed = QJsonDocument::fromJson(batchReport.readAll()).array();
+    const auto expectedFile = QFileInfo(paths.at(1).toString()).canonicalFilePath();
+    if (hashed.size() != 1 || expectedFile.isEmpty() ||
+        QFileInfo(hashed.first().toObject().value("file").toString()).canonicalFilePath() != expectedFile)
+        return fail("temporary batch must process only the chosen actual file");
+    const auto added = report.fileName();
+    const auto afterJob = controller.jobs().size();
+    auto restored = paths;
+    restored.append(added);
+    if (!invokeQml(window, "addUrls", {engine.toScriptValue(QVariantList{QUrl::fromLocalFile(added)})}) ||
+        !invokeQml(window, "beginInputBatchExit", {QJSValue("restore")}) ||
+        !waitForVerification([&] { return review->property("canConfirm").toBool(); }) ||
+        review->property("addedCount").toInt() != 1 || !invokeQml(batchReview, "confirmReview") ||
+        !waitForVerification([&] { return currentInputs() == restored && !review->property("visible").toBool(); }) ||
+        controller.jobs().size() != afterJob)
+        return fail("restore original order and append one new input without running tools");
+    qInfo("Temporary input batch verified: stale confirmation refused; explicit subset ran separately; original order restored with new input.");
+    return true;
+}
+
+static bool verifyCsvRelationship(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir fixture;
+    auto window = engine.newQObject(root);
+    auto *output = root->findChild<QObject *>("outputDirectory");
+    if (!fixture.isValid() || !output) return false;
+    const auto originalInputs = window.property("inputs");
+    const auto originalOutput = output->property("text");
+    const auto restore = qScopeGuard([&] {
+        window.setProperty("inputs", originalInputs);
+        output->setProperty("text", originalOutput);
+        invokeQml(window, "showCategory", {QJSValue(QStringLiteral("常用"))});
+    });
+    const auto leftPath = fixture.filePath("left.csv");
+    const auto rightPath = fixture.filePath("lookup.tsv");
+    const QByteArray leftBytes("id,name\n001,Alpha\n002,Beta\n001,Again\n");
+    const QByteArray rightBytes("code\tteam\n001\tX\n090\tUnused\n");
+    for (const auto &source : {qMakePair(leftPath, leftBytes), qMakePair(rightPath, rightBytes)}) {
+        QFile file(source.first);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+            file.write(source.second) != source.second.size()) return false;
+    }
+    if (!invokeQml(window, "reopenTool", {QJSValue("data.csv_join")}) ||
+        window.property("selected").property("id").toString() != "data.csv_join" ||
+        controller.helpEntry("data.csv_join").value("tips").toMap().value("left_keys").toString().isEmpty())
+        return false;
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{leftPath, rightPath}));
+    engine.newQObject(output).setProperty("text", QJSValue(fixture.filePath("outputs")));
+    if (!invokeQml(window, "setParam", {QJSValue("left_keys"), QJSValue(R"(["id"] )")}) ||
+        !invokeQml(window, "setParam", {QJSValue("right_keys"), QJSValue(R"(["code"] )")}) ||
+        !runTask(controller, [&] { return invokeQml(window, "submitSelected"); }))
+        return false;
+    QFile outputCsv(lastOutput(controller, "csv-joined.csv").filePath());
+    QFile counts(lastOutput(controller, "csv-join-counts.json").filePath());
+    if (!outputCsv.open(QIODevice::ReadOnly) || !counts.open(QIODevice::ReadOnly)) return false;
+    auto text = outputCsv.readAll();
+    text.replace("\r\n", "\n");
+    if (text != QByteArray::fromHex("efbbbf") +
+                "\"id\",\"name\",\"team\"\n\"001\",\"Alpha\",\"X\"\n\"002\",\"Beta\",\"\"\n\"001\",\"Again\",\"X\"\n")
+        return false;
+    const auto summary = QJsonDocument::fromJson(counts.readAll()).object();
+    if (summary.value("matched_left_rows").toInt() != 2 ||
+        summary.value("unmatched_left_rows").toInt() != 1 || summary.value("unused_right_rows").toInt() != 1)
+        return false;
+    for (const auto &source : {qMakePair(leftPath, leftBytes), qMakePair(rightPath, rightBytes)}) {
+        QFile file(source.first);
+        if (!file.open(QIODevice::ReadOnly) || file.readAll() != source.second) return false;
+    }
+    qInfo("CSV relationship verified in the workbench: exact keys, left order, TSV lookup, counts and unchanged originals.");
+    return true;
+}
+
+static bool verifyPageAndTableOutputs(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    QTemporaryDir samples;
+    auto *output = root->findChild<QObject *>("outputDirectory");
+    auto *readerObject = root->findChild<QObject *>("pdfReader");
+    if (!samples.isValid() || !output || !readerObject) return false;
+    auto window = engine.newQObject(root);
+    auto reader = engine.newQObject(readerObject);
+    const auto savedInputs = window.property("inputs");
+    const auto savedOutput = output->property("text");
+    const auto restore = qScopeGuard([&] {
+        if (reader.property("visible").toBool()) invokeQml(reader, "close");
+        window.setProperty("inputs", savedInputs);
+        output->setProperty("text", savedOutput);
+        invokeQml(window, "showCategory", {QJSValue(QStringLiteral("常用"))});
+    });
+    const auto pdf = samples.filePath(QStringLiteral("五页讲义.pdf"));
+    {
+        QPdfWriter writer(pdf);
+        QPainter painter(&writer);
+        if (!painter.isActive()) return false;
+        for (int index = 1; index <= 5; ++index) {
+            if (index > 1 && !writer.newPage()) return false;
+            painter.drawText(600, 600, QStringLiteral("Original page %1").arg(index));
+        }
+    }
+    const auto tsv = samples.filePath(QStringLiteral("月度宽表.tsv"));
+    const auto tsvContents = QStringLiteral("编号\t一月\t二月\n001\t12\t\n002\t0\t34\n").toUtf8();
+    {
+        QFile source(tsv);
+        if (!source.open(QIODevice::WriteOnly | QIODevice::NewOnly) || source.write(tsvContents) != tsvContents.size())
+            return false;
+    }
+    const auto read = [](const QString &path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    const auto verifyRendered = [&](const QFileInfo &outputPdf, int pages) {
+        return outputPdf.isFile() && invokeQml(reader, "open") &&
+               invokeQml(reader, "openDocumentAt", {QJSValue(outputPdf.filePath()), QJSValue(0)}) &&
+               waitForVerification([&] {
+                   const auto image = reader.property("images").property(quint32(0)).toVariant().toUrl().toLocalFile();
+                   return reader.property("sizes").property("length").toInt() == pages
+                          && QFileInfo(image).isFile() && !controller.inspecting();
+               }, 20000) && invokeQml(reader, "close") && waitForVerification([&] {
+                   return !reader.property("visible").toBool();
+               });
+    };
+    const auto originalPdf = read(pdf);
+    if (originalPdf.isEmpty()) return false;
+    const auto setUp = [&](const char *tool, const QString &path, const char *tip) {
+        if (!invokeQml(window, "reopenTool", {QJSValue(tool)}) ||
+            window.property("selected").property("id").toString() != QLatin1String(tool) ||
+            controller.helpEntry(QString::fromLatin1(tool)).value("tips").toMap().value(tip).toString().isEmpty())
+            return false;
+        window.setProperty("inputs", engine.toScriptValue(QVariantList{path}));
+        engine.newQObject(output).setProperty("text", QJSValue(samples.filePath("outputs")));
+        return true;
+    };
+    const auto set = [&](const char *key, const QString &value) {
+        return invokeQml(window, "setParam", {QJSValue(key), QJSValue(value)});
+    };
+    if (!setUp("pdf.booklet", pdf, "paper") || !set("paper", "a4") || !set("binding", "right") ||
+        !runTask(controller, [&] { return invokeQml(window, "submitSelected"); }))
+        return false;
+    if (!verifyRendered(lastOutput(controller, "booklet.pdf"), 4))
+        return false;
+    if (!setUp("data.csv_unpivot", tsv, "value_columns") ||
+        !set("id_columns", QStringLiteral(R"(["编号"])")) ||
+        !set("value_columns", QStringLiteral(R"(["二月","一月"])")) ||
+        !set("skip_empty", "true") || !runTask(controller, [&] { return invokeQml(window, "submitSelected"); }))
+        return false;
+    auto csv = read(lastOutput(controller, "csv-unpivoted.csv").filePath());
+    csv.replace("\r\n", "\n");
+    if (csv != QByteArray::fromHex("efbbbf") +
+               QStringLiteral("\"编号\",\"字段\",\"值\"\n\"001\",\"一月\",\"12\"\n"
+                              "\"002\",\"二月\",\"34\"\n\"002\",\"一月\",\"0\"\n").toUtf8() ||
+        read(pdf) != originalPdf || read(tsv) != tsvContents)
+        return false;
+    qInfo("PDF booklet and CSV unpivot verified through native workbench, real PDFium preview, ordered output and unchanged sources.");
+
+    const auto spread = samples.filePath(QStringLiteral("试卷双页.pdf"));
+    {
+        QPdfWriter writer(spread);
+        if (!writer.setPageOrientation(QPageLayout::Landscape)) return false;
+        QPainter painter(&writer);
+        if (!painter.isActive()) return false;
+        const auto totalWidth = painter.viewport().width();
+        painter.drawText(totalWidth / 4, 600, "LEFT page");
+        painter.drawText(totalWidth * 3 / 4, 600, "RIGHT page");
+    }
+    const auto spreadOriginal = read(spread);
+    if (spreadOriginal.isEmpty() || !setUp("pdf.split_spread", spread, "cut_percent") ||
+        !set("cut_percent", "45") || !set("order", "right_first") ||
+        !runTask(controller, [&] { return invokeQml(window, "submitSelected"); }) ||
+        !verifyRendered(lastOutput(controller, "split-spread.pdf"), 2) || read(spread) != spreadOriginal)
+        return false;
+    const auto groupSource = samples.filePath(QStringLiteral("考核流水.tsv"));
+    const auto groupBytes = QStringLiteral("编号\t金额\n001\t-0.1\n1\t2\n001\t-0.2\n003\t\n").toUtf8();
+    {
+        QFile file(groupSource);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(groupBytes) != groupBytes.size())
+            return false;
+    }
+    if (!setUp("data.csv_group", groupSource, "key_columns") ||
+        !set("key_columns", QStringLiteral(R"(["编号"])")) ||
+        !set("sum_column", QStringLiteral("金额")) ||
+        !runTask(controller, [&] { return invokeQml(window, "submitSelected"); }))
+        return false;
+    auto grouped = read(lastOutput(controller, "csv-grouped.csv").filePath());
+    grouped.replace("\r\n", "\n");
+    if (grouped != QByteArray::fromHex("efbbbf") +
+                   QStringLiteral("\"编号\",\"记录数\",\"求和值\",\"空值数\"\n\"001\",\"2\",\"-0.3\",\"0\"\n"
+                                  "\"1\",\"1\",\"2\",\"0\"\n\"003\",\"1\",\"\",\"1\"\n").toUtf8() ||
+        read(groupSource) != groupBytes)
+        return false;
+    qInfo("PDF spread split and CSV group summary verified: two real reading pages, exact negative decimal, distinct literal keys and no source edits.");
+    return true;
+}
+
 bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
     auto *view = qobject_cast<QQuickWindow *>(root);
@@ -2772,10 +3446,19 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
     QDir().mkpath(captureFolder.isEmpty() ? files.path() : captureFolder);
     write("motionMode", "reduce");
     write("themeMode", "light");
+    if (!verifyDocumentViewer(engine, root, controller, capture))
+        return reportFailure("document viewer");
+    if (!verifyInputAssistance(engine, root, controller, capture))
+        return reportFailure("read-only CSV/PDF parameter assistance");
     if (!verifyToolNavigation(window, root, controller.tools()) || !capture("01-home-light"))
         return reportFailure("home favourites, category coverage or screenshot");
     write("themeMode", "dark");
     if (!capture("02-home-dark")) return reportFailure("dark home screenshot");
+
+    // This fixture submits a real job. Keep the cold-start navigation
+    // assertions above, before entering the ordinary workspace scenarios.
+    if (!verifyResultReading(engine, root, controller, capture))
+        return reportFailure("checked results and source comparison");
 
     const auto recommendationFixture = [&](const QString &name) {
         const auto path = files.filePath(name);
@@ -2802,6 +3485,14 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
         recommendationIds({suggestionSrt, suggestionVtt}).mid(0, 3) !=
             QStringList{"subtitle.convert", "subtitle.shift", "subtitle.transcript"})
         return reportFailure("preserve home recommendation order for PDF, mixed files and subtitles");
+    if (!verifyShownInputFilter(engine, root, controller,
+                                {suggestionPdf, suggestionOtherPdf, suggestionPng},
+                                files.filePath("filtered-input-job")))
+        return reportFailure("display filtering and explicitly chosen temporary batch");
+    if (!verifyCsvRelationship(engine, root, controller))
+        return reportFailure("CSV / TSV key association");
+    if (!verifyPageAndTableOutputs(engine, root, controller))
+        return reportFailure("PDF booklet/spread split or CSV unpivot/group");
 
     auto *workspaceObject = root->findChild<QObject *>("toolWorkspace");
     auto workspacePane = engine.newQObject(workspaceObject);
@@ -2952,6 +3643,27 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
     auto results = engine.newQObject(root->findChild<QObject *>("taskResults"));
     const auto resultIndex = controller.jobs().size() - 1;
     const auto firstResult = task.value("outputs").toList().value(0).toMap().value("path").toString();
+    const auto secondResult = task.value("outputs").toList().value(1).toMap().value("path").toString();
+    const auto movedResult = secondResult + ".moved";
+    const auto beforeReuse = window.property("inputs").toVariant().toList();
+    const QVariantList batch{firstResult, secondResult};
+    if (!invokeQml(results, "showJob", {QJSValue(int(resultIndex)), QJSValue(task.value("directory").toString())}) ||
+        !invokeQml(results, "toggleMatches") || results.property("selected").toVariant().toList() != batch ||
+        !QFile::rename(secondResult, movedResult) || !invokeQml(results, "useSelected") ||
+        !results.property("visible").toBool() || results.property("issueCount").toInt() != 1 ||
+        results.property("selected").toVariant().toList() != QVariantList{firstResult} ||
+        results.property("notice").toString().isEmpty() || window.property("inputs").toVariant().toList() != beforeReuse)
+        return reportFailure("a missing second result must not replace inputs with a partial selection");
+    if (!invokeQml(results, "close") || !QDir().mkdir(secondResult) ||
+        !invokeQml(window, "useWorkspaceOutputs", {QJSValue(int(resultIndex)), engine.toScriptValue(batch)}) ||
+        !results.property("visible").toBool() || !results.property("items").property(1).property("typeChanged").toBool() ||
+        window.property("inputs").toVariant().toList() != beforeReuse || !QDir().rmdir(secondResult) ||
+        !QFile::rename(movedResult, secondResult) || !invokeQml(results, "recheck") ||
+        results.property("issueCount").toInt() || results.property("selected").property("length").toInt() ||
+        !invokeQml(results, "close"))
+        return reportFailure("workspace result handoff reviews a file replaced by a folder and refreshes without auto-selecting");
+    qInfo("Result handoff passed: moved second JPEG and wrong type both preserve inputs; restored result rechecked.");
+
     if (!invokeQml(results, "showJob", {QJSValue(int(resultIndex)), QJSValue(task.value("directory").toString())}) ||
         !invokeQml(results, "choose", {QJSValue(firstResult), QJSValue(true)}) ||
         !invokeQml(results, "useSelected") || window.property("page").toString() != "home" ||
@@ -3046,6 +3758,144 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
         output->property("text").toString() != preferred || !go("showCategory", QStringLiteral("常用")) ||
         !capture("11-home-compact") || !verifyCommandPalette(engine, root) || !capture("12-tool-compact"))
         return reportFailure("settings apply, compact window and keyboard command");
+    const auto noExtension = recommendationFixture("README");
+    const auto tsv = recommendationFixture("records.TSV");
+    if (noExtension.isEmpty() || tsv.isEmpty() || !recommendationIds({noExtension}).isEmpty() ||
+        recommendationIds({tsv}).contains("data.convert") ||
+        !recommendationIds({files.path()}).contains("folder.tree_inventory"))
+        return reportFailure("distinguish folders, extensionless files and unsupported TSV conversions");
+
+    // Exercise real registry data through both Ctrl+K entry types and the
+    // two shared queue paths. A known conflict must not enqueue or lose files.
+    const auto beforeAdmission = controller.jobs().size();
+    const auto wrong = QVariantList{suggestionPng};
+    const auto presetSpec = QVariantMap{{"tool", "text.find_context"}, {"params", QVariantMap{}}};
+    window.setProperty("inputs", engine.toScriptValue(wrong));
+    auto toolSpec = window.property("presetTools").callWithInstance(window, {engine.toScriptValue(presetSpec)}).property(0);
+    const QVariantMap command{{"kind", "tool"}, {"tool", toolSpec.toVariant()}};
+    if (!invokeQml(window, "runCommand", {engine.toScriptValue(command)}) ||
+        window.property("currentCompatibility").property("reason").toString() != "suffix" || run->isEnabled() ||
+        !invokeQml(window, "addStep") || window.property("workflowReady").toBool() ||
+        !invokeQml(window, "runPreset", {engine.toScriptValue(presetSpec)}) ||
+        !invokeQml(workspacePane, "show", {QJSValue("test"), engine.toScriptValue(QStringList{"text.find_context"}),
+                                           engine.toScriptValue(wrong)}) ||
+        workspacePane.property("admissible").toBool() || !invokeQml(workspacePane, "runOperation") ||
+        !workspaceObject->property("visible").toBool() || !invokeQml(workspacePane, "close") ||
+        window.property("inputs").toVariant().toList() != wrong || controller.jobs().size() != beforeAdmission)
+        return reportFailure("admission conflict across commands, grouped workspace, preset and linear workflow");
+    const auto txt = recommendationFixture("input.TXT");
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{txt}));
+    if (txt.isEmpty() || !window.property("workflowReady").toBool() || !run->isEnabled())
+        return reportFailure("admission updates when replacing incompatible inputs");
+
+    window.setProperty("steps", engine.toScriptValue(QVariantList{}));
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{}));
+    const QVariantMap create{{"name", "template"}, {"tool", "doc.template"}, {"params", QVariantMap{}}};
+    if (!runTask(controller, [&] { return invokeQml(window, "runPreset", {engine.toScriptValue(create)}); }) ||
+        !lastOutput(controller, QStringLiteral("文档模板.md")).isFile())
+        return reportFailure("submit a source-free preset without adding a dummy file");
+    qInfo("Input admission passed: catalog, grouped workspace, presets, linear workflow and real template output.");
+    const auto checkRoot = files.filePath(QStringLiteral("交付样本"));
+    const auto sampleFile = files.filePath(QStringLiteral("交付样本/文件.txt"));
+    if (!QDir().mkpath(checkRoot) || recommendationFixture(QStringLiteral("交付样本/文件.txt")) != sampleFile ||
+        !go("showCategory", QStringLiteral("全部工具")))
+        return reportFailure("prepare delivery verification fixtures");
+    const auto deliveryJob = [&](const QString &id, const QVariantList &paths, const QString &option = QString{},
+                                 const QString &key = QStringLiteral("mode")) {
+        window.setProperty("inputs", engine.toScriptValue(paths));
+        return go("reopenTool", id) &&
+               (option.isEmpty() || invokeQml(window, "setParam", {QJSValue(key), QJSValue(option)})) &&
+               runTask(controller, [&] { return run->isEnabled() && QMetaObject::invokeMethod(run, "clicked"); }) &&
+               controller.jobs().constLast().toMap().value("toolId") == id;
+    };
+    const auto lastVerdict = [&](const QString &name) {
+        QFile result(lastOutput(controller, name).absoluteFilePath());
+        return result.open(QIODevice::ReadOnly) ?
+            QJsonDocument::fromJson(result.readAll()).object().value("verdict").toString() : QString{};
+    };
+    if (!deliveryJob("file.zip_handoff", {checkRoot}))
+        return reportFailure("queue real delivery ZIP");
+    const auto archive = lastOutput(controller, "handoff.zip").absoluteFilePath();
+    if (!recommendationIds({archive}).contains("file.verify_zip_handoff") ||
+        !deliveryJob("file.verify_zip_handoff", {archive}) ||
+        lastVerdict(QStringLiteral("交付核验-一致.json")) != "match")
+        return reportFailure("queue ZIP verification");
+    const auto zipReport = lastOutput(controller, QStringLiteral("交付核验-一致.json")).absoluteFilePath();
+    if (!deliveryJob("folder.file_hash_manifest", {checkRoot}))
+        return reportFailure("create folder manifest");
+    const auto manifest = lastOutput(controller, "folder-sha256.json").absoluteFilePath();
+    window.setProperty("inputs", engine.toScriptValue(QVariantList{manifest, archive}));
+    if (!go("reopenTool", "folder.verify_hash_manifest") || run->isEnabled() ||
+        window.property("currentCompatibility").property("reason").toString() != "file-and-folder" ||
+        !deliveryJob("folder.verify_hash_manifest", {checkRoot, manifest}) ||
+        lastVerdict(QStringLiteral("交付核验-一致.json")) != "match")
+        return reportFailure("accept only folder plus manifest in workbench");
+    QFile edited(sampleFile);
+    if (!edited.open(QIODevice::WriteOnly | QIODevice::Truncate) || edited.write("changed") != 7)
+        return reportFailure("write changed same-size file");
+    edited.close();
+    if (!deliveryJob("folder.verify_hash_manifest", {manifest, checkRoot}) ||
+        lastVerdict(QStringLiteral("交付核验-有差异.json")) != "differences")
+        return reportFailure("show changed transfer as a difference, not a match");
+    qInfo("Delivery verification passed: recommend ZIP, run both verifiers and detect same-size edit from the actual UI.");
+
+    const auto folderReport = lastOutput(controller, QStringLiteral("交付核验-有差异.json")).absoluteFilePath();
+    if (!deliveryJob("file.collect_delivery_reports", {zipReport, folderReport}))
+        return reportFailure("queue combined delivery review");
+    QFile combined(lastOutput(controller, QStringLiteral("交付核验汇总-有差异.txt")).absoluteFilePath());
+    if (!combined.open(QIODevice::ReadOnly))
+        return reportFailure("open anonymous handoff summary");
+    const auto summary = QString::fromUtf8(combined.readAll());
+    if (!summary.contains(QStringLiteral("内容不同 1")) ||
+        !summary.contains(QStringLiteral("报告 2（目录清单）")) ||
+        summary.contains(QStringLiteral("文件.txt")) || summary.contains(checkRoot))
+        return reportFailure("verify counts and anonymization in actual output file");
+    if (!deliveryJob("folder.file_hash_manifest", {checkRoot}))
+        return reportFailure("record the second directory version");
+    const auto secondManifest = lastOutput(controller, "folder-sha256.json").absoluteFilePath();
+    if (!deliveryJob("folder.compare_hash_manifests", {manifest, secondManifest}))
+        return reportFailure("queue two-manifest comparison");
+    QFile diff(lastOutput(controller, QStringLiteral("目录清单对比-有差异.json")).absoluteFilePath());
+    if (!diff.open(QIODevice::ReadOnly))
+        return reportFailure("open manifest differences");
+    const auto comparison = QJsonDocument::fromJson(diff.readAll()).object();
+    if (comparison.value("counts").toObject().value("changed").toInt() != 1 ||
+        comparison.value("details").toArray().size() != 0)
+        return reportFailure("verify same-size change and private default output from the desktop");
+    qInfo("Delivery review passed: batch summary and offline manifest comparison, with anonymous outputs.");
+    const auto verifyId = QStringLiteral("folder.verify_hash_manifest");
+    if (!recommendationIds({manifest, checkRoot}).contains(verifyId) ||
+        recommendationIds({manifest, noExtension}).contains(verifyId) ||
+        !deliveryJob(verifyId, {manifest, checkRoot}, QStringLiteral("生成补交单（含相对路径和摘要）")))
+        return reportFailure("recommend and prepare a delivery checklist");
+    const auto checklist = lastOutput(controller, QStringLiteral("补交单-待补交.json")).absoluteFilePath();
+    const auto resendSource = files.filePath(QStringLiteral("发送方目录"));
+    if (!QDir().mkpath(resendSource) || recommendationFixture(QStringLiteral("发送方目录/文件.txt")).isEmpty() ||
+        recommendationFixture(QStringLiteral("发送方目录/不应发送.txt")).isEmpty() ||
+        !deliveryJob(verifyId, {checklist, resendSource}, QStringLiteral("按补交单另存副本（不覆盖）")))
+        return reportFailure("stage only requested files from the sender directory");
+    const auto retryRoot = lastOutput(controller, QStringLiteral("补交副本"));
+    if (!retryRoot.isDir() || !edited.open(QIODevice::ReadOnly) || edited.readAll() != "changed" ||
+        !deliveryJob(verifyId, {retryRoot.absoluteFilePath(), checklist}, QStringLiteral("复核独立补交目录")) ||
+        lastVerdict(QStringLiteral("补交复核-补交项一致.json")) != "subset_match")
+        return reportFailure("recheck only corrected files in an independent directory");
+    qInfo("Supplement UI passed: requested, staged from sender and independently rechecked; receiver unchanged.");
+    const auto recheck = lastOutput(controller, QStringLiteral("补交复核-补交项一致.json")).absoluteFilePath();
+    if (!deliveryJob("file.collect_delivery_reports", {recheck}, QStringLiteral("匿名补交回执（单份复核）"),
+                     QStringLiteral("detail")))
+        return reportFailure("export a single anonymous supplement receipt");
+    QFile anonymous(lastOutput(controller, QStringLiteral("匿名补交回执-补交项一致.txt")).absoluteFilePath());
+    if (!anonymous.open(QIODevice::ReadOnly))
+        return reportFailure("read the anonymous supplement receipt");
+    const auto receiptText = QString::fromUtf8(anonymous.readAll());
+    if (!receiptText.contains(QStringLiteral("补交单共 1 项：一致 1")) ||
+        !receiptText.contains(QStringLiteral("不代表整批通过")) ||
+        receiptText.contains(QStringLiteral("文件.txt")) || receiptText.contains(recheck))
+        return reportFailure("check the scope and privacy of supplement receipts");
+    qInfo("Supplement receipt passed: one subset, no file names, no whole-delivery claim.");
+
+
+    if (!verifyTaskDrafts(engine, root, controller, capture)) return reportFailure("task drafts");
     qInfo() << "Workspace UI passed: categories, file drop, image conversion, history, favourites, workflow and settings at device scale"
             << view->devicePixelRatio();
     return true;
@@ -3136,7 +3986,9 @@ bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controller &con
                               history.property("diagnosticText").toString().contains("file_not_found") &&
                               diagnosticReview.property("visible").toBool() && invokeQml(diagnosticReview, "close") &&
                               invokeQml(history, "close");
-    if (!historyWorks || !verifyAutomation(engine, root, controller) || !verifyAutomationBacklog()) {
+    if (!historyWorks || !verifyApplicationLogUi(engine, root, controller) ||
+        !verifyScopedLogUi(engine, root, controller) || !verifyTaskHistoryFilters(engine, root, controller) ||
+        !verifyAutomation(engine, root, controller) || !verifyAutomationBacklog()) {
         qWarning("Task history or file automation verification failed.");
         return false;
     }

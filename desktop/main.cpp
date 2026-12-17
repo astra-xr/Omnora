@@ -18,6 +18,7 @@
 #include <QTimer>
 
 #include "controller.h"
+#include "appupdate.h"
 #include "desktopselftest.h"
 #ifdef Q_OS_WIN
 #include "windowframe_win.h"
@@ -58,7 +59,10 @@ int main(int argc, char **argv)
     const bool verifyImagePrivacyMode = options.contains("--verify-image-privacy");
     const bool verifyVisualUiMode = options.contains("--verify-visual-ui");
     const bool verifyUiMode = options.contains("--verify-ui");
+    const bool verifyHelpMode = options.contains("--verify-help");
+    const bool verifyReviewWorkflowMode = options.contains("--verify-review-workflow");
     const bool benchmarkPdf = options.contains("--bench-pdf-pages");
+    const bool verifyStudyArchiveMode = options.contains("--verify-study-archive");
     const bool verifyLibraryWorkflowMode = options.contains("--verify-library-workflow");
     const bool verifyTaskQueue = options.contains("--verify-queue");
     const bool verifyTray = options.contains("--verify-tray");
@@ -69,8 +73,8 @@ int main(int argc, char **argv)
 #endif
     const bool showPresets = options.contains("--quick-presets");
     const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime ||
-                        verifyNativeMode || verifyImagePrivacyMode || verifyUiMode || verifyVisualUiMode || verifyLibraryWorkflowMode ||
-                        verifyTaskQueue || verifyReadingSoak || verifyTray || verifyRecovery || benchmarkPdf;
+                        verifyNativeMode || verifyImagePrivacyMode || verifyUiMode || verifyHelpMode || verifyReviewWorkflowMode || verifyVisualUiMode || verifyLibraryWorkflowMode ||
+                        verifyTaskQueue || verifyStudyArchiveMode || verifyReadingSoak || verifyTray || verifyRecovery || benchmarkPdf;
     const QString quickTool = options.contains("--quick-office") ? "doc.pdf" :
                               options.contains("--quick-photo") ? "image.compress" :
                               options.contains("--quick-pdf") ? "pdf.merge" :
@@ -112,6 +116,7 @@ int main(int argc, char **argv)
     const auto taskDirectory = verify ? verificationSettings->filePath("history") :
                                localData.isEmpty() ? QString{} : QDir(localData).filePath("Omnora");
     Controller controller(taskDirectory);
+    AppUpdate appUpdater(!verify);
 #ifdef Q_OS_WIN
     PowerResumeFilter powerResume([&] { controller.resetFlowObservations(); });
 #endif
@@ -123,6 +128,7 @@ int main(int argc, char **argv)
     tray.setContextMenu(&trayMenu);
     engine.rootContext()->setContextProperty("trayAvailable", (!verify || verifyTray) && QSystemTrayIcon::isSystemTrayAvailable());
     engine.rootContext()->setContextProperty("backend", &controller);
+    engine.rootContext()->setContextProperty("appUpdater", &appUpdater);
     engine.rootContext()->setContextProperty("launchFiles", launchedFiles);
     engine.rootContext()->setContextProperty("desktopFontFamily", app.font().family());
 #ifdef Q_OS_WIN
@@ -234,6 +240,10 @@ int main(int argc, char **argv)
                 return;
             }
             auto *root = engine.rootObjects().constFirst();
+            if (verifyStudyArchiveMode) {
+                app.exit(SelfTest::verifyStudyArchive(engine, root, controller, taskDirectory) ? 0 : 18);
+                return;
+            }
             if (verifyLibraryWorkflowMode) {
                 app.exit(SelfTest::verifyLibraryWorkflow(engine, root, controller) ? 0 : 14);
                 return;
@@ -244,6 +254,14 @@ int main(int argc, char **argv)
             }
             if (verifyVisualUiMode) {
                 app.exit(SelfTest::verifyVisualUi(engine, root, controller) ? 0 : 17);
+                return;
+            }
+            if (verifyHelpMode) {
+                app.exit(SelfTest::verifyToolHelp(engine, root, controller) ? 0 : 19);
+                return;
+            }
+            if (verifyReviewWorkflowMode) {
+                app.exit(SelfTest::verifyReviewWorkflow(engine, root, controller) ? 0 : 20);
                 return;
             }
             if (verifyUiMode) {

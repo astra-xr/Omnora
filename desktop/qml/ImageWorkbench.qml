@@ -6,6 +6,8 @@ import QtQuick.Dialogs
 SurfaceDialog {
     id: pane
     required property var controller
+    helpProvider: controller
+    helpId: "page.image"
     required property string outputDirectory
     signal outputDirectorySelected(string directory)
     property string sourcePath: ""

@@ -62,6 +62,29 @@ def metadata(document):
     return dict(sizes=sizes, outline=outline)
 
 
+def reader_page_labels(source, count):
+    """Read catalog labels only on demand; never infer them from printed text."""
+    from pypdf import PdfReader
+    from .core import Context
+    from .pdf_page_labels_index import build_label_index
+
+    with source.open('rb') as stream:
+        original = PdfReader(stream)
+        if original.is_encrypted:
+            raise ValueError('请先解密 PDF 再读取页码标签')
+        root = original.trailer['/Root']
+        if '/PageLabels' not in root:
+            return dict(page_count=count, labels=[])
+        if root['/Pages'].get('/Count') != count or len(original.pages) != count:
+            raise ValueError('PDF 页面结构不一致，无法定位页码标签')
+        # Reuse the bounded range parser, not the tool that writes a JSON report.
+        index = build_label_index(Context(source.parent), original, count)
+    labels = [row['page_label'] for row in index['pages']]
+    if any(category(c) in ('Cc', 'Cs', 'Zl', 'Zp') or c in BIDI_CONTROLS for label in labels for c in label):
+        raise ValueError('PDF 页码标签包含无法安全显示的控制字符')
+    return dict(page_count=count, labels=labels)
+
+
 def render_pages(document, request, output):
     pages = request.get('pages')
     if not isinstance(pages, list) or not 1 <= len(pages) <= 4:
@@ -183,14 +206,18 @@ def search(document, request):
             # Use PDFium's native boundaries, not a language segmenter.
             with closing(text.search(query, match_case=match_case, match_whole_word=whole_word)) as finder:
                 while hit := finder.get_next():
-                    if len(matches) == MAX_HITS:
-                        return dict(result, limited=True)
                     start, count = hit
                     boxes = []
                     for i in range(min(25, text.count_rects(start, count))):
                         box = bounds(viewport_point(page, *point) for point in corners(text.get_rect(i)))
                         if box[0] < box[2] and box[1] < box[3]:
                             boxes.append(box)
+                    # PDFium can still find text fully outside the viewed page box.
+                    # Without an on-page rectangle there is no position to highlight.
+                    if not boxes:
+                        continue
+                    if len(matches) == MAX_HITS:
+                        return dict(result, limited=True)
                     matches.append(dict(page=index, boxes=boxes, snippet=search_snippet(text, total_chars, start, count)))
     return result
 
@@ -558,12 +585,14 @@ def read_pdf(request):
     except pdfium.PdfiumError as error:
         if getattr(error, 'err_code', None) == raw.FPDF_ERR_PASSWORD:
             raise ValueError('请先使用解密工具解密 PDF') from error
-        raise
+        raise ValueError('PDF 格式异常、内容不完整或暂时无法读取，请检查原文件。') from error
     with closing(pdf) as document:
         if not 1 <= len(document) <= MAX_PAGES:
             raise ValueError('阅读器支持 1–1500 页的 PDF')
         if action == 'open':
             result = metadata(document)
+        elif action == 'page-labels':
+            result = reader_page_labels(path, len(document))
         elif action == 'pages':
             result = render_pages(document, request, extended_path(checked_path(request.get('output'))))
         elif action == 'search':

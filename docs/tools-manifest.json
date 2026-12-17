@@ -4856,5 +4856,496 @@
       "pypdfium2",
       "Pillow"
     ]
+  },
+  {
+    "id": "file.verify_zip_handoff",
+    "category": "文件",
+    "label": "核验万象交付 ZIP",
+    "params": [],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "不解压，核对交付 ZIP 与内置 SHA-256 清单，列出缺失、多余、变更或无法读取的文件。",
+    "engines": []
+  },
+  {
+    "id": "folder.verify_hash_manifest",
+    "category": "文件",
+    "label": "按 SHA-256 清单核验目录",
+    "params": [
+      {
+        "key": "mode",
+        "label": "核验方式",
+        "default": "常规核验",
+        "kind": "choice",
+        "choices": [
+          "常规核验",
+          "生成补交单（含相对路径和摘要）",
+          "复核独立补交目录",
+          "按补交单另存副本（不覆盖）"
+        ]
+      }
+    ],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "目录加万象 JSON：接收方按原清单核验或开补交单；发送方核对单据后选择来源目录，按单另存副本。可独立复核，不改原件。",
+    "engines": []
+  },
+  {
+    "id": "folder.compare_hash_manifests",
+    "category": "文件",
+    "label": "比对两份目录 SHA-256 清单",
+    "params": [
+      {
+        "key": "include_paths",
+        "label": "在报告中附上差异文件的相对路径",
+        "default": false,
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "先选旧清单，再选新清单。无需原目录；识别增删、内容变更与可能的移动或重命名。默认只导出计数。",
+    "engines": []
+  },
+  {
+    "id": "file.collect_delivery_reports",
+    "category": "文件",
+    "label": "汇总交付核验报告",
+    "params": [
+      {
+        "key": "detail",
+        "label": "明细范围（默认不带任何文件名）",
+        "default": "匿名摘要",
+        "kind": "choice",
+        "choices": [
+          "匿名摘要",
+          "全部差异",
+          "只看缺失",
+          "只看多余",
+          "只看改动",
+          "只看无法读取",
+          "匿名补交回执（单份复核）"
+        ]
+      },
+      {
+        "key": "format",
+        "label": "输出格式",
+        "default": "txt",
+        "kind": "choice",
+        "choices": [
+          "txt",
+          "json"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 16,
+    "description": "汇总最多 16 份整批核验 JSON，默认匿名。单独选择一份独立补交目录的复核报告，可改选匿名补交回执，不代表整批通过。",
+    "engines": []
+  },
+  {
+    "id": "data.csv_join",
+    "category": "文档",
+    "label": "CSV 按键横向关联",
+    "params": [
+      {
+        "key": "left_keys",
+        "label": "左表键列表头（JSON 字符串数组）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "right_keys",
+        "label": "右表键列表头（留空沿用左表名称）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "mode",
+        "label": "关联方式",
+        "default": "left",
+        "kind": "choice",
+        "choices": [
+          "left",
+          "inner"
+        ]
+      },
+      {
+        "key": "left_encoding",
+        "label": "左表编码",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "right_encoding",
+        "label": "右表编码",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "left_delimiter",
+        "label": "左表分隔符",
+        "default": "按扩展名",
+        "kind": "choice",
+        "choices": [
+          "按扩展名",
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      },
+      {
+        "key": "right_delimiter",
+        "label": "右表分隔符",
+        "default": "按扩展名",
+        "kind": "choice",
+        "choices": [
+          "按扩展名",
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      },
+      {
+        "key": "include_report",
+        "label": "另存仅含计数的 JSON 报告",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 2,
+    "description": "先选左表，再选唯一键的右表，按一列或组合键追加右表非键列。保持左表顺序，不覆盖原件。",
+    "engines": []
+  },
+  {
+    "id": "data.csv_unpivot",
+    "category": "文档",
+    "label": "CSV 宽表转长表",
+    "params": [
+      {
+        "key": "id_columns",
+        "label": "固定列表头（JSON 字符串数组，无固定列用 []）",
+        "default": "[]",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "value_columns",
+        "label": "转行列表头（JSON 字符串数组）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "field_column",
+        "label": "新字段名称列",
+        "default": "字段",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "value_column",
+        "label": "新字段值列",
+        "default": "值",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "skip_empty",
+        "label": "跳过值为空字符串的记录",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "encoding",
+        "label": "输入编码",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "delimiter",
+        "label": "输入分隔符",
+        "default": "按扩展名",
+        "kind": "choice",
+        "choices": [
+          "按扩展名",
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "从 CSV/TSV 选定固定列及多个指标列，将每个指标列展开为字段和值两列，按原记录和所选列顺序输出。",
+    "engines": []
+  },
+  {
+    "id": "pdf.booklet",
+    "category": "PDF",
+    "label": "PDF 小册子拼版",
+    "params": [
+      {
+        "key": "paper",
+        "label": "横向纸型",
+        "default": "a4",
+        "kind": "choice",
+        "choices": [
+          "a4",
+          "letter",
+          "a3"
+        ]
+      },
+      {
+        "key": "binding",
+        "label": "装订方向（left 左侧，right 右侧）",
+        "default": "left",
+        "kind": "choice",
+        "choices": [
+          "left",
+          "right"
+        ]
+      },
+      {
+        "key": "margin_mm",
+        "label": "四周外边距（毫米）",
+        "default": "5",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "gutter_mm",
+        "label": "中缝总间距（毫米）",
+        "default": "0",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "page_map",
+        "label": "同时生成正反面页码对照 JSON",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "将一份 PDF 重新排列成每面两页、可双面打印对折的小册子。按原页可见区域等比排版，不足四的倍数时补空白；原 PDF 不改。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "data.csv_group",
+    "category": "文档",
+    "label": "CSV 按键分组汇总",
+    "params": [
+      {
+        "key": "key_columns",
+        "label": "分组键列表头（JSON 字符串数组）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "sum_column",
+        "label": "求和列表头（可空，只统计条数）",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "encoding",
+        "label": "输入编码",
+        "default": "UTF-8",
+        "kind": "choice",
+        "choices": [
+          "UTF-8",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "delimiter",
+        "label": "输入分隔符",
+        "default": "按扩展名",
+        "kind": "choice",
+        "choices": [
+          "按扩展名",
+          "逗号",
+          "分号",
+          "制表符"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "按一列或组合键将 CSV/TSV 原文精确分组，统计记录数，可对一列十进制数字求精确总和。",
+    "engines": []
+  },
+  {
+    "id": "pdf.split_spread",
+    "category": "PDF",
+    "label": "PDF 双页展开拆分",
+    "params": [
+      {
+        "key": "cut_percent",
+        "label": "从可见左边缘起的切线位置（%）",
+        "default": "50",
+        "kind": "number",
+        "choices": []
+      },
+      {
+        "key": "order",
+        "label": "输出顺序（left_first 左先，right_first 右先）",
+        "default": "left_first",
+        "kind": "choice",
+        "choices": [
+          "left_first",
+          "right_first"
+        ]
+      },
+      {
+        "key": "non_landscape",
+        "label": "竖向／方形页（reject 停止，keep 整页保留）",
+        "default": "reject",
+        "kind": "choice",
+        "choices": [
+          "reject",
+          "keep"
+        ]
+      },
+      {
+        "key": "page_map",
+        "label": "同时导出拆分页码对照 JSON",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "把横向 PDF 中并排扫描或排版的左右两页拆开阅读。按原页显示方向和可见区域切分，可选保留竖向或方形封面；原 PDF 不改。",
+    "engines": [
+      "pypdf"
+    ]
+  },
+  {
+    "id": "text.normalize_newlines",
+    "category": "文档",
+    "label": "统一文本换行",
+    "params": [
+      {
+        "key": "encoding",
+        "label": "源编码（不会转码）",
+        "default": "自动",
+        "kind": "choice",
+        "choices": [
+          "自动",
+          "UTF-8",
+          "UTF-16 BOM",
+          "GB18030"
+        ]
+      },
+      {
+        "key": "ending",
+        "label": "统一换行符",
+        "default": "LF",
+        "kind": "choice",
+        "choices": [
+          "LF",
+          "CRLF"
+        ]
+      },
+      {
+        "key": "final_break",
+        "label": "文末换行",
+        "default": "保留",
+        "kind": "choice",
+        "choices": [
+          "保留",
+          "缺少时补齐",
+          "去掉最后一个"
+        ]
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "将 TXT、日志或 Markdown 内的 CRLF、LF、CR 统一为 LF 或 CRLF，按需要调整最后一个换行，保留源编码及后缀，另存副本。",
+    "engines": []
+  },
+  {
+    "id": "doc.split_markdown",
+    "category": "文档",
+    "label": "Markdown 按标题拆分",
+    "params": [
+      {
+        "key": "level",
+        "label": "标题级别（1 为 #，2 为 ##）",
+        "default": "2",
+        "kind": "choice",
+        "choices": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6"
+        ]
+      },
+      {
+        "key": "include_higher",
+        "label": "遇到更高层标题也拆分",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "include_index",
+        "label": "另存匿名行号索引 JSON",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "把一份 UTF-8 Markdown 讲义按指定级别的 # 标题拆成编号副本。保留前言、原换行与围栏代码块，不改写相对链接。",
+    "engines": []
+  },
+  {
+    "id": "doc.join_markdown",
+    "category": "文档",
+    "label": "Markdown 合并",
+    "params": [
+      {
+        "key": "reassemble",
+        "label": "按拆分编号原样拼回（不补空行）",
+        "default": "false",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 2,
+    "maximum": 200,
+    "description": "按输入顺序合并 UTF-8 Markdown 笔记，篇间补足空行。也可核对连续编号和标题边界，原样拼接所选章节。",
+    "engines": []
   }
 ]

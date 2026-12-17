@@ -9,7 +9,8 @@
 // Window-local background shared by the glass controls.
 class OpticsScene : public QQuickPaintedItem {
     Q_OBJECT
-    Q_PROPERTY(QString imageNotice READ imageNotice NOTIFY refreshed)
+    Q_PROPERTY(QString imageNotice READ imageNotice NOTIFY wallpaperChanged)
+    Q_PROPERTY(bool hasWallpaper READ hasWallpaper NOTIFY wallpaperChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY refreshed)
 public:
     using QQuickPaintedItem::QQuickPaintedItem;
@@ -17,10 +18,12 @@ public:
     Q_INVOKABLE bool loadWallpaper(const QUrl &source);
     Q_INVOKABLE void setWallpaperStrength(int percent);
     QString imageNotice() const { return notice; }
+    bool hasWallpaper() const { return !original.isNull(); }
     bool ready() const { return !field.isNull(); }
     const QImage &sample(int radius);
     void paint(QPainter *) override;
 signals:
+    void wallpaperChanged();
     void refreshed();
 protected:
     void geometryChange(const QRectF &, const QRectF &) override;

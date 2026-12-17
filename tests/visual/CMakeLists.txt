@@ -22,3 +22,13 @@ foreach(src IN LISTS fixture_ui fixture_tests)
 endforeach()
 file(WRITE "${fixture}/desktop/qml/qmldir" "singleton Theme 1.0 Theme.qml\n")
 target_compile_definitions(OmnoraVisualLabTests PRIVATE QUICK_TEST_SOURCE_DIR="${fixture}/tests/visual")
+
+enable_testing()
+add_test(NAME visual_chrome COMMAND OmnoraVisualLabTests)
+set(session_args "-Dapp=$<TARGET_FILE:OmnoraVisualLabTests>" "-Dfixture=${fixture}")
+set(session_script "${CMAKE_CURRENT_SOURCE_DIR}/wallpaper_session.cmake")
+add_test(NAME visual_wallpaper_restarts COMMAND "${CMAKE_COMMAND}" ${session_args} -P "${session_script}")
+# The simulated screens require Qt's configurable offscreen platform plugin.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
+    add_test(NAME visual_mixed_dpi COMMAND "${CMAKE_COMMAND}" ${session_args} -Dmixed_dpi=ON -P "${session_script}")
+endif()

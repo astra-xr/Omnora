@@ -1,13 +1,12 @@
 """Build a portable SHA-256 manifest without modifying the source tree."""
 
-import hashlib
 import json
 import os
 import stat
 import unicodedata
 
-from .core import checked_path, display_path, extended_path, safe_name, tool
-from .file_snapshot import file_stamp
+from .core import extended_path, safe_name, tool
+from .file_snapshot import file_stamp, transfer_stable_file
 from .tree_inventory import is_link
 
 MAX_ENTRIES = 10_000
@@ -15,7 +14,6 @@ MAX_DEPTH = 32
 MAX_FILE_BYTES = 2 * 1024**3
 MAX_TOTAL_BYTES = 8 * 1024**3
 MAX_REPORT_BYTES = 8 * 1024**2
-CHUNK = 1024**2
 CHANGED = '扫描或读取期间源目录内容发生变化，请重新生成校验清单'
 
 
@@ -36,9 +34,13 @@ def portable_name(name):
         raise ValueError('目录存在不能移植的文件名，请分目录生成清单') from None
     if any(unicodedata.category(c) in {'Cc', 'Cf', 'Cs', 'Zl', 'Zp'} for c in name):
         raise ValueError('目录存在含控制或不可解码字符的名称，未生成清单')
+    if len(name.encode('utf-8')) > 255:
+        raise ValueError('单段文件名超过 255 个 UTF-8 字节，无法跨平台核验')
 
 
-def collect(ctx, root):
+def collect(ctx, root, *, special_names=None):
+    from .delivery_verify import remember
+
     files, dirs = [], []
     scanned = skipped = total_bytes = 0
 
@@ -51,6 +53,9 @@ def collect(ctx, root):
         if is_link(before) or not stat.S_ISDIR(before.st_mode):
             raise ValueError('请选择普通目录，不支持链接或重解析点')
         dirs.append((folder, before))
+        # Check sibling spellings on every level before hashing, including
+        # directories whose children have completely different names.
+        aliases = {}
         with os.scandir(folder) as items:
             for item in items:
                 ctx.check()
@@ -60,8 +65,11 @@ def collect(ctx, root):
                 entry = item.stat(follow_symlinks=False)
                 if is_link(entry) or not (stat.S_ISDIR(entry.st_mode) or stat.S_ISREG(entry.st_mode)):
                     skipped += 1
+                    if special_names is not None:
+                        special_names.append((folder / item.name).relative_to(root).as_posix())
                     continue
                 portable_name(item.name)
+                remember(aliases, (item.name,))
                 path = folder / item.name
                 relative = path.relative_to(root).as_posix()
                 if len(relative.encode('utf-8')) > 1024:
@@ -87,35 +95,14 @@ def collect(ctx, root):
 
 
 def sha256(ctx, path, expected):
-    # Validate every path component before opening. Where supported, refuse a
-    # last-component link at open as well; never hash a replacement handle.
-    checked_path(str(display_path(path)))
-    require_same(path, expected)
-    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
-    flags |= getattr(os, 'O_BINARY', 0)
-    digest = hashlib.sha256()
-    remaining = expected.st_size
-    with os.fdopen(os.open(path, flags), 'rb') as stream:
-        opened = os.fstat(stream.fileno())
-        if (not stat.S_ISREG(opened.st_mode) or not os.path.samestat(opened, expected)
-                or opened.st_size != expected.st_size):
-            raise ValueError(CHANGED)
-        while remaining:
-            ctx.check()
-            block = stream.read(min(CHUNK, remaining))
-            if not block:
-                raise ValueError(CHANGED)
-            remaining -= len(block)
-            digest.update(block)
-        if snapshot(os.fstat(stream.fileno())) != snapshot(opened):
-            raise ValueError(CHANGED)
-    require_same(path, expected)
-    return digest.hexdigest()
+    return transfer_stable_file(ctx, path, CHANGED, expected=expected, hash_bytes=True)[1]
 
 
 @tool('folder.file_hash_manifest', '文件', '目录 SHA-256 校验清单', maximum=1,
       description='读取普通文件计算 SHA-256。生成含相对文件名、大小和摘要的 JSON，不含绝对路径或正文；跳过链接与重解析点。')
 def folder_hash_manifest(ctx, inputs, params):
+    from .delivery_verify import MAX_MANIFEST
+
     try:
         files, dirs, skipped, total = collect(ctx, extended_path(inputs[0]))
         rows = []
@@ -136,7 +123,7 @@ def folder_hash_manifest(ctx, inputs, params):
     payload = json.dumps(dict(version=1, algorithm='sha256', file_count=len(rows),
                               total_bytes=total, skipped_special=skipped, files=rows),
                          ensure_ascii=False, indent=2).encode('utf-8')
-    if len(payload) > MAX_REPORT_BYTES:
+    if len(payload) > min(MAX_REPORT_BYTES, MAX_MANIFEST):
         raise ValueError('校验清单超过 8 MiB，请分批生成')
     ctx.check()
     output = ctx.path('folder-sha256.json')

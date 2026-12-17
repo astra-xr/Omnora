@@ -15,7 +15,7 @@ const pick = (suffixes, count = suffixes.length, catalog = tools) =>
 const manyPdf = ['pdf.merge', 'pdf.scan_library', 'pdf.compose', 'pdf.compress_target', 'pdf.text',
     'pdf.number', 'pdf.watermark', 'pdf.crop', 'pdf.clean_scan', 'pdf.compare', 'pdf.docx',
     'pdf.ocr_layout', 'pdf.text_compare', 'pdf.reverse_pages'];
-assert.deepEqual(pick(['pdf']), [...manyPdf.slice(1), 'pdf.split_parity', 'pdf.page_labels_index', 'pdf.insert_separators', 'pdf.duplicate_page_report']);
+assert.deepEqual(pick(['pdf']), [...manyPdf.slice(1), 'pdf.split_parity', 'pdf.page_labels_index', 'pdf.insert_separators', 'pdf.duplicate_page_report', 'pdf.booklet', 'pdf.split_spread']);
 assert.deepEqual(pick(['pdf', 'pdf']), [...manyPdf, 'pdf.duplex_interleave']);
 assert.deepEqual(pick(['pdf', 'png']), ['pdf.compose']);
 assert.deepEqual(pick(['gif', 'gif']), ['image.animation', 'image.privacy_clean']);
@@ -27,17 +27,36 @@ assert.deepEqual(pick(['srt', 'vtt']), ['subtitle.convert', 'subtitle.shift', 's
 assert.deepEqual(pick(['docx']), ['doc.pdf', 'privacy.docx_text']);
 assert.deepEqual(pick(['xlsx']), ['doc.pdf', 'doc.sheet_to_word']);
 assert.deepEqual(pick(['xlsx', 'docx']), ['doc.pdf']);
-assert.deepEqual(pick(['zip']), ['file.archive', 'file.unzip']);
+assert.deepEqual(pick(['zip']), ['file.archive', 'file.unzip', 'file.verify_zip_handoff']);
 assert.deepEqual(pick(['zip', 'tgz']), ['file.archive']);
 assert.deepEqual(pick(['']), ['folder.batch', 'file.index', 'folder.tree_inventory', 'folder.extension_summary', 'folder.file_hash_manifest']);
 assert.deepEqual(pick(['', '']), []);
-assert.deepEqual(pick(['csv', 'csv']), ['data.csv_compare', 'data.csv_append_rows', 'data.convert']);
-assert.deepEqual(pick(['csv']), ['data.convert', 'data.csv_split_rows', 'data.csv_duplicate_keys', 'data.csv_column_profile']);
-assert.deepEqual(pick(['tsv']), ['data.convert', 'data.csv_split_rows', 'data.csv_duplicate_keys', 'data.csv_column_profile']);
-assert.deepEqual(pick(['csv', 'tsv']), ['data.convert']);
+assert.deepEqual(pick(['', 'json']), ['folder.verify_hash_manifest']);
+assert.deepEqual(pick(['json', '']), ['folder.verify_hash_manifest']);
+assert.deepEqual(pick(['json', '', '']), []);
+assert.deepEqual(pick(['csv', 'csv']), ['data.csv_compare', 'data.csv_join', 'data.csv_append_rows', 'data.convert']);
+assert.deepEqual(pick(['csv']), ['data.convert', 'data.csv_split_rows', 'data.csv_duplicate_keys', 'data.csv_column_profile', 'data.csv_unpivot', 'data.csv_group']);
+assert.deepEqual(pick(['tsv']), ['data.convert', 'data.csv_split_rows', 'data.csv_duplicate_keys', 'data.csv_column_profile', 'data.csv_unpivot', 'data.csv_group']);
+assert.deepEqual(pick(['csv', 'tsv']), ['data.csv_join', 'data.convert']);
+assert.deepEqual(pick(['tsv', 'csv']), ['data.csv_join', 'data.convert']);
+assert.deepEqual(pick(['tsv', 'tsv']), ['data.csv_join', 'data.convert']);
 assert.deepEqual(pick(['csv', 'csv', 'csv']), ['data.csv_append_rows', 'data.convert']);
-assert.deepEqual(pick(['txt']), ['text.clean', 'text.encoding', 'text.extract_lines', 'text.number_lines', 'text.find_context']);
+assert.deepEqual(pick(['txt']), ['text.clean', 'text.encoding', 'text.normalize_newlines', 'text.extract_lines', 'text.number_lines', 'text.find_context']);
 assert.deepEqual(pick(['txt', 'txt']), ['text.clean', 'text.encoding', 'text.join_with_index']);
+for (const extension of ['md', 'markdown'])
+    assert.deepEqual(pick([extension]), ['doc.markdown', 'doc.split_markdown', 'text.normalize_newlines']);
+for (const extension of ['mdown', 'mkd']) {
+    assert.deepEqual(pick([extension]), ['doc.split_markdown', 'text.normalize_newlines']);
+    assert.deepEqual(pick([extension], 2), ['doc.join_markdown']);
+}
+assert.deepEqual(pick(['markdown', 'md']), ['doc.join_markdown']);
+assert.deepEqual(pick(['md', 'markdown', 'mdown', 'mkd']), ['doc.join_markdown']);
+assert.deepEqual(pick(['md', 'txt']), []);
+assert.deepEqual(pick(['md'], 201, [{id: 'doc.join_markdown', minimum: 2, maximum: 200}]), []);
+for (const extension of ['log', 'text']) {
+    assert.deepEqual(pick([extension]), ['text.normalize_newlines']);
+    assert.deepEqual(pick([extension], 2), []);
+}
 assert.ok(pick(['png']).includes('image.trim_border'));
 assert.ok(pick(['png']).includes('image.palette'));
 assert.ok(pick(['png','jpg']).includes('image.pad_canvas'));
@@ -63,7 +82,7 @@ assert.deepEqual(pick(['pdf', 'pdf'], 2, limited),
 
 const commands = workspaceCommands();
 assert.deepEqual(commands.map(command => command.id),
-    ['image', 'reader', 'pages', 'pdf', 'video', 'audio', 'documents', 'data', 'files', 'privacy', 'projects']);
+    ['image', 'reader', 'pages', 'pdf', 'video', 'audio', 'viewer', 'documents', 'data', 'files', 'privacy', 'projects']);
 for (const command of commands) {
     assert.equal(command.kind, 'workspace');
     assert.equal(command.label, workspace(command.id).label);
@@ -71,10 +90,25 @@ for (const command of commands) {
 }
 assert.deepEqual(sectionWorkspaces('PDF').map(command => command.id), ['pages', 'reader', 'pdf']);
 assert.deepEqual(sectionWorkspaces('文件管理').map(command => command.id), ['files', 'projects']);
+assert.deepEqual(sectionWorkspaces('办公文档').map(command => command.id), ['documents', 'viewer']);
+assert.equal(workspace('viewer').route, 'viewer');
 assert.deepEqual(sectionWorkspaces('不存在'), []);
 assert.equal(workspace('does-not-exist'), undefined);
 assert.ok(workspace('video').tools.includes('subtitle.extract') && workspace('audio').tools.includes('subtitle.extract'));
+assert.ok(['folder.verify_hash_manifest', 'folder.compare_hash_manifests', 'file.collect_delivery_reports']
+    .every(id => workspace('files').tools.includes(id)));
 assert.ok(workspace('data').tools.includes('data.csv_compare'));
+assert.ok(workspace('data').tools.includes('data.csv_join'));
+assert.ok(workspace('data').tools.includes('data.csv_unpivot'));
+assert.ok(workspace('pdf').tools.includes('pdf.booklet'));
+assert.ok(workspace('pdf').tools.includes('pdf.split_spread'));
+assert.ok(workspace('data').tools.includes('data.csv_group'));
+assert.ok(workspace('documents').tools.includes('text.normalize_newlines'));
+assert.ok(workspace('documents').tools.includes('doc.split_markdown'));
+assert.equal(toolOperation('doc.split_markdown', {}), 'submit');
+assert.ok(workspace('documents').tools.includes('doc.join_markdown'));
+assert.equal(toolOperation('doc.join_markdown', {}), 'submit');
+assert.ok(workspace('data').tools.includes('text.normalize_newlines'));
 assert.ok(workspace('audio').tools.includes('subtitle.audit_health'));
 assert.equal(toolEntry({id: 'pdf.compose'}), 'pages');
 assert.equal(toolEntry({id: 'pdf.compose', missing_engines: ['pypdf']}), 'pagesUnavailable');
@@ -97,9 +131,9 @@ if (process.env.OMNORA_PREVIOUS_MAIN_QML) {
         inputSuffixes: paths => paths, tools
     }, navigation.imageSuffixes());
     const allFormats = [...new Set(navigation.recommendationRules.flatMap(rule => rule.formats).concat('unknown'))];
-    const newRecommendations = new Set(['data.csv_compare', 'subtitle.audit_health', 'image.contact_sheet', 'subtitle.split_at', 'folder.tree_inventory',
+    const newRecommendations = new Set(['file.verify_zip_handoff', 'data.csv_compare', 'data.csv_join', 'data.csv_unpivot', 'data.csv_group', 'pdf.split_spread', 'subtitle.audit_health', 'image.contact_sheet', 'subtitle.split_at', 'folder.tree_inventory',
         'data.csv_append_rows', 'image.trim_border', 'pdf.duplex_interleave', 'text.join_with_index', 'pdf.split_parity', 'data.csv_split_rows',
-        'text.extract_lines', 'image.palette', 'image.resolution_audit', 'text.number_lines',
+        'text.extract_lines', 'image.palette', 'image.resolution_audit', 'text.number_lines', 'text.normalize_newlines', 'doc.split_markdown', 'doc.join_markdown',
         'image.pad_canvas', 'pdf.page_labels_index', 'data.csv_duplicate_keys', 'subtitle.merge_duplicates', 'image.tile_split', 'pdf.reverse_pages',
         'subtitle.clip_range', 'data.csv_column_profile', 'data.json_extract_pointer',
         'image.tile_join', 'subtitle.join_segments', 'pdf.insert_separators', 'data.json_compare', 'folder.extension_summary', 'folder.file_hash_manifest', 'text.find_context', 'pdf.duplicate_page_report']);

@@ -47,11 +47,13 @@ def safe_name(s):
         raise ValueError(f'不安全的文件名: {s!r}')
     return s
 
-def path_is_link(path):
-    info = path.lstat()
+def stat_is_link(info):
     return stat.S_ISLNK(info.st_mode) or bool(
         getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
     )
+
+def path_is_link(path):
+    return stat_is_link(path.lstat())
 
 def extended_path(path):
     if os.name!='nt':
@@ -301,6 +303,9 @@ def register_tools():
     from . import pdf_insert_separators, image_tile_join, subtitle_join_segments
     from . import extension_summary, json_compare
     from . import text_find_context, folder_hash_manifest, pdf_duplicate_page_report
+    from . import delivery_verify, delivery_review
+    from . import csv_join, csv_unpivot, pdf_booklet, csv_group, pdf_split_spread
+    from . import text_normalize_newlines, split_markdown, join_markdown
 
 def execute(req,progress=emit):
     validate_request(req)
@@ -333,7 +338,33 @@ def execute(req,progress=emit):
         approval = normalize_approval(req.get('workflow_approval'), graph, commit_id)
     operations = graph[0] if 'workflow' in req else steps if steps is not None else [req]
     validate_path = checked_path
-    if any(node.get('tool') == 'image.privacy_clean' for node in operations):
+    tool_ids = tuple(node.get('tool') for node in operations)
+    if 'doc.join_markdown' in tool_ids:
+        from .join_markdown import local_path
+        validate_path = local_path
+    elif 'pdf.booklet' in tool_ids or 'pdf.split_spread' in tool_ids:
+        # Apply even before generic staging, also when used in a workflow.
+        from .csv_join import local_path
+        label = 'PDF 双页展开拆分' if 'pdf.split_spread' in tool_ids else 'PDF 小册子'
+        def validate_path(value, *, allow_missing=False):
+            return local_path(value, allow_missing=allow_missing,
+                message=f'{label}只接受本机文件和输出目录，不支持网址或网络共享')
+    elif 'data.csv_group' in tool_ids:
+        from .csv_group import local_path
+        validate_path = local_path
+    elif 'data.csv_unpivot' in tool_ids:
+        from .csv_unpivot import local_path
+        validate_path = local_path
+    elif 'data.csv_join' in tool_ids:
+        from .csv_join import local_path
+        validate_path = local_path
+    elif 'doc.split_markdown' in tool_ids:
+        from .split_markdown import local_path
+        validate_path = local_path
+    elif 'text.normalize_newlines' in tool_ids:
+        from .text_normalize_newlines import local_path
+        validate_path = local_path
+    elif 'image.privacy_clean' in tool_ids:
         from .image_privacy import local_path
         validate_path = local_path
     inputs=[validate_path(x) for x in req['inputs']]

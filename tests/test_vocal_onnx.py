@@ -47,3 +47,36 @@ def test_actual_onnx_inference_residual(tmp_path):
     model.graph.initializer[0].CopyFrom(half)
     with pytest.raises(ValueError,match='外部数据'):
         check_onnx(onnx,model.SerializeToString())
+
+
+@pytest.mark.parametrize('mode', ['missing', 'failed', 'ready'])
+def test_telemetry_opt_out_precedes_model_and_session(tmp_path, monkeypatch, mode):
+    import sys
+    from types import SimpleNamespace
+    from formabox import vocal_onnx
+
+    seen = []
+    def disable():
+        seen.append('opt-out')
+        if mode == 'failed':
+            raise RuntimeError('sensitive test detail')
+
+    def parse(*_):
+        seen.append('parse')
+        raise ValueError('fixture: stop before loading')
+
+    runtime = SimpleNamespace()
+    if mode != 'missing':
+        runtime.disable_telemetry_events = disable
+    for module in ('numpy', 'onnx'):
+        monkeypatch.setitem(sys.modules, module, SimpleNamespace())
+    monkeypatch.setitem(sys.modules, 'onnxruntime', runtime)
+    monkeypatch.setattr(vocal_onnx, 'check_onnx', parse)
+    model = tmp_path / 'voice.onnx'
+    model.write_bytes(b'fixture')
+    options = {'sha256': hashlib.sha256(b'fixture').hexdigest(), 'chunk_seconds': '1'}
+    error = ValueError if mode == 'ready' else vocal_onnx.MissingDependency
+    with pytest.raises(error, match='fixture: stop' if mode == 'ready' else '无法关闭') as info:
+        split_vocal(Context(tmp_path), [model, tmp_path / 'sample.wav'], options)
+    assert 'sensitive test detail' not in str(info.value)
+    assert seen == {'missing': [], 'failed': ['opt-out'], 'ready': ['opt-out', 'parse']}[mode]

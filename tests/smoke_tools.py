@@ -172,6 +172,27 @@ def check_new_tools(check, samples, image, pdf, captions, plain, other, raw_json
     check('pdf.insert_separators', [pdf],
           lambda p: [int(page.mediabox.width) for page in PdfReader(p[0]).pages] == [200, 200, 400],
           {'mode': 'selected', 'after_pages': '1'})
+    booklet_source = samples / '小册子五页.pdf'
+    booklet_writer = PdfWriter()
+    for index in range(5):
+        booklet_writer.add_blank_page(180 + 10 * index, 300)
+    booklet_writer.write(booklet_source)
+    check('pdf.booklet', [booklet_source],
+          lambda p: pdf_pages(p[0]) == 4
+          and all(840 < float(page.mediabox.width) < 844 and
+                  594 < float(page.mediabox.height) < 597 and page.rotation == 0
+                  for page in PdfReader(p[0]).pages),
+          {'paper': 'a4', 'binding': 'left'})
+    spread_source = samples / '双页与单页混合.pdf'
+    spread_writer = PdfWriter()
+    spread_writer.add_blank_page(500, 300)
+    spread_writer.add_blank_page(160, 300)
+    spread_writer.write(spread_source)
+    check('pdf.split_spread', [spread_source],
+          lambda p: len(p) == 1 and
+          [(round(float(page.mediabox.width)), round(float(page.mediabox.height)))
+           for page in PdfReader(p[0]).pages] == [(300, 300), (200, 300), (160, 300)],
+          {'cut_percent': 40, 'order': 'right_first', 'non_landscape': 'keep'})
     second_pdf = samples / '反面.pdf'
     writer = PdfWriter()
     writer.add_blank_page(250, 320)
@@ -211,6 +232,25 @@ def check_new_tools(check, samples, image, pdf, captions, plain, other, raw_json
     check('data.csv_compare', [first_csv, second_csv],
           lambda p: read_json(p[0])['summary']['changed'] == 1 and read_json(p[0])['summary']['added'] == 1,
           {'key_column': 'id'})
+    check('data.csv_join', [first_csv, second_csv],
+          lambda p: csv_rows(p[0]) == [['id', 'value', 'value_右表'], ['1', 'old', 'new']]
+          and read_json(p[1])['matched_left_rows'] == 1 and read_json(p[1])['unused_right_rows'] == 1,
+          {'left_keys': '["id"]'})
+    unpivot = samples / '宽表.tsv'
+    unpivot.write_text('编号\t一月\t二月\n001\t12\t\n002\t0\t34\n', encoding='utf-8')
+    check('data.csv_unpivot', [unpivot],
+          lambda p: len(p) == 1 and csv_rows(p[0]) ==
+          [['编号', '月份', '数量'], ['001', '一月', '12'], ['002', '二月', '34'], ['002', '一月', '0']],
+          {'id_columns': '["编号"]', 'value_columns': '["二月","一月"]',
+           'field_column': '月份', 'value_column': '数量', 'skip_empty': 'true'})
+    grouped = samples / '分组流水.tsv'
+    grouped.write_text('编号\t批次\t金额\n001\t甲\t-0.1\n1\t甲\t1.5\n001\t甲\t-0.2\n003\t乙\t\n',
+                       encoding='utf-8')
+    check('data.csv_group', [grouped],
+          lambda p: len(p) == 1 and csv_rows(p[0]) ==
+          [['编号', '批次', '记录数', '求和值', '空值数'], ['001', '甲', '2', '-0.3', '0'],
+           ['1', '甲', '1', '1.5', '0'], ['003', '乙', '1', '', '1']],
+          {'key_columns': '["编号","批次"]', 'sum_column': '金额'})
     duplicate_csv = samples / '重复.csv'
     duplicate_csv.write_bytes(b'id,value\n1,old\n1,new\n')
     check('data.csv_duplicate_keys', [duplicate_csv],
@@ -220,6 +260,42 @@ def check_new_tools(check, samples, image, pdf, captions, plain, other, raw_json
     check('data.json_compare', [raw_json, changed_json], lambda p: read_json(p[0])['summary']['changed'] == 1)
     check('data.json_extract_pointer', [raw_json], lambda p: read_json(p[0]) == '中文', {'pointer': '/b'})
 
+    check('text.join_with_index', [plain, other], lambda p: read_json(p[1])['total_lines'] == 5)
+    check('text.number_lines', [plain], lambda p: '1\t中文' in p[0].read_text(encoding='utf-8-sig'))
+    check('text.extract_lines', [plain], lambda p: p[0].read_text(encoding='utf-8-sig') == 'abc\n',
+          {'ranges': '4'})
+    check('text.find_context', [plain], lambda p: read_json(p[0])['matching_lines'] == 2, {'query': '中文'})
+    mixed = samples / '复习.md'
+    source_bytes = b'\xef\xbb\xbf' + '# 复习\r\n一\r二\n\n'.encode('utf-8')
+    mixed.write_bytes(source_bytes)
+    check('text.normalize_newlines', [mixed],
+          lambda p: len(p) == 1 and p[0].suffix == '.md'
+          and p[0].read_bytes() == b'\xef\xbb\xbf' + '# 复习\r\n一\r\n二\r\n'.encode('utf-8')
+          and mixed.read_bytes() == source_bytes, {'ending': 'CRLF', 'final_break': '去掉最后一个'})
+
+    notes = samples / '讲义.markdown'
+    chapters = [b'\xef\xbb\xbf' + '# 讲义\r'.encode(), '## 一\r\n~~~\n## 示例\n~~~\r'.encode(), '## 二'.encode()]
+    notes.write_bytes(b''.join(chapters))
+    sections = check('doc.split_markdown', [notes],
+                     lambda p: len(p) == 4 and [item.read_bytes() for item in p[:3]] == chapters
+                     and read_json(p[3])['sections'][1] == dict(part=2, level=2, start_line=2, end_line=5)
+                     and notes.read_bytes() == b''.join(chapters), {'include_index': 'true'})
+    check('doc.join_markdown', sections[:3] or [None],
+          lambda p: len(p) == 1 and p[0].name == 'joined.md' and p[0].read_bytes() == notes.read_bytes()
+          and [item.read_bytes() for item in sections[:3]] == chapters, {'reassemble': True})
+
+
+def check_delivery_tools(check, samples, handoff):
+    """Round-trip real CLI outputs, including equal-size edits and anonymous reports."""
+    def valid_zip(paths):
+        path, = paths
+        report = read_json(path)
+        return (report['source'] == 'zip_handoff' and report['verdict'] == 'match'
+                and report['counts']['matched'] == sum(report['counts'].values()) == 1
+                and report['details'] == [] and report['skipped_special'] == 0)
+
+    zip_report = check('file.verify_zip_handoff', handoff or [None], valid_zip)
+
     tree = samples / '校验目录'
     nested = tree / '子目录'
     nested.mkdir(parents=True)
@@ -228,13 +304,87 @@ def check_new_tools(check, samples, image, pdf, captions, plain, other, raw_json
     check('folder.tree_inventory', [tree], lambda p: '原文.txt' in p[0].read_text(encoding='utf-8-sig'))
     check('folder.extension_summary', [tree],
           lambda p: read_json(p[0])['groups'] == [{'extension': '.txt', 'files': 1, 'logical_bytes': 9}])
-    check('folder.file_hash_manifest', [tree],
-          lambda p: read_json(p[0])['files'][0]['sha256'] == hashlib.sha256(payload.read_bytes()).hexdigest())
-    check('text.join_with_index', [plain, other], lambda p: read_json(p[1])['total_lines'] == 5)
-    check('text.number_lines', [plain], lambda p: '1\t中文' in p[0].read_text(encoding='utf-8-sig'))
-    check('text.extract_lines', [plain], lambda p: p[0].read_text(encoding='utf-8-sig') == 'abc\n',
-          {'ranges': '4'})
-    check('text.find_context', [plain], lambda p: read_json(p[0])['matching_lines'] == 2, {'query': '中文'})
+
+    def manifest():
+        expected = {p.relative_to(tree).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in tree.rglob('*') if p.is_file()}
+        return check('folder.file_hash_manifest', [tree],
+                     lambda paths: len(paths) == 1 and
+                     {r['path']: r['sha256'] for r in read_json(paths[0])['files']} == expected)
+
+    def valid_folder(paths):
+        path, = paths
+        report = read_json(path)
+        return (report['source'] == 'folder_manifest' and report['verdict'] == 'differences'
+                and report['counts']['hash_mismatch'] == sum(report['counts'].values()) == 1
+                and report['details'] == [dict(path='子目录/原文.txt', status='hash_mismatch')]
+                and report['omitted_details'] == 0 and payload.read_bytes() == b'change me')
+
+    old = manifest()
+    payload.write_bytes(b'change me')
+    folder_report = check('folder.verify_hash_manifest', [tree, *(old or [None])], valid_folder)
+
+    def valid_comparison(paths):
+        path, = paths
+        report = read_json(path)
+        return (report['verdict'] == 'differences' and report['input_file_counts'] == [1, 2]
+                and report['counts'] == dict(unchanged=0, changed=1, possible_moves=0, added=1, removed=0)
+                and report['details'] == [] and report['omitted_details'] == 2
+                and not report['relative_paths_included'] and payload.name not in json.dumps(report, ensure_ascii=False))
+
+    (tree / '新增.txt').write_bytes(b'new')
+    new = manifest() if old else []  # Never overwrite a failed first manifest with a second pass.
+    check('folder.compare_hash_manifests', old + new if old and new else [None], valid_comparison)
+
+    def valid_summary(paths):
+        path, = paths
+        report = read_json(path)
+        return (report['verdict'] == 'differences' and report['summary'] == '有差异'
+                and [(row['source'], row['verdict']) for row in report['reports']]
+                == [('zip_handoff', 'match'), ('folder_manifest', 'differences')]
+                and report['counts']['matched'] == report['counts']['hash_mismatch'] == 1
+                and sum(report['counts'].values()) == 2 and report['details'] == []
+                and not report['relative_paths_included'] and payload.name not in json.dumps(report, ensure_ascii=False))
+
+    reports = zip_report + folder_report if zip_report and folder_report else [None]
+    summary = check('file.collect_delivery_reports', reports, valid_summary, {'format': 'json'})
+
+    def valid_order(paths):
+        data = read_json(paths[0])
+        return (data['requested'] == [dict(path='子目录/原文.txt', reason='hash_mismatch', bytes=9,
+                                          sha256=hashlib.sha256(b'verify me').hexdigest())]
+                and data['original']['counts']['extra'] == 1
+                and '新增.txt' not in paths[0].read_text(encoding='utf-8'))
+
+    # Avoid masking an earlier failure on this tool with a later success.
+    if folder_report:
+        order = check('folder.verify_hash_manifest', [old[0], tree], valid_order,
+                      {'mode': '生成补交单（含相对路径和摘要）'})
+        if order:
+            sender = samples / '补交来源'
+            (sender / '子目录').mkdir(parents=True)
+            (sender / '子目录' / '原文.txt').write_bytes(b'verify me')
+            (sender / '未请求.txt').write_bytes(b'private')
+            copies = check('folder.verify_hash_manifest', [sender, *order],
+                           lambda paths: len(paths) == 1 and paths[0].name == '补交副本'
+                           and (paths[0] / '子目录' / '原文.txt').read_bytes() == b'verify me'
+                           and not (paths[0] / '未请求.txt').exists(),
+                           {'mode': '按补交单另存副本（不覆盖）'})
+            if copies:
+                recheck = check('folder.verify_hash_manifest', [*copies, *order],
+                                lambda paths: read_json(paths[0])['verdict'] == 'subset_match'
+                                and payload.read_bytes() == b'change me',
+                                {'mode': '复核独立补交目录'})
+                if summary and recheck:
+                    def valid_receipt(paths):
+                        data = read_json(paths[0])
+                        return (data['kind'] == 'omnora.folder_supplement_receipt'
+                                and data['verdict'] == 'subset_match' and not data['whole_delivery_verified']
+                                and data['requested_count'] == data['counts']['matched'] == 1
+                                and data['original_exceptions']['extra'] == 1
+                                and payload.name not in paths[0].read_text(encoding='utf-8'))
+                    check('file.collect_delivery_reports', recheck, valid_receipt,
+                          {'detail': '匿名补交回执（单份复核）', 'format': 'json'})
 
 
 def run_suite(root):
@@ -602,7 +752,8 @@ def run_suite(root):
             return data == plain.read_bytes() and manifest['files'] == [
                 {'path': member, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}]
 
-    check('file.zip_handoff', [plain], verify_handoff)
+    handoff = check('file.zip_handoff', [plain], verify_handoff)
+    check_delivery_tools(check, samples, handoff)
     added = left / '新增.txt'
     added.write_bytes(b'copy only')
     plan = check('folder.sync_plan', [left, right], lambda p: read_json(p[0])['copy'] == [added.name])

@@ -10,6 +10,7 @@ struct Receipt {
 
     explicit operator bool() const { return !path.isEmpty(); }
     QVariantMap recoveredState() const;
+    bool matches(const QVariantMap &result) const;
 };
 
 Receipt read(const QVariantMap &task);

@@ -15,8 +15,17 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $recipe = Join-Path $root 'packaging/windows'
 $transaction = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'installer/Release/OmnoraInstallTransaction.exe')).Path
-$versionMatch = Select-String -Path (Join-Path $root 'CMakeLists.txt') -Pattern '^project\(Omnora VERSION (\d+\.\d+\.\d+) '
-$version = $versionMatch.Matches[0].Groups[1].Value
+$versionMatch = @(Select-String -LiteralPath (Join-Path $root 'CMakeLists.txt') -Pattern '^project\(Omnora VERSION (\d+\.\d+\.\d+) ')
+if ($versionMatch.Count -ne 1) { throw 'Expected a single Omnora project version in CMakeLists.txt' }
+$version = $versionMatch[0].Matches[0].Groups[1].Value
+
+function Assert-ProductVersion([string]$File) {
+    $actual = (Get-Item -LiteralPath $File).VersionInfo.ProductVersion
+    if ($actual -ne $version) {
+        throw "Expected $version in $File, found '$actual'. Rebuild before packaging."
+    }
+}
+
 $output = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 
 $bundle = $null
@@ -62,12 +71,18 @@ $prepared = $false
 try {
     & cmake --install $BuildDirectory --config Release --prefix $payload
     if ($LASTEXITCODE -ne 0) { throw 'CMake deployment failed' }
+    Assert-ProductVersion (Join-Path $payload 'Omnora.exe')
+    Assert-ProductVersion (Join-Path $payload 'omnora-cli.exe')
     $pythonDir = Join-Path $payload 'python'
     & $Python (Join-Path $recipe 'stage-runtime.py') $pythonDir
     if ($LASTEXITCODE -ne 0) { throw 'Python runtime staging failed' }
     $crt | Copy-Item -Destination $payload
     $crt | Copy-Item -Destination $pythonDir
     $stagedPython = Join-Path $pythonDir 'python.exe'
+    $workerVersion = & $stagedPython -B -X utf8 -m formabox --version
+    if ($LASTEXITCODE -ne 0 -or "$workerVersion" -ne $version) {
+        throw "The staged worker did not report the expected version $version."
+    }
     $diagnostics = & $stagedPython -B -X utf8 -m formabox doctor
     if ($LASTEXITCODE -ne 0) { throw 'The staged Python worker could not start' }
     $available = $diagnostics | ConvertFrom-Json
@@ -123,6 +138,7 @@ try {
     }
     if ($LocalNative) {
         $stub = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'installer/Release/OmnoraNativeSetup.exe')).Path
+        Assert-ProductVersion $stub
         & $Python (Join-Path $recipe 'wrap-setup.py') $stub $payload $setup
     } else {
         & $MakeNsis /INPUTCHARSET UTF8 /WX "/DSETUP_EXE=$setup" "/DFORMABOX_VERSION=$version" "/DPAYLOAD=$payload" "/DUNINSTALL_LIST=$uninstallList" "/DFORMABOX_ICON=$icon" "/DTRANSACTION_EXE=$transaction" $installerScript

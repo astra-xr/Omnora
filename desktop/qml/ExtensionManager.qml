@@ -6,6 +6,8 @@ import QtQuick.Dialogs
 
 SurfaceDialog {
     id: pane
+    helpProvider: pane.controller
+    helpId: "page.extension"
     required property var controller
     property var plugins: []
     property var inputs: []

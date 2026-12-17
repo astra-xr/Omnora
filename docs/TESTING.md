@@ -1,5 +1,262 @@
 # 实际测试记录
 
+## 3.1.0 · Windows 本机验收
+
+- 64 位 Windows、MSVC、Qt 6.8.3、Python 3.11，独立目录配置 `-DOMNORA_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release`。执行 `cmake --build build/windows-r13-310 --parallel 6`、`cmake --install` 和 `ctest --test-dir build/windows-r13-310 -C Release --output-on-failure`，21 项全过。
+- 使用已有依赖加载本轮 worker，`python -m pytest -q -ra tests` 通过 1748，失败 0，跳过 21。跳过涉及链接权限、POSIX FIFO、文件名和文件系统差异。`node --test tests/*.mjs` 通过 59。
+- Qt Quick 在 100% 和 150% 缩放初测各失败 48 项。六组查看器测试的 Unix 路径在 Windows 上无效。为测试文件名和本地 URL 增加平台适配，不改变产品的路径规则。修复后运行 `OmnoraVisualLabTests.exe` 两档各 215/215，`ctest --test-dir build/windows-r13-310-qfix -C Release` 通过 2/2，含壁纸重启。
+- 独立临时配置下运行 `Omnora.exe`，`--verify-ui`、`--verify-help`、`--verify-review-workflow`、`--verify-visual-ui`、`--verify-queue`、`--verify-recovery`、`--verify-study-archive`、`--verify-library-workflow` 和 `--verify-runtime` 均返回 0。帮助中心核对 184 个工具、38 篇指南和 366 个可见参数。
+- `omnora-cli apply doc.split_markdown` 将含 UTF-8 BOM、混合换行、中文、表情和代码围栏的样本拆成 4 份。`doc.join_markdown --param reassemble=true` 拼回后字节一致，缺少第 2 份时退出 1，未生成 Markdown 成品。
+- 本机使用 `scripts/package-windows.ps1 -LocalNative` 生成测试包。安装器实测、正式版与待验范围分列于[发布验收](maintenance/RELEASE-3.1.0.md)。
+
+## 3.1.0 源码候选 R13 · 2026-12-17
+
+- Linux x64、Qt 6.8.2 Release 离屏软件渲染，100% 浅色和 150% 深色窄窗。通过实际工作台任务拆分含 BOM、混合换行、嵌套标题与代码围栏的 Markdown，从选中结果进入查看器，键盘查目录、跨文档回跳，再排序、核对编号、按拆分编号合并。原件与拼回副本逐字节一致，中间缺号被拒绝；只核实已选文件，不识别缺少尾章。
+- 独立复核真实交互：漏号、重号、定位与旧队列保护，文档等长改写拒绝回跳，同节标记回到原滚动位置，关闭标签后无空跳；中英扫描件 OCR、正文命中自测、仅重练漏题、退出后原状态和匿名摘要不变。修正资料库引用确认框尺寸循环，并核对取消不移出。
+- Python 1,756 通过、11 跳过；CTest 21/21、Node 59/59，Qt Quick 主套件两档各 215。界面、复核工作流、复习归档、帮助、运行时、恢复、队列、资料库工作流及离线 wheel 验证通过。184 个工具冒烟 179 通过、5 缺可选组件受阻、0 失败；帮助实核 184 工具、38 页面指南、366 个可见参数。
+- 单一 3.0.7 R13 → 3.1.0 R13 累计源码补丁。未提供签名插件样本，未在用户 Windows 实机验证安装、升级、签名或回滚，无发布。[使用和限制](maintenance/NOTEBOOK-REASSEMBLY.md)。
+
+## 3.1.0 源码候选 R12 · 2026-12-17
+
+- Linux x64、Qt 6.8.2 Release 离屏，100% 浅色与 150% 窄窗深色：真实队列排序、同名文件原序、合并与撤销、Markdown 按标题拆分后逐字节核对、从结果进查看器筛目录及键盘定位。英文与简体中文扫描件 OCR 入库、难点交集、打乱重练及隐私导出通过。
+- Python 1,712 通过、11 跳过；CTest 21/21、Node 53/53、Qt Quick 主套件两档各 201。界面、帮助、运行时、恢复、队列、资料库工作流、离线 worker 包验证通过。工具冒烟 183 项中 178 通过、5 缺可选组件受阻、0 失败；帮助实核 183 工具、38 页面指南、365 个可见参数。
+- 交付为单一 3.0.7 R13 → 3.1.0 R12 累计源码补丁。非 Windows 实机、安装、升级、签名或回滚验收，无发布。[操作与边界](maintenance/NOTEBOOK-AND-ORDER.md)。
+
+## 3.1.0 源码候选 R11 · 2026-12-17
+
+- Linux x64、Qt 6.8.2 Release 离屏：实际任务同相对路径配对阅读和返回、文本差异跳转、按节点筛预演、主动复制匿名计数及保留 BOM 的真实换行副本。实测源文件、队列及输入边界，无需用用户文档。
+- Python 1,667 通过、11 跳过；CTest 21/21、Node 49/49、Qt Quick 两档各 189，新增实际验收入口、全套界面、帮助、运行时、恢复、队列和资料库工作流通过。182 项真实工具冒烟，177 通过、5 缺可选组件受阻、0 失败；离线 worker 包实际字节校验通过。
+- 单一 3.0.7 R13 → 3.1.0 R11 累计源码补丁。未在用户 Windows 或实机安装、升级、签名及回滚验证，无发布。[使用和限制](maintenance/REVIEW-FLOWS-AND-NEWLINES.md)。
+
+## 3.1.0 源码候选 R10 · 2026-12-16
+
+- Linux x64、Qt 6.8.2 Release 离屏；独立浅色/窄窗深色真实入口通过。实际输出文档保留原顺序、回到同一结果筛选与勾选，隐藏/不兼容/变化拒绝；文档预览不改临时批次，文件或 PDF 离开后退回原窗口。两份现有文件的源文行级实际对比与独立参考一致，不改内容或提交任务。
+- Python 1,598 通过、11 跳过；CTest 20/20、Node 46/46、Qt Quick 两档各 172。181 项工具实跑 176 通过、5 缺组件受阻、0 失败。通过离线 worker wheel 内实际文本比较；不安装或联网。
+- 只交 3.0.7 R13 → 3.1.0 R10 的累计源码补丁，未作 Windows 实机或安装、原位升级、签名及回滚验收，不发版。[使用与限制](maintenance/WORKSPACE-RESULT-READING.md)。
+
+## 3.1.0 源码候选 R9 · 2026-12-16
+
+- Linux x64、Qt 6.8.2 Release，离屏、隔离测试配置及合成资料，两档真实桌面自检与独立验收。CSV 在三个工具的真实参数界面核对表头、选择顺序、Unicode、GB18030/TSV、空值、过期及真实任务结果；PDF 核对四种旋转与可见裁切、拖动/键盘、两种顺序和真实拆分页、PDF 改动拒绝与临时释放；均未动原件。
+- Python 1,548 通过、11 跳过；CTest 19/19、Node 46/46、Qt Quick 两档各 156。处理工具 181 次冒烟：176 通过、5 缺可选引擎受阻、0 失败。新增辅助不增加处理工具，也不提交任务。
+- 单一 3.0.7 R13 → 3.1.0 R9 累计源码补丁；不是 Windows 实机或安装、原位升级、签名及回滚验收，未接入用户电脑或发布。[使用方法与限制](maintenance/INPUT-PREVIEW-GUIDES.md)。
+
+## 3.1.0 源码候选 R8 · 2026-12-16
+
+- Linux x64、Qt 6.8.2 Release，临时资料与配置。100% / 150% 的真实 --verify-ui 与 --verify-help 成功；独立浅色、窄窗深色生产 Qt 复验通过。确认选择命中后的匿名摘要、预览等于复制/保存、过期及覆盖拒绝；PDF 双页拆分左右真实渲染与页码图，CSV 分类精确输出；样本原件不变。
+- Python 1481 通过、11 跳过；CTest 19/19、Node 43/43、Qt Quick 两档各 133，运行时、恢复、队列、资料库工作流、真实摘要桥及离线 worker wheel 均通过。181 个工具冒烟 176 成功、5 缺可选引擎受阻、0 失败。
+- 一个 3.0.7 R13 → 3.1.0 R8 累计源码补丁。没操作用户 Windows、本地安装或 GitHub，不发版；Windows 原生保存框/跨应用复制、实体打印、多显示器及原位升级和回滚仍需实机。[使用和边界](maintenance/SEARCH-SUMMARY-SPREAD-GROUP.md)。
+
+## 3.1.0 源码候选 R7 · 2026-12-16
+
+- Linux x64、Qt 6.8.2、Release，独立离线配置。实际 --verify-ui 和 --verify-help 在 100% / 150% 完整通过；独立浅色/窄窗深色生产程序实例覆盖跨文档查找（同名、B3、字节段、超限、跳转时变动）、真正的 PDFium 小册子原页渲染及工作台 CSV 宽转长，原件与目录清单不变。
+- Python 1388 通过、11 跳过；CTest 18/18、Node 43/43、Qt Quick 两档各 126。179 个工具发布冒烟 174 通过、5 缺可选引擎受阻、0 失败。离线 wheel 安装包外展开校验、运行时/恢复/队列/资料库回归通过。可选引擎与 Linux 专属跳过不能计作所有平台通过。
+- 仅提供 3.0.7 R13 → 3.1.0 R7 的单一累计源码补丁；未触碰用户电脑或远程仓库，未发版。Windows 原生交互、打印方向、安装与覆盖升级/回滚需实机。[用法和限制](maintenance/SEARCH-BOOKLET-UNPIVOT.md)。
+
+## 3.1.0 源码候选 R6 · 2026-12-16
+
+- Linux x64、Qt 6.8.2、Release，用独立测试配置和合成样本。最终二进制 `--verify-ui`、`--verify-help` 于 100% 和 150% 退出 0；独立验收以原版 Qt 对象/真实工作进程走两档浅色/窄窗深色，阅读标记与变更后拒绝、明确临时批次、恢复/留用、项目隔离、真实 CSV/TSV 输出和无结果负例通过。筛选未确认前不改变处理范围，确认后实际哈希缩小到本批，恢复后又用全量。
+- 最终 Python 1288 通过、11 跳过；更新静态工具清单并与实际 CLI 核对。新增关联相关 CLI 专项通过；检查离线 worker wheel 含相同源码与帮助。CTest 18/18、Node 43/43，Qt Quick 两档各 119。177 工具真实冒烟 172 通过、5 缺可选组件受阻、0 失败。
+- 仍只有一个 **3.0.7 R13 → 3.1.0 R6** 累计源码补丁。未操作用户 Windows、GitHub 或安装程序。Windows 实际 DPI、文件对话框、跨进程拖放、安装和原位升级/回滚待测试。功能与安全边界见 [R6 操作](maintenance/LOCAL-REVIEW-BATCHES.md)。
+
+## 3.1.0 源码候选 R5 · 2026-12-16
+
+- Linux x64、Qt 6.8.2 离屏 Release。独立 QA 与已构建应用均实际打开离线帮助、查看器、主清单。两档 `--verify-help` 检查 176 工具、38 页面与 331 个可见参数；查看器验证切换、重读、PDF 原页移交；筛选验证原顺序、定位与真实处理范围。两个缩放的 `--verify-ui` 在列表看见 0 项时仍写出 3 项 SHA-256 记录。独立界面测试另验证了 4 项样本任务，打开帮助不打断它。
+- 完整 Python 1254 通过、11 跳过，帮助资源调整后专项 3/3；CTest 18/18、Node 37/37，Qt Quick 两档各 104 通过。最后的焦点修正又在两档分别跑帮助控件 6/6。已有 runtime、恢复、队列、资料库工作流及双语学习归档自检退出 0。冒烟 176 个工具中 171 通过、5 个缺可选组件受阻、0 失败。
+- ZIP 只放从 **3.0.7 R13** 到 **3.1.0 R5** 的累计补丁；重放由真实 R13 文件构建，不叠加其他 3.1.0 补丁。Windows 桌面与安装、升级和回滚尚未复验，没有发布。
+
+## 3.1.0 源码候选 R4 · 2026-12-16
+
+2026-12-16。Linux x86-64 / Debian 13；Qt 6.8.2 Release，离屏软件渲染；独立临时 HOME 和合成资料。没有连接用户 Windows，也没有安装、推送、发版或启动 Work/Codex。主要测试进程禁止互联网套接字。
+
+### 逐项检查
+
+- 用真实工作进程工具目录与内置语言包比对，**176/176** 工具 ID 唯一，独立/分组页面 **38/38** 恰有一份指南，331 个可见参数键都有具体说明，24 个内部字段不发表。每项核对用途、步骤、场景、实际格式、注意事项与限制；密码值不进入说明。目录登记数与运行记录未变。
+- 通过正式 Qt 构建和独立测试入口，**176/176** 内置工具的说明逐项实际打开、展开和收回。实际检查普通与独立面板；缺少引擎的工具仍能打开帮助。已有合成输入、参数、活动任务、输出路径不会因读指南而变动。真实哈希任务运行中打开说明，任务正常完成。对实际 DPI 参数用鼠标和键盘触发说明，文案与注册表一致，取值不变。
+- 独立和分组入口实测：100% 浅色和 150% 窄窗深色各 38/38（37 个正常入口，以及在隔离空资料库直接打开复习清单组件）。查看器、PDF、图片、分组工作台、项目、资料库、学习、命令面板、设置、更新、插件和日志按实际模式核对，不把文件选择器或确认窗算为独立功能。
+- 独立取 19 个合成案例与真实 worker 处理对照，包括 PDF 合并及选页、带正确密码的本机解密、真实 DPI 输出、原版式 DOCX 的图片页、批量重命名、ZIP 只核验不解压、TSV/CSV 编码、JSON 指针和字幕时间范围，核对测试源字节和时间。另在无网络、无安装模式展开轮子包，四份语言资源的文件与源码一致。上述不表示所有 Windows 引擎均已安装或可用。
+
+### 整体回归
+
+| 项目 | 实测 |
+| --- | --- |
+| Python | 1,254 通过，11 跳过，40 条依赖警告。跳过包括 8 项 Windows 专属及模型/HEIC/EXIF 夹具缺失。强化后的帮助目录校验再次通过 3/3。 |
+| C++ / Node | Release 成功；CTest 17/17（新增语言包、格式、内部/密码字段的边界检查），Node 32/32。 |
+| Qt Quick | 100% 与 150% 全套各 87 通过，另有壁纸会话重开与混合 DPI；帮助专项在 100%/150%/200% 各 5/5（含初始化与清理）验证懒展开、Esc、悬停、焦点、切换、文本显示。 |
+| 桌面原版二进制 | `--verify-help` 和 `--verify-ui` 均在 100% 与 150% 退出 0；`--verify-runtime`、`--verify-recovery`、`--verify-queue`、`--verify-library-workflow`、中文与英文 `--verify-study-archive` 均退出 0。 |
+| 处理工具冒烟 | 176 项，171 通过、5 受阻、0 失败（退出码 2）。缺少 OpenCV 三项，转写及人声分离缺对应运行时/验证模型。 |
+
+旧 PDF 依赖弃用警告、资料库引用确认窗的旧隐式宽度绑定告警未在本轮改动；缺签名插件鉴权夹具故未实跑该生命周期。未验证 Windows 原生界面、资源管理器、实机 DPI、安装、签名、原位升级或回滚；帮助离线可用不代表更新和某些具体工具无需网络或依赖。留在本机源码候选阶段，不擅自发布。
+
+## 3.1.0 源码候选 R3 · 2026-12-16
+
+2026-12-16。Linux x86-64 / Debian 13、Qt 6.8.2 Release、离屏软件渲染，临时 HOME 和合成资料。核心验证在禁止互联网套接字的进程树中完成，未接触用户本机、安装环境或真实文档。不是 Windows 实机验收。
+
+### 查看器专项
+
+- **114 种后缀逐一实际打开**，另有 7 个确切文件名。每个格式使用对应内容样本，不用改名后的同一个 TXT，不把未知格式兜底计入。独立 CLI 共 121/121。独立测试入口重用构建后的生产 Qt 对象、QML 资源、控制器和 Python 工作进程，100% 亮色和 150% 窄窗深色各跑 121 种输入，均通过，见《查看器支持格式.md》末尾。在 QA 样本集合检查源 SHA-256 和修改时间。
+- **显示与导航**：真正的两页 PDF 渲染和翻页；真实 Word/ODF 标题、段落及表格与原生结构控件；PPT/ODP 页切换、Excel/ODS 按工作表与查找到对应坐标；EPUB/FB2 内部目录和跨章查找，HTML/XHTML 安全结构阅读与原文切换。Ctrl+F、Enter/Shift+Enter、Ctrl+= 与 Ctrl+0、目录真实定位；显示属性分离，不把预览说成完整 Office 排版。
+- **读取和安全边界**：已验不同编码和手动覆盖、UTF-8 跨页汉字及 UTF-16 代理对、双向查找与回绕、未知纯文本/十六进制、文件变动快照拒绝、缺失/错误格式/老办公格式提醒、约束外部引用；HTML 和 Office 不执行内容，文档在同一输入目录不产生新文件。非 PDF 流式取消后保留已打开视图，不新增处理任务。
+- **上限与性能**：2 MiB 以上切原文分段，128 MiB 以内文字可做有界全文件查找；超过后仅查当前段，2 GiB 稀疏样本首尾读取通过，2 GiB+1 拒绝。Linux Python 模块、热缓存，128 MiB UTF-8 中文样本末端命中约 0.58 秒、完整未命中约 0.58 秒，峰值 RSS 约 15 MiB；不含子进程启动与桌面渲染，不代表 Windows 磁盘或实际端到端性能。另测六种编码各样本的 7,200 次窗口跨界查找/位置。
+- **测试和分发**：查看器模块与请求接口合计 285 项专项通过。Qt Quick 控件专项在 100% / 150% / 200% 各 14 项（含设置/清理，使用测试服务）。独立离线 wheel 不安装，解包后实际跑 EPUB、RTF、MD、HTML、XLSX、PDF 路由、Swift、流式 TXT 和未知二进制共 9 项。
+
+### 整套回归
+
+| 项目 | 实测 |
+| --- | --- |
+| Python | 全套 1,250 通过、11 跳过、40 条依赖警告；最后追加的手动编码回归包含在最终 285 项专项中。跳过项为 8 项 Windows 专属与缺 FSRCNN / iPhone HEIC / Fujifilm EXIF 夹具。 |
+| C++ / Node | CTest 16/16，Node 32/32；桌面编译成功。 |
+| Qt Quick | 100% / 150% 全套各 82 项通过，另有壁纸重开和混合 DPI 两组通过。 |
+| 离屏桌面 | `--verify-ui` 100%/150%，`--verify-runtime`、`--verify-recovery`、`--verify-queue`、`--verify-library-workflow`、中英两路 `--verify-study-archive`。均退出 0。 |
+| 176 个文件处理工具 | 171 通过、5 受阻、0 失败，退出 2；3 项缺 OpenCV，转写与人声分离缺专用模型/运行时。 |
+
+保留旧 PDF 依赖弃用警告和资料库引用确认窗隐式宽度绑定告警。签名插件验证缺少夹具。Windows 原生多选、资源管理器拖放、长路径、高 DPI/显卡、多屏及真实安装、签名、原位升级、回滚均待验。未发布、未推送、未动用户电脑。
+
+## 3.1.0 源码候选 R2 · 2026-12-16
+
+2026-12-16。Linux x86-64，Debian 13，Qt 6.8.2，Release，离屏软件渲染。用临时目录和合成文档测试，不接触实际用户文件；核心回归在禁用互联网套接字的测试进程树中运行。**不是 Windows 真机或安装包验收。**
+
+### 文档查看器实测
+
+- **应用原版入口**：新编译的桌面程序在 100% / 150% 各跑一次 `--verify-ui`，均退出 0。真实菜单路由与搜索回调打开中文路径 Markdown，切到原文；取消在读文件后打开保留高精度数字及重复键的 JSON；多选 TSV 查到 B3，旧 DOC 得到另存建议；把两页 PDF 移交原阅读器并检查渲染文件。处理队列、工作区输入、原件字节、目录文件列表均未变化。
+- **独立 26 格式桌面复核**：另用测试入口重新链接同一套正式 Qt 对象及 QML 资源，驱动真实控制器和 Python CLI，而非模拟返回值。100% / 150% 两档各 26/26，无查看器 QML 警告。覆盖 DOCX/ODT 正文、多工作表 XLSX/ODS、幻灯片 PPTX/ODP、文本与数据格式。复核切换分节、单元格查找 D3、Markdown 及 JSON 两种视图、HTML 源码与公式按文本显示、取消切换、拒绝不支持的文件；PDF 两页实际渲染及翻页，截断与加密样本分别给中文提示。独立入口仅用于复核，不随补丁交付。
+- **文件与上限**：49 份常规与异常样本（含实际生成的 Office 包、由 LibreOffice 转出的 ODF）经工作进程复核，全部源文件 SHA-256 和修改时间保持不变。另验 2 MiB 文本达显示上限时有提示、超过 64 MiB 的 Office 及超过 256 MiB 的 PDF 拒绝、101 张幻灯片仅显示前 100 张、超长正文截到 25 万字、400×100 工作表截到 3 万格；均有边界提示。
+- **控件与工作进程**：新增 Python 专项 77 项（文本 38、Office 19、入口 20），已计入全套。Qt Quick 查看器控件专项在 100% / 150% / 200% 各 9 项通过（含初始化、清理；控件测试使用测试服务）。覆盖长行、跨段查找、代理对、3 万格、空表、快捷键及网络拖入过滤。另离线生成并在临时目录展开 Python wheel，独立验证格式清单及 MD、XLSX、PDF 路由可用。
+- **范围**：仅 PDF 按原页显示。Office 系列是只读内容预览，不承诺原版式、完整隐藏样式或公式计算。JSONL/NDJSON 等为源文本。旧式 DOC/XLS/PPT、RTF、宏格式及加密 Office 暂不支持。详细清单见《查看器支持格式》或 `docs/maintenance/DOCUMENT-VIEWER.md`。
+
+### 回归与待验
+
+| 项目 | 结果 |
+| --- | --- |
+| Python 全套 | 1,043 通过，11 跳过，40 条警告。8 项 Windows 专属，另缺 FSRCNN 模型、iPhone HEIC 与 Fujifilm EXIF 样本。 |
+| C++ / JS | Release 构建成功，CTest 16/16，Node 32/32。 |
+| Qt Quick 整套 | 100% 与 150% 主套件各 77 项通过（含初始化与清理）；壁纸重开和模拟混合 DPI 两组也通过。 |
+| 桌面离屏 | `--verify-runtime`、`--verify-recovery`、`--verify-queue`、`--verify-library-workflow`、中英两路 `--verify-study-archive` 均退出 0。签名插件生命周期因缺夹具未执行。 |
+| 处理工具冒烟 | 176 项，171 通过、5 受阻、0 失败，退出码 2。3 项缺 OpenCV，转写缺语音运行时及验收资料，人声分离缺匹配模型/运行时。查看器不是处理任务，另测。 |
+
+保留原有 PDF 依赖弃用警告、资料库引用确认对话框的隐式宽度绑定告警。未验证 Windows 原生选择器、资源管理器拖放、特殊权限、长路径、物理多屏、安装包、签名、原位升级或回滚。未安装、未提交远程、未打标签、未发布。
+
+## 3.1.0 源码候选 R1 · 2026-12-16
+
+对照 3.0.7 R13。Linux x86-64 / Debian 13，Qt 6.8.2、Release、离屏软件渲染，Python 3.12.16、SQLite 3.55.0。合成测试资料、临时库和独立应用目录。**未在用户电脑部署，未打包 Windows 安装程序，未创建公开版本。**
+
+### 集成结果
+
+| 项目 | 实测 |
+| --- | --- |
+| 版本与构建 | CMake + Ninja 桌面 Release、C++ 测试与 Qt Quick 测试构建成功，增量构建复查无待编译项。worker CLI 为 3.1.0。 |
+| Python 全套 | 966 通过，11 跳过，40 条警告。跳过：8 项仅限 Windows（替换文件、共享模式、UNC、长路径、3 项 NTFS 来源流、引擎布局），另缺 FSRCNN、iPhone HEIC 和 Fujifilm EXIF 指定样本。 |
+| C++ / JS | CTest 16/16，含任务草稿与内置更新桥；Node 32/32。 |
+| Qt Quick | 100% 和 150% 缩放，主控件套件各 68 项通过（含初始化/清理），壁纸重开及模拟混合 DPI 两组也均通过。 |
+| 真实桌面流程 | 100% 和 150% 的 `--verify-ui` 均通过。历史筛选、重用非默认参数、错误类型拦截、取消、选择原件子集、变动拒绝、稍后加文件、手动执行才有新产物，使用真实文本合并任务。 |
+| 归档与复习 | `--verify-study-archive` 的英文扫描件 100%、简中扫描件 150% 均通过。真实 Tesseract OCR、选择入库、本批检索、两份来源、勾选与进度、默认匿名、离屏剪贴板与精确 TXT 回读、过期拒绝、返回原件第 2 页、重载和原件哈希检查。遮词、揭示、重遮与待复习筛选另由 Qt 控件测试。 |
+| 其他综合自检 | `--verify-runtime`、`--verify-queue`、`--verify-recovery`、`--verify-library-workflow` 均退出 0。未提供正式签名插件夹具，运行时中对应生命周期子项跳过。 |
+| 第二次独立核对 | 中文空格路径「发送到」两文件导入、快捷预设、真实 PDF 合并、转 WebP 和压缩为 JPG 均成功；PNG/PDF 混用于 PDF 快捷操作时按预期拒绝（退出 3），四个原始文件 SHA-256 未变。125% 视觉自检通过 294 个图标采样、深浅主题、壁纸、紧凑窗口及减少动态效果检查。 |
+| 工具冒烟 | 注册 176 项，171 通过、5 受阻、0 失败，脚本因受阻项返回 2，**不等于发布门禁全绿**。OpenCV 缺失阻断主体抠图、超分、二维码读取；转写和人声分离缺规定的可选运行时、模型或验收音频。合成 ONNX 模型另行实际推理及关闭遥测检查通过，不代表真实模型音质。 |
+
+### 速度与一致性
+
+- 176 个实际工具，用 309 组输入 × 4 种普通/预设规则独立对比，共 217,536 次判定，状态、诊断和有序行号与 R13 一致。另对真实队列控件注入 2,048 条元数据，420×510 逻辑像素、100/125/150/200% 离屏鼠标操作可在第 1、513、1561、2048 行循环定位，重排或清空重置，无隐式删除。
+- 合并树上用 176 项目录和 2,048 条同后缀图片元数据进行 Qt JS 对照，兼容性计算中位数 111.8 → 3.6 ms；测试先对齐完整结果，计时仅含摘要与目录判定，不含展开所有未查看的冲突行、磁盘、绘制或转码。共享主机调度存在噪声。
+- 在独立性能分支（R13 + 批量优化和定位，非最终合并树）插桩测试 2,048 份实际 5×5 PNG。单核绑定，预热后 7 轮中位数：导入处理 382.4 → 166.3 ms，重排 329.3 → 103.1 ms，移除 428.2 → 109.5 ms。**8 项移除样本反而 79.4 → 94.8 ms**。只计同步处理入口，不含到界面完成呈现的时间；分支明细见 `docs/maintenance/WORKSPACE-PERFORMANCE.md`。
+- 资料库：核对 Unicode 15.0 的 1,114,112 个码位和 18,000 组随机摘录，旧版偏移及命中一致。复用 R13 生成的索引，测试 20 份 UTF-8 / UTF-16 与字幕文件的 9 次查询，包括同尺寸同修改时间改写，结果与基线直接搜索一致。此项是**重新执行检索**的行为，不能推断仅靠界面快照就能发现同尺寸同时间改写。
+
+每版、每个关键词测两批，每批 8 轮，合并 16 个样本取中位数。每批先由 R13 为 144 份 TXT（12,182,460 字节）建立临时 FTS5 缓存，两版交替调用真实 `search-project` 子进程。每次复用 144 条缓存；返回值、上限及所有输入哈希一致。时间含 worker 启动，单位 ms；共享机计时不能代表 Windows 实机。英文对照项没有提速。
+
+| 关键词 | 返回条数（100 为截断） | R13 | 3.1.0 |
+| --- | ---: | ---: | ---: |
+| 积分 | 10 | 196.73 | 167.09 |
+| 数 | 100 | 193.97 | 161.86 |
+| 未有 | 0 | 183.90 | 167.81 |
+| SCHOOL | 100 | 179.26 | 189.98 |
+
+### 复测与边界
+
+- 在已准备依赖的本地隔离目录运行：`python -m pytest -q -ra -p no:cacheprovider tests`、`node --test tests/*.mjs`、`ctest --test-dir <桌面构建目录> --output-on-failure`、`python -X utf8 -B tests/smoke_tools.py --scratch <空目录> --report <报告路径>`。Qt Quick 由 `tests/visual` 单独构建，设置 `QT_SCALE_FACTOR=1` 或 `1.5` 后用 CTest 验证。中英文归档使用 `FORMABOX_VERIFY_STUDY_ZH=1` 或 `0`。含剪贴板的测试必须在隔离离屏环境或专用会话运行。
+- 性能复现：`python tests/bench_study_search.py --baseline-worker <R13源码>/worker --rounds 8`，按上述方式重复两批。批量对照见 `tests/bench_workspace_catalog.py`，另存 R13 的 `AllToolsState.js` 及同一套工具清单后运行。
+- 早期一次常规测试被环境保护中止，未据此报通过，也没有据此判断具体网络来源。最终全量 Python 及集成自检在额外限制试验进程和子进程仅可创建本地 Unix 套接字后运行；更新测试使用离线夹具，未访问正式发布服务、未下载或执行安装器。此限制属于测试环境，并非产品级系统隔离承诺。
+- 已知警告：PDF 库部分旧参数将弃用；Qt SDK 配置时报告部分静态插件目标不可见、旧时间接口弃用，动态运行验证已过。运行时专门模拟缺页预览会打印图片缺失；R13 已存在的「移出资料库引用」确认窗 `implicitWidth` 绑定循环提示仍可见，原关联修复测试通过，后续需单独复验尺寸。未通过屏蔽日志掩盖警告。
+- 待验：Windows 10/11 x64 实体环境、真实安装及原目录升级/回滚、来源标记、网络/长路径、原生另存与跨应用剪贴板、真实多屏/显卡、签名插件和可选模型均未在本轮验收。保留原发布门禁。
+
+## 本机 R13 验收 · 2026-12-16
+
+Windows x64，MSVC、Qt 6.8.3、CMake、Ninja、Python 3.11。根目录无 Git 元数据。从本地发布副本的 `3b871359` 导出隔离基线，对唯一累计补丁 `omnora-3.0.6-roadmap.patch` 执行 `git -c core.whitespace=cr-at-eol apply --check` 后应用。对本机的三份记录仅合并新增段落。备份、变更清单及日志保留于本机 `.dev/r13-307/`。
+
+- `scripts/build-windows.ps1 -TestOnly` 的离线依赖准备缺少 setuptools>=68。改用本机已有测试环境，校验加载隔离源码 3.0.7 后执行 `python -m pytest -q -ra tests`。首轮 950 通过、3 失败、21 跳过。原生权限复验两项目录联接通过，另有 3 项可运行。Windows 不允许在读取句柄打开时替换原件，故同路径换件测试在路径快照后、打开前实际替换，并同时断言换件完成和读取被拒。原有非 Windows 时序保留。复跑涉及的 11 个测试文件，200 通过、0 失败、18 跳过。按用例合并为 956 通过、0 失败、18 跳过，涉及链接权限、文件名和文件系统语义。
+- `cmake --build build/windows-r13-307 --parallel 6` 和隔离安装成功。首次 CTest 未配置 Python 且更新缓存复用失败。设置 FORMABOX_PYTHON，使用独立本机临时目录后，`ctest --test-dir build/windows-r13-307 -C Release --output-on-failure` 最终 15/15。更新测试使用离线传输样本。
+- `node --test tests/*.mjs` 30/30。Windows 离屏软件渲染运行 `OmnoraVisualLabTests.exe`，100% 与 150% 各 53/53。
+- Windows D3D11 隔离运行 `Omnora.exe` 的 `--verify-visual-ui`、`--verify-ui`、`--verify-recovery`、`--verify-queue`、`--verify-study-archive`、`--verify-library-workflow` 均通过。`--verify-runtime` 前两次在选区复制遇到 OLE 0x800401d0，仅分隔模拟点击后又遇到页面刷新使按钮暂不可用。Windows 自检现等 300 ms 且页面和按钮就绪后才进行下一次模拟点击，保留真实写入和读回断言，不改用户复制行为。最终复跑返回 0，整页和选区摘录、搜索与命中页码、工作流审批和脱敏导出通过。
+- 未验正式安装、升级及回滚、真实联网更新、跨应用剪贴板粘贴。未推送、未发版。
+
+## 3.0.6 后续 3.0.7 R13 云端复测
+
+Worker CLI --version 实跑为 3.0.7。全量 Python：961 通过、11 跳过。CTest 15/15、Node 30/30，Qt 工作台 100% / 150%、任务队列与恢复、运行时、资料库工作流、中英文学习归档均退出 0。运行时自检未配置正式签名插件夹具，该子项跳过。
+
+发布所用 worker 冒烟：176 项覆盖，171 通过、5 受阻、0 失败。原目录核验、补交单生成、备件另存、独立复核及匿名回执均实际通过。受阻项为云端缺可选组件：image.subject_cutout、image.super_resolution、image.qr_scan、audio.transcribe、audio.vocal_onnx。
+
+更新面板 Qt Quick 100% / 150% 为 8 / 8 项通过，日志面板为 12 / 12 项通过（均含初始化与清理）。测试用例覆盖同版本重验和离线复用、坏缓存不能冒充；日志专项 CTest 和运行时入口覆盖单任务隔离、选项/过期预览拒绝及 TXT/JSON 保存回读。
+
+命令：`python -m pytest -q -ra`（更新模块及其余用例分两次运行）、`node --test tests/*.mjs`、`ctest --test-dir <二进制构建目录> --output-on-failure`、`python -X utf8 -B tests/smoke_tools.py --scratch <临时目录> --report <报告.json>`。学习归档使用 `FORMABOX_VERIFY_STUDY_ZH=0/1` 区分英中测试。Linux Qt 软件渲染；不代表 Windows 安装态或系统隔离已验。
+
+## 3.0.6 后续 3.0.7 R12 云端复测
+
+Worker CLI --version 实跑为 3.0.7。全量 Python：936 通过、9 跳过。CTest 15/15、Node 30/30，Qt 工作台 100% / 150%、任务队列与恢复、运行时、资料库工作流、中英文学习归档均退出 0。运行时自检未配置正式签名插件夹具，该子项跳过。
+
+发布所用 worker 冒烟：176 项覆盖，171 通过、5 受阻、0 失败。原目录核验、补交单生成、备件另存、独立复核及匿名回执均实际通过。受阻项为云端缺可选组件：image.subject_cutout、image.super_resolution、image.qr_scan、audio.transcribe、audio.vocal_onnx。
+
+更新面板 Qt Quick 100% / 150% 为 7 / 7 项通过，日志面板为 10 / 10 项通过（均含初始化与清理）。日志专项 CTest 和运行时入口回归覆盖不同范围、摘要、旧预览拒绝及保存回读。
+
+命令：`python -m pytest -q -ra`（更新模块及其余用例分两次运行）、`node --test tests/*.mjs`、`ctest --test-dir <二进制构建目录> --output-on-failure`、`python -X utf8 -B tests/smoke_tools.py --scratch <临时目录> --report <报告.json>`。学习归档使用 `FORMABOX_VERIFY_STUDY_ZH=0/1` 区分英中测试。Linux Qt 软件渲染；不代表 Windows 安装态或系统隔离已验。
+
+## 3.0.6 后续 3.0.7 R11 云端复测
+
+Worker CLI --version 实跑为 3.0.7。全量 Python：925 通过、9 跳过。CTest 15/15、Node 30/30，Qt 工作台 100% / 150%、任务队列与恢复、运行时、资料库工作流、中英文学习归档均退出 0。运行时自检未配置正式签名插件夹具，该子项跳过。
+
+发布所用 worker 冒烟：176 项覆盖，171 通过、5 受阻、0 失败。原目录核验、补交单生成、备件另存、独立复核及匿名回执均实际通过。受阻项为云端缺可选组件：image.subject_cutout、image.super_resolution、image.qr_scan、audio.transcribe、audio.vocal_onnx。
+
+更新面板 Qt Quick 100% / 150% 各 6 项（含初始化与清理），含实点交互；历史预览两档各 9 项（含初始化与清理），含未开历史抽屉时首次调用与鼠标勾选。日志专项 CTest 和运行时入口断言覆盖了不同范围、摘要、拒绝过期预览及保存回读。
+
+命令：`python -m pytest -q -ra tests`、`node --test tests/*.mjs`、`ctest --test-dir <二进制构建目录> --output-on-failure`、`python -X utf8 -B tests/smoke_tools.py --scratch <临时目录> --report <报告.json>`。学习归档使用 `FORMABOX_VERIFY_STUDY_ZH=0/1` 区分英中测试。Linux Qt 软件渲染；不代表 Windows 安装态或系统隔离已验。
+
+## 3.0.6 后续 3.0.7 R10 云端复测
+
+Worker CLI --version 实跑为 3.0.7。全量 Python：925 通过、9 跳过。CTest 15/15、Node 30/30，Qt 工作台 100% / 150%、任务队列与恢复、运行时、资料库工作流、中英文学习归档均退出 0。运行时自检未配置正式签名插件夹具，该子项跳过。
+
+发布所用 worker 冒烟：176 项覆盖，171 通过、5 受阻、0 失败。原目录核验、补交单生成、备件另存、独立复核及匿名回执均实际通过。受阻项为云端缺可选组件：image.subject_cutout、image.super_resolution、image.qr_scan、audio.transcribe、audio.vocal_onnx。
+
+命令：`python -m pytest -q -ra tests`、`node --test tests/*.mjs`、`ctest --test-dir <二进制构建目录> --output-on-failure`、`python -X utf8 -B tests/smoke_tools.py --scratch <临时目录> --report <报告.json>`。学习归档使用 `FORMABOX_VERIFY_STUDY_ZH=0/1` 区分英中测试。Linux Qt 软件渲染；不代表 Windows 安装态或系统隔离已验。
+
+## 3.0.6 后续 3.0.7 R9 云端复测
+
+Worker CLI --version 实跑为 3.0.7。全量 Python：816 通过、8 跳过。CTest 14/14、Node 30/30，Qt 工作台 100% / 150%、任务队列与恢复、运行时、资料库工作流、中英文学习归档均退出 0。运行时自检未配置正式签名插件夹具，该子项跳过。
+
+发布所用 worker 冒烟：176 项覆盖，171 通过、5 受阻、0 失败。原目录核验、补交单生成、备件另存、独立复核及匿名回执均实际通过。受阻项为云端缺可选组件：image.subject_cutout、image.super_resolution、image.qr_scan、audio.transcribe、audio.vocal_onnx。
+
+命令：`python -m pytest -q -ra tests`、`node --test tests/*.mjs`、`ctest --test-dir <二进制构建目录> --output-on-failure`、`python -X utf8 -B tests/smoke_tools.py --scratch <临时目录> --report <报告.json>`。学习归档使用 `FORMABOX_VERIFY_STUDY_ZH=0/1` 区分英中测试。Linux Qt 软件渲染；不代表 Windows 安装态或系统隔离已验。
+
+## 3.0.6 后续 3.0.7 云端复测
+
+Worker CLI --version 实跑为 3.0.7。全量 Python：795 通过、8 跳过。CTest 14/14、Node 29/29，Qt 工作台 100% / 150%、任务队列与恢复、运行时、资料库工作流、中英文学习归档均退出 0。运行时自检未配置正式签名插件夹具，该子项跳过。
+
+发布所用 worker 冒烟：176 项覆盖，171 通过、5 受阻、0 失败。原目录核验、补交单生成、备件另存、独立复核及匿名回执均实际通过。受阻项为云端缺可选组件：image.subject_cutout、image.super_resolution、image.qr_scan、audio.transcribe、audio.vocal_onnx。
+
+命令：`python -m pytest -q -ra tests`、`node --test tests/*.mjs`、`ctest --test-dir <二进制构建目录> --output-on-failure`、`python -X utf8 -B tests/smoke_tools.py --scratch <临时目录> --report <报告.json>`。学习归档使用 `FORMABOX_VERIFY_STUDY_ZH=0/1` 区分英中测试。Linux Qt 软件渲染；不代表 Windows 安装态或系统隔离已验。
+
+## 3.0.6 后续 R7 云端复测
+
+全量 Python：771 通过、8 跳过。CTest 14/14、Node 29/29，Qt 工作台 100% / 150%、任务队列与恢复、运行时、资料库工作流、中英文学习归档均退出 0。运行时自检未配置正式签名插件夹具，该子项跳过。
+
+发布所用 worker 冒烟：176 项覆盖，171 通过、5 受阻、0 失败。原目录核验、补交单生成、备件另存及独立复核均实际通过。受阻项为云端缺可选组件：image.subject_cutout、image.super_resolution、image.qr_scan、audio.transcribe、audio.vocal_onnx。
+
+命令：`python -m pytest -q -ra tests`、`node --test tests/*.mjs`、`ctest --test-dir <二进制构建目录> --output-on-failure`、`python -X utf8 -B tests/smoke_tools.py --scratch <临时目录> --report <报告.json>`。学习归档使用 `FORMABOX_VERIFY_STUDY_ZH=0/1` 区分英中测试。Linux Qt 软件渲染；不代表 Windows 安装态或系统隔离已验。
+
+## 3.0.6 后续 R6 云端复测
+
+全量 Python：761 通过、8 跳过。CTest 14/14、Node 28/28，Qt 工作台 100% / 150%、任务恢复、运行时、资料库工作流自检、中英文学习归档均退出 0。运行时自检未配置正式签名插件夹具，该子项跳过。
+
+发布所用 worker 冒烟：176 项覆盖，171 通过、5 受阻、0 失败。原目录核验、补交单生成及独立复核均实际通过。受阻项为云端缺可选组件：image.subject_cutout、image.super_resolution、image.qr_scan、audio.transcribe、audio.vocal_onnx。
+
+命令：`python -m pytest -q -ra tests`、`node --test tests/*.mjs`、`ctest --test-dir <二进制构建目录> --output-on-failure`、`python -X utf8 -B tests/smoke_tools.py --scratch <临时目录> --report <报告.json>`。学习归档使用 `FORMABOX_VERIFY_STUDY_ZH=0/1` 区分英中测试。Linux Qt 软件渲染；不代表 Windows 安装态或系统隔离已验。
+
 ## 3.0.6 线上安装与升级 · 2026-12-15
 
 Windows 发布构建的 Worker 回归 632 项通过、6 项跳过，CTest 11 项通过。安装态通过运行时验证和 170 项工具实跑，0 失败。HEIC 导出和 ONNX 分轨因缺少可选组件跳过。0.9.0 至 3.0.5 的 13 组升级与回滚均通过。 [Windows 发布验证](https://github.com/astra-xr/Omnora/actions/runs/49329232819) · [校验值及本机记录](maintenance/RELEASE-3.0.6.md)

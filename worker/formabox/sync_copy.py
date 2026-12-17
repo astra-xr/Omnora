@@ -1,13 +1,17 @@
 """Reviewed copy-only directory deltas, never writing to either input tree."""
-import hashlib
 import json
 import os
 from pathlib import Path
 import stat
+import unicodedata
 
-from .core import checked_path, display_path, param, path_is_link, report, safe_name, tool, truth
+from .core import checked_path, display_path, param, report, safe_name, stat_is_link, tool, truth
+
+from .file_snapshot import file_stamp, transfer_stable_file
 
 MAX_ENTRIES = 5000
+MAX_DEPTH = 64
+CHANGED = '扫描或复制过程中有文件变化，请重新生成计划'
 MAX_PLAN_BYTES = 8 * 1024 * 1024
 
 
@@ -25,75 +29,94 @@ def _checked_roots(paths):
 
 
 def _read(ctx, path, output=None):
-    path = checked_path(str(path))
-    if not path.is_file():
-        raise ValueError('计划中的文件已不可用')
-    digest = hashlib.sha256()
-    flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
-    with os.fdopen(os.open(path, flags), 'rb') as original:
-        before = os.fstat(original.fileno())
-        if not stat.S_ISREG(before.st_mode):
-            raise ValueError('不支持特殊文件')
-        while block := original.read(1024**2):
-            ctx.check()
-            digest.update(block)
-            if output is not None:
-                output.write(block)
-        after = os.fstat(original.fileno())
-    # Read every snapshot from a descriptor so Windows cannot mix timestamp precisions.
-    with os.fdopen(os.open(checked_path(str(path)), flags), 'rb') as reopened:
-        current = os.fstat(reopened.fileno())
-    def stamp(info):
-        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-    if not stat.S_ISREG(current.st_mode) or stamp(before) != stamp(after) or stamp(before) != stamp(current):
-        raise ValueError('扫描或复制过程中有文件变化，请重新生成计划')
-    return {'size': after.st_size, 'sha256': digest.hexdigest()}
+    size, digest = transfer_stable_file(
+        ctx, path, CHANGED,
+        sink=output, hash_bytes=True, validate=checked_path,
+    )
+    return {'size': size, 'sha256': digest}
+
+
+def _alias(relative):
+    return unicodedata.normalize('NFC', relative).casefold()
+
+
+def _verify_inventory(ctx, snapshots):
+    for path, (mode, stamp) in snapshots.items():
+        ctx.check()
+        try:
+            info = path.lstat()
+        except OSError:
+            raise ValueError(CHANGED) from None
+        if stat_is_link(info) or (info.st_mode, file_stamp(info)) != (mode, stamp):
+            raise ValueError(CHANGED)
 
 
 def _inventory(ctx, root):
-    def fail(error):
-        raise error
-    entries = {}
-    aliases = set()
-    for folder, dirs, files in os.walk(root, onerror=fail):
+    entries, snapshots, aliases = {}, {}, set()
+
+    def visit(path, parts):
         ctx.check()
-        for name in sorted(dirs + files):
-            path = Path(folder)/name
-            relative = path.relative_to(root).as_posix()
-            for part in path.relative_to(root).parts:
-                if safe_name(part) != part:
-                    raise ValueError('目录中包含不可安全复制的名称')
-            alias = os.path.normcase(relative)
-            if alias in aliases or len(entries) >= MAX_ENTRIES or len(relative) > 1024:
-                raise ValueError('目录条目过多、路径过长或名称冲突')
+        checked_path(str(display_path(path)))
+        info = path.lstat()
+        if stat_is_link(info) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError('目录包含链接、重解析点或特殊文件，不能建立安全的计划')
+        snapshots[path] = (info.st_mode, file_stamp(info))
+        directory = stat.S_ISDIR(info.st_mode)
+        if parts:
+            relative = '/'.join(parts)
+            alias = _alias(relative)
+            if (len(parts) > MAX_DEPTH or len(relative) > 1024 or alias in aliases
+                    or len(entries) >= MAX_ENTRIES):
+                raise ValueError('目录条目过多、层级或路径过长，或名称冲突')
             aliases.add(alias)
-            if path_is_link(path):
-                raise ValueError('目录包含链接或重解析点，不能建立安全的计划')
-            entries[relative] = None if path.is_dir() else _read(ctx, path)
-    return entries
+            entries[relative] = None if directory else _read(ctx, path)
+        if directory:
+            children = []
+            with os.scandir(path) as listing:
+                for item in listing:
+                    ctx.check()
+                    if len(children) >= MAX_ENTRIES:
+                        raise ValueError('目录条目过多')
+                    if item.name.casefold() == '.omnora-commit.json':
+                        continue
+                    safe_name(item.name)
+                    if any(unicodedata.category(c) in ('Cc', 'Cf', 'Cs', 'Zl', 'Zp') for c in item.name):
+                        raise ValueError('目录中包含不可安全复制的名称')
+                    if len(item.name.encode('utf-8')) > 255:
+                        raise ValueError('目录中包含不可安全复制的名称')
+                    children.append(item.name)
+            for name in sorted(children):
+                visit(path / name, (*parts, name))
+
+    visit(root, ())
+    return entries, snapshots
 
 
 def _plan(ctx, roots):
     source, destination = _checked_roots(roots)
-    left, right = (_inventory(ctx, root) for root in (source, destination))
-    right_by_key = {os.path.normcase(name): name for name in right}
+    (left, source_snapshot), (right, target_snapshot) = [
+        _inventory(ctx, root) for root in (source, destination)
+    ]
+    right_by_key = {_alias(name): name for name in right}
     missing, updates, existing, conflicts = [], [], [], []
     for name, metadata in sorted(left.items()):
         if metadata is None:
             continue
         parts = Path(name).parts
         ancestors = [Path(*parts[:i]).as_posix() for i in range(1, len(parts))]
-        if any((key := right_by_key.get(os.path.normcase(parent))) is not None and
+        if any((key := right_by_key.get(_alias(parent))) is not None and
                (right[key] is not None or key != parent) for parent in ancestors):
             conflicts.append(name)
             continue
-        match = right_by_key.get(os.path.normcase(name))
+        match = right_by_key.get(_alias(name))
         if match is None:
             missing.append(name)
         elif match == name and right[match] is not None:
             (existing if right[match] == metadata else updates).append(name)
         else:
             conflicts.append(name)
+    _verify_inventory(ctx, source_snapshot)
+    _verify_inventory(ctx, target_snapshot)
     return {'version': 1, 'mode': 'copy-missing-only', 'roots': [str(display_path(p)) for p in (source, destination)],
             'source': left, 'destination': right, 'copy': missing, 'updates': updates, 'same': existing, 'conflicts': conflicts,
             'destination_only': sorted(right.keys() - left.keys())}

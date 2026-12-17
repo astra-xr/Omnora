@@ -2,6 +2,7 @@
 #include "taskcompletion.h"
 #include "taskresultoutputs.h"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -69,6 +70,51 @@ int main(int argc, char **argv)
     CHECK(items.size() == 2 && items[0].toMap().value("bytes").toInt() == 7 &&
           items[1].toMap().value("folder").toBool() && items[1].toMap().value("bytes").toInt() == -1);
     CHECK(validated.value("message") == QStringLiteral("输出 2 项"));
+    using TaskResultOutputs::checkedPaths;
+    using TaskResultOutputs::Use;
+    const auto reviewed = TaskResultOutputs::review(validated);
+    CHECK(reviewed[0].toMap().value("relativeName") == QStringLiteral("subfolder/结果.txt"));
+    CHECK(reviewed[1].toMap().value("canReuse").toBool());
+    CHECK(checkedPaths(validated, {child, plain}) == (QVariantList{plain, child}));
+    CHECK(checkedPaths(validated, {plain, source}).isEmpty());
+    CHECK(checkedPaths(validated, {plain, plain}).isEmpty());
+    CHECK(checkedPaths(validated, {}).isEmpty());
+    const auto moved = plain + ".moved";
+    CHECK(QFile::rename(plain, moved));
+    CHECK(checkedPaths(validated, {plain, child}).isEmpty() && checkedPaths(validated, {child}).size() == 1);
+    CHECK(!TaskResultOutputs::review(validated)[0].toMap().value("available").toBool());
+    CHECK(QDir().mkdir(plain));
+    CHECK(TaskResultOutputs::review(validated)[0].toMap().value("typeChanged").toBool());
+    CHECK(checkedPaths(validated, {plain}, Use::Open).isEmpty());
+    CHECK(QDir().rmdir(plain));
+#ifndef Q_OS_WIN
+    CHECK(QFile::link(moved, plain));
+    CHECK(checkedPaths(validated, {child, plain}).isEmpty() && checkedPaths(validated, {plain}, Use::Open).isEmpty());
+    CHECK(QFile::remove(plain));
+#endif
+    CHECK(QFile::rename(moved, plain) && checkedPaths(validated, {plain, child}).size() == 2);
+    // Use a dedicated, real result so the receipt tests still see the original metadata.
+    auto singleReply = reply;
+    singleReply["files"] = QJsonArray{scan};
+    const auto original = TaskResultOutputs::validate(root.path(), singleReply);
+    QFile touched(scan);
+    CHECK(touched.open(QIODevice::ReadWrite));
+    const auto previous = QFileInfo(scan).lastModified();
+    CHECK(touched.setFileTime(previous.addSecs(-60), QFileDevice::FileModificationTime));
+    touched.close();
+    const auto changed = TaskResultOutputs::review(original)[0].toMap();
+    CHECK(!changed.value("sizeChanged").toBool() && changed.value("timeChanged").toBool());
+    CHECK(checkedPaths(original, {scan}).isEmpty() && checkedPaths(original, {scan}, Use::Open).size() == 1);
+    auto oldRow = original.value("outputs").toList()[0].toMap();
+    oldRow.remove("modifiedMs");
+    auto legacy = original;
+    legacy.insert("outputs", QVariantList{oldRow});
+    CHECK(checkedPaths(legacy, {scan}).size() == 1);
+    CHECK(touched.open(QIODevice::Append) && touched.write(" ") == 1);
+    touched.close();
+    CHECK(TaskResultOutputs::review(legacy)[0].toMap().value("sizeChanged").toBool());
+    CHECK(checkedPaths(legacy, {scan}).isEmpty());
+
     const QJsonObject scanDetails{{"scan_succeeded", 2}, {"scan_failures", QJsonArray{
         QJsonObject{{"path", source}, {"reason", "fixture"}}}}};
     const QJsonObject imageDetails{{"image_privacy", QJsonObject{{"success", 3}, {"failed", 1}}}};
@@ -105,6 +151,40 @@ int main(int argc, char **argv)
     reply["files"] = QJsonArray{};
     CHECK(error(resolve(request, reply, {}, 0, QProcess::NormalExit, false, recover)) == "invalid_output");
     CHECK(recoveredReads == 2 && QFileInfo::exists(source) && QFileInfo::exists(marker));
+    // A successful JSONL event must describe the whole *same* commit.
+    // A partial reply must not consume the receipt or get promoted by recovery.
+    const QJsonObject committed{{"output", root.path()}, {"output_commit_id", id}};
+    auto returned = [&](const QJsonArray &files, bool timedOut = false) {
+        reply["files"] = files;
+        return resolve(committed, reply, {}, 0, QProcess::NormalExit, timedOut, recover);
+    };
+    auto mismatched = task;
+    mismatched.insert(validated);
+    CommittedOutput::acknowledge(mismatched);
+    CHECK(QFileInfo::exists(marker));
+    CHECK(returned({plain}).value("state") == QStringLiteral("完成"));
+    CHECK(error(returned({plain, child})) == "invalid_output");
+    CHECK(error(returned({privacy})) == "invalid_output");
+    CHECK(error(returned({plain, plain})) == "invalid_output");
+    CHECK(error(returned({marker})) == "invalid_output");
+    auto pair = receipt;
+    QJsonArray entries = pair.value("outputs").toArray();
+    entries.append(QJsonObject{{"path", QFileInfo(privacy).fileName()}, {"folder", false}, {"bytes", 2}});
+    pair["outputs"] = entries;
+    CHECK(QFile::remove(marker) && writeBytes(marker, QJsonDocument(pair).toJson()));
+    CHECK(error(returned({plain})) == "invalid_output");
+    CHECK(error(returned({privacy, plain})) == "invalid_output");
+    CHECK(returned({plain, privacy}).value("state") == QStringLiteral("完成"));
+    CHECK(returned({plain, privacy}, true).value("state") == QStringLiteral("完成"));
+    CHECK(error(returned({plain}, true)) == "cancel_timeout");
+    CHECK(recoveredReads == 2 && QFileInfo::exists(marker));
+    CHECK(QFile::remove(privacy));
+    CHECK(error(returned({plain})) == "invalid_output" && !CommittedOutput::read(task));
+    CHECK(QFile::remove(marker));
+    CHECK(error(returned({plain})) == "invalid_output");
+    // Unjournalled requests (password, folder batch, legacy) still use path checks.
+    reply["files"] = QJsonArray{plain};
+    CHECK(resolve(request, reply, {}, 0, QProcess::NormalExit, false, recover).value("state") == QStringLiteral("完成"));
     // Cross-check the old ordering independently of filesystem fixtures.
     int cases = 0;
     for (const auto *event : {"", "result", "error", "cancelled", "approval_required", "other"})

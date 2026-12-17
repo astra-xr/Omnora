@@ -6,7 +6,9 @@ import QtQuick.Shapes
 import QtCore
 import "ToolSearch.js" as ToolSearch
 import "ToolNavigation.js" as ToolNavigation
+import "ToolHelpData.js" as HelpData
 import "AllToolsState.js" as AllToolsState
+import "WorkspaceIntakeBatch.js" as IntakeBatch
 import "visual" as Visual
 
 ApplicationWindow {
@@ -42,17 +44,22 @@ ApplicationWindow {
     property var parameterDrafts: ({})
     property string workspaceMarkdownDraft: ""
     property string workspaceJobId: ""
+    // Source context for one explicit trip from the task result dialog.
+    // This is not a persistent session or a new task/input selection.
+    property double documentRouteSerial: 0
+    property var resultDocumentOrigin: null
     readonly property var workspaceTask: {
         const list = backend.jobs
         const index = workspaceJobId ? list.findIndex(row => row.taskId === workspaceJobId) : -1
         return index >= 0 ? {task: list[index], index: index} : null
     }
-    readonly property var workspaceInputMetadata: fileWorkspaceVisible ? inputs.map(path => backend.inputMetadata(path)) : []
+    // One metadata snapshot per selection, also shared by Ctrl+K presets on other pages.
+    readonly property var workspaceSelection: AllToolsState.inputProfile(inputs, path => backend.inputMetadata(path))
     readonly property var workspaceCompatibility: {
         if (!fileWorkspaceVisible) return ({})
         const result = {}
         for (const tool of backend.tools)
-            result[tool.id] = AllToolsState.compatibility(tool, workspaceInputMetadata)
+            result[tool.id] = AllToolsState.compatibility(tool, workspaceSelection)
         return result
     }
     readonly property var currentCompatibility: selected && workspaceCompatibility[selected.id] || null
@@ -94,6 +101,7 @@ ApplicationWindow {
         {id: "recent", label: "最近使用的工具", category: "操作", glyph: "clock", kind: "navigation"},
         {id: "presets", label: "常用预设", category: "操作", glyph: "star", kind: "navigation"},
         {id: "extensions", label: "本地插件", category: "操作", glyph: "grid", kind: "navigation"},
+        {id: "helpCenter", label: "离线帮助中心", category: "操作", glyph: "help", kind: "navigation"},
         {id: "settings", label: "设置", category: "操作", glyph: "settings", kind: "navigation"}
     ], backend.tools.map(tool => ({
         id: tool.id, label: tool.label, category: tool.category, glyph: iconFor(tool.id), kind: "tool", tool
@@ -103,11 +111,37 @@ ApplicationWindow {
                                             ToolNavigation.toolOperation(selected.id, params) === "studio"
     property var selected: null
     property var inputs: Array.from(launchFiles)
+    // The current input list remains the sole source for processing. The
+    // original list is only kept in this temporary, project-scoped UI state.
+    property var intakeBatch: null
+    property var intakeReview: null
+    property double intakeEpoch: 0
+    readonly property string intakeProject: backend.activeProject
+    readonly property string intakeRevision: String(intakeEpoch) + ":" +
+        String(workspaceCanvasLoader.item?.inputFilterRevision ?? 0)
+    onInputsChanged: ++intakeEpoch
+    onCategoryChanged: ++intakeEpoch
+    onSelectedChanged: ++intakeEpoch
+    onIntakeProjectChanged: {
+        ++intakeEpoch
+        if (resultDocumentOrigin && resultDocumentOrigin.project !== intakeProject) {
+            const origin = resultDocumentOrigin
+            resultDocumentOrigin = null
+            root.releaseDocumentOrigin(origin)
+        }
+        if (intakeBatch && intakeBatch.project !== intakeProject) {
+            // Never carry the prior project's temporary inputs or original
+            // backup through a project change. The normal chooser will
+            // provide the replacement selection independently.
+            intakeBatch = null
+            inputs = []
+        }
+    }
     property var params: ({})
     property var steps: []
     property string workflowNotice: ""
     readonly property var workbenchImages: ToolNavigation.imageSuffixes()
-    readonly property var suggestions: recommendationsFor(inputs)
+    readonly property var suggestions: recommendationsFor()
     readonly property var builtInPresets: [
         {name: "报名照压到 100 KB", tool: "image.compress", suffixes: workbenchImages,
          params: {format: "jpg", target_kib: "97"}, builtIn: true},
@@ -120,7 +154,7 @@ ApplicationWindow {
         ]}
     ]
     readonly property var presetCatalog: builtInPresets.concat(Array.from(backend.presets))
-    readonly property var matchingPresets: presetsFor(inputs)
+    readonly property var matchingPresets: matchingInputPresets()
     readonly property bool canSavePreset: selected !== null && !selected.params.some(p => p.kind === "password")
     readonly property var editableParameters: selected ? selected.params.filter(parameter => {
         if (parameter.kind === "internal")
@@ -141,15 +175,8 @@ ApplicationWindow {
     readonly property bool canAddStep: selected !== null && !previewTools.includes(selected.id) && steps.length < 32
                                        && !selected.params.some(p => p.kind === "password")
     readonly property var workflowTools: steps.map(step => backend.tools.find(tool => tool.id === step.tool))
-    readonly property var workflowMissing: workflowTools.reduce((missing, tool) => {
-        for (let engine of (tool ? tool.missing_engines || [] : [])) {
-            if (!missing.includes(engine))
-                missing.push(engine)
-        }
-        return missing
-    }, [])
-    readonly property bool workflowReady: workflowTools.length > 0 && workflowTools.every(tool => !!tool)
-                                          && workflowMissing.length === 0 && countFits(workflowTools[0])
+    readonly property var workflowAdmission: AllToolsState.sequenceCompatibility(workflowTools, workspaceSelection)
+    readonly property bool workflowReady: workflowAdmission.state !== "conflict"
     color: canvas
     background: Visual.ProductionVisuals {
         id: productionVisuals
@@ -195,9 +222,12 @@ ApplicationWindow {
     Settings { category: "Output"; property alias directory: root.preferredOutput }
     Binding { target: Theme; property: "reduceMotion"; value: root.motionMode === "reduce" || (root.motionMode === "system" && systemReducesMotion) }
     Binding { target: Theme; property: "hoverLight"; value: root.hoverLight }
-    Binding { target: Theme; property: "wallpaperActive"; value: !!productionVisuals.wallpaperSource }
+    Binding { target: Theme; property: "wallpaperActive"; value: productionVisuals.wallpaperActive }
     onDarkChanged: Theme.dark = dark
-    onPageChanged: if (page !== "tool" && selected) saveToolDraft()
+    onPageChanged: {
+        ++intakeEpoch
+        if (page !== "tool" && selected) saveToolDraft()
+    }
     Component.onCompleted: Theme.dark = dark
 
     function sectionFor(tool) {
@@ -265,6 +295,7 @@ ApplicationWindow {
         if (!spec)
             return
         if (spec.route === "image") openImageWorkbench()
+        else if (spec.route === "viewer") documentViewer.show(inputs)
         else if (spec.route === "reader") openPdfReader()
         else if (spec.route === "pages") openWorkbench()
         else if (spec.route === "projects") projectWorkbench.show(inputs)
@@ -283,6 +314,7 @@ ApplicationWindow {
         else if (entry.id === "recent") showCategory("最近使用")
         else if (entry.id === "presets") presetManager.open()
         else if (entry.id === "extensions") extensionManager.show(inputs, output.text)
+        else if (entry.id === "helpCenter") showHelpCenter("")
         else showSettings("general")
     }
 
@@ -290,6 +322,7 @@ ApplicationWindow {
         search.clear()
         page = "tasks"
         historyScope = "all"
+        historyList.clearFilters()
         taskCenterExpanded = true
     }
 
@@ -297,6 +330,34 @@ ApplicationWindow {
         const tool = backend.tools.find(entry => entry.id === id)
         if (tool)
             chooseTool(tool)
+    }
+
+    function showHelpCenter(query = "") {
+        helpCenterLoader.active = true
+        helpCenterLoader.item?.show(query)
+    }
+
+    function openHelpTool(id) {
+        const tool = backend.tools.find(entry => entry.id === id)
+        if (!tool)
+            return
+        // An explicit Help Center jump opens the editor, but must not feed it
+        // unrelated files from the current workbench or start a job.
+        const route = ToolNavigation.toolEntry(tool)
+        if (route === "imagePrivacy") imagePrivacy.show([], output.text)
+        else if (route === "pages") pdfWorkbench.open()
+        else chooseTool(tool)
+    }
+
+    function shortcutFromMainWindow() {
+        // Do not intercept shortcut input in a modal editor or native picker.
+        let item = root.activeFocusItem
+        while (item) {
+            if (item === Overlay.overlay) return false
+            item = item.parent
+        }
+        return !helpCenterLoader.item?.visible && !commandPalette.visible && !inputBatchReview.visible &&
+            !workspaceCanvasLoader.item?.inputOrderVisible && !toolInputGuide.popupVisible
     }
 
     function workspacesFor(section) {
@@ -342,21 +403,94 @@ ApplicationWindow {
 
     function addUrls(urls) {
         const paths = inputs.slice()
-        const known = new Set(paths)
+        // QV4's Set membership gets expensive on large string selections.
+        // Keep exact, case-sensitive path identity and original order.
+        const known = Object.create(null)
+        for (const path of paths) known[path] = true
         let accepted = false
         for (let url of urls) {
             const path = backend.localPath(url)
             if (!path)
                 continue
             accepted = true
-            if (!known.has(path)) {
-                known.add(path)
+            if (!known[path]) {
+                known[path] = true
                 paths.push(path)
             }
         }
         if (paths.length !== inputs.length)
             inputs = paths
         return accepted
+    }
+
+    function replaceWorkspaceInputs(paths) {
+        // User initiated an unrelated whole-list handoff. It is not an
+        // addition to the batch currently being processed.
+        ++intakeEpoch
+        intakeBatch = null
+        inputs = Array.from(paths)
+    }
+
+    function beginInputBatchReview() {
+        const canvas = workspaceCanvasLoader.item
+        if (intakeBatch || !canvas || !fileWorkspaceVisible || inputBatchReview.visible)
+            return false
+        // Values crossing the Qt/C++ bridge may be sequence wrappers;
+        // snapshot into plain arrays for the exact membership checks.
+        const proposal = IntakeBatch.prepareActivation(Array.from(inputs), Array.from(workspaceSelection.displayRows),
+                                                      canvas.currentFilteredSourceIndices())
+        if (!proposal)
+            return false
+        intakeReview = {mode: "start", proposal, token: intakeRevision, project: intakeProject}
+        inputBatchReview.show(Object.assign({}, proposal.summary, {
+            revision: intakeReview.token, toolTitle: page === "tool" ? selected?.label || "" : ""
+        }))
+        return true
+    }
+
+    function beginInputBatchExit(kind) {
+        if (!intakeBatch || intakeBatch.project !== intakeProject || inputBatchReview.visible)
+            return false
+        const proposal = IntakeBatch.prepareExit(kind, intakeBatch.original, Array.from(inputs))
+        if (!proposal)
+            return false
+        intakeReview = {mode: kind, proposal, token: intakeRevision, project: intakeProject}
+        inputBatchReview.show(Object.assign({}, proposal.summary, {revision: intakeReview.token}))
+        return true
+    }
+
+    function applyReviewedInputBatch(revision) {
+        const pendingReview = intakeReview
+        intakeReview = null
+        if (!pendingReview || revision !== pendingReview.token ||
+            revision !== intakeRevision || pendingReview.project !== intakeProject) {
+            workflowNotice = qsTr("文件、筛选或项目已有变化，未切换输入。")
+            return false
+        }
+        const proposal = pendingReview.proposal
+        if (pendingReview.mode === "start") {
+            const canvas = workspaceCanvasLoader.item
+            if (intakeBatch || !canvas || !fileWorkspaceVisible ||
+                !IntakeBatch.matchesActivation(proposal, Array.from(inputs), canvas.currentFilteredSourceIndices()))
+                return false
+            intakeBatch = {project: intakeProject, original: proposal.original.slice()}
+            inputs = proposal.paths.slice()
+            canvas.clearInputFilters()
+            jobPreflightFingerprint = ""
+            workflowNotice = qsTr("已切换到临时批次，未开始处理。请重新核对工具和参数。")
+            return true
+        }
+        if (!intakeBatch || intakeBatch.project !== intakeProject ||
+            !IntakeBatch.matchesExit(proposal, intakeBatch.original, Array.from(inputs)))
+            return false
+        intakeBatch = null
+        inputs = proposal.paths.slice()
+        workspaceCanvasLoader.item?.clearInputFilters()
+        jobPreflightFingerprint = ""
+        workflowNotice = pendingReview.mode === "keep"
+            ? qsTr("已把当前临时批次留作普通队列，未开始处理。")
+            : qsTr("已恢复原队列，并保留临时批次中后来加入且未移除的输入。未开始处理。")
+        return true
     }
 
     function pasteClipboardInput() {
@@ -383,9 +517,68 @@ ApplicationWindow {
     }
 
     function previewInput(path) {
+        if (typeof path !== "string" || !Array.from(inputs).includes(path))
+            return false
+        const fileName = (Qt.platform.os === "windows" ? path.replace(/\\/g, "/") : path).split("/").pop()
+        if (backend.isDocumentFormat(fileName)) {
+            if (pdfReader.visible || !documentViewer.openFromSurface([path], "workspace:" + (++documentRouteSerial))) {
+                workflowNotice = qsTr("请先结束当前的查看器会话，再打开此文件。")
+                return false
+            }
+            return true
+        }
         const spec = backend.tools.find(tool => tool.id === "file.inspect_asset")
-        if (spec && !backend.inspecting)
-            studioPreview.show(spec, [path], {}, output.text)
+        if (!spec || backend.inspecting)
+            return false
+        studioPreview.show(spec, [path], {}, output.text)
+        return true
+    }
+
+    function readTaskDocuments(paths, taskId, directory) {
+        const route = "result:" + (++documentRouteSerial)
+        if (!pdfReader.visible && documentViewer.openFromSurface(paths, route)) {
+            resultDocumentOrigin = {route, taskId, directory, project: intakeProject}
+            return true
+        }
+        if (taskResults.resumeDocuments(taskId, directory))
+            taskResults.notice = qsTr("请先结束当前的查看器会话，再阅读这些结果。")
+        return false
+    }
+
+    function readTaskPair(paths, oldId, newId, relative) {
+        const route = "pair:" + (++documentRouteSerial)
+        if (!taskResults.visible || pdfReader.visible || !documentViewer.openFromSurface(paths, route)) {
+            taskResults.resumePairedDocuments(oldId, newId, relative, true)
+            return false
+        }
+        resultDocumentOrigin = {route, kind: "pair", oldId, newId, relative, project: intakeProject,
+            taskId: taskResults.taskId, directory: taskResults.directory}
+        return true
+    }
+
+    function releaseDocumentOrigin(origin) {
+        if (origin.kind === "pair")
+            taskResults.releasePairedDocuments(origin.oldId, origin.newId, origin.relative)
+        else
+            taskResults.releaseDocuments(origin.taskId, origin.directory)
+    }
+
+    function finishDocumentRoute(route) {
+        const origin = resultDocumentOrigin
+        if (!origin || route !== origin.route)
+            return
+        resultDocumentOrigin = null
+        if (origin.project !== intakeProject) {
+            releaseDocumentOrigin(origin)
+            return
+        }
+        if (origin.kind === "pair") {
+            if (taskResults.taskId !== origin.taskId || taskResults.directory !== origin.directory ||
+                !taskResults.resumePairedDocuments(origin.oldId, origin.newId, origin.relative))
+                releaseDocumentOrigin(origin)
+        } else {
+            taskResults.resumeDocuments(origin.taskId, origin.directory)
+        }
     }
 
     property var jobPreflightResult: null
@@ -478,21 +671,19 @@ ApplicationWindow {
     }
 
     function compatibilityMessage(result) {
-        if (!result) return ""
-        if (result.state === "conflict") {
-            if (result.reason === "missing-engines")
-                return "缺少引擎：" + (result.missingEngines || []).join("、")
-            if (result.reason === "count") return "当前输入数量不适用于此工具，已保留全部文件"
-            if (result.indices && result.indices.length)
-                return "第 " + result.indices.map(i => i + 1).join("、") + " 项输入不兼容，已保留全部文件"
-            return "当前输入与工具不兼容，已保留全部文件"
-        }
-        return result.state === "unknown" && inputs.length ? "此工具未声明完整格式规则，实际以处理引擎校验为准。" : ""
+        return result?.state === "unknown" && inputs.length
+             ? "格式或依赖暂无法确认，实际以处理引擎校验为准。" : AllToolsState.conflictMessage(result)
     }
 
     function recommendationsFor(paths) {
-        return paths.length ? ToolNavigation.recommendations(
-            Array.from(backend.inputSuffixes(paths)), paths.length, backend.tools) : []
+        const profile = paths ? AllToolsState.inputProfile(paths, path => backend.inputMetadata(path)) : workspaceSelection
+        if (!profile.length || profile.unchecked.length) return []
+        const suffixes = profile.recommendationSuffixes
+        // No suffix is not evidence of a folder. A curated suggestion must
+        // not contradict a known path kind or a registered format constraint.
+        if (profile.length === 1 && profile.files.length && !suffixes[0]) return []
+        return ToolNavigation.recommendations(suffixes, profile.length, backend.tools)
+            .filter(tool => AllToolsState.compatibility(tool, profile).state !== "conflict")
     }
 
     function openWorkbench() {
@@ -511,7 +702,7 @@ ApplicationWindow {
     function openToolWorkspace(kind) {
         const spec = ToolNavigation.workspace(kind)
         if (spec && spec.tools)
-            toolWorkspace.show(spec.label, spec.tools, inputs)
+            toolWorkspace.show(spec.label, spec.tools, inputs, spec.id)
     }
 
     function openImageWorkbench() {
@@ -549,27 +740,14 @@ ApplicationWindow {
         return ids.map(id => backend.tools.find(tool => tool.id === id))
     }
 
-    function presetMissing(tools) {
-        const missing = []
-        for (const tool of tools)
-            for (const engine of (tool ? tool.missing_engines || [] : []))
-                if (!missing.includes(engine))
-                    missing.push(engine)
-        return missing
+    function presetFits(preset, tools) {
+        return AllToolsState.sequenceCompatibility(tools, workspaceSelection, preset).state !== "conflict"
     }
 
-    function presetFits(preset, tools, paths, suffixes) {
-        const expected = Array.from(preset.suffixes || [])
-        const first = tools[0]
-        return !!first && tools.every(tool => !!tool) && paths.length >= first.minimum &&
-               (!first.maximum || paths.length <= first.maximum) &&
-               (!expected.length || suffixes.every(suffix => expected.includes(suffix)))
-    }
-
-    function presetsFor(paths) {
-        const suffixes = Array.from(backend.inputSuffixes(paths))
-        return presetCatalog.filter(preset => preset.suffixes.length > 0 &&
-            presetFits(preset, presetTools(preset), paths, suffixes))
+    function matchingInputPresets() {
+        if (!workspaceSelection.length || workspaceSelection.unknown.length) return []
+        return presetCatalog.filter(preset => (preset.suffixes || []).length > 0 &&
+            presetFits(preset, presetTools(preset)))
     }
 
     function presetIdentity(preset) {
@@ -600,8 +778,8 @@ ApplicationWindow {
         workflowNotice = ""
         presetManager.notice = ""
         const tools = presetTools(preset)
-        if (!presetFits(preset, tools, inputs, Array.from(backend.inputSuffixes(inputs)))) {
-            presetFailure("当前输入与预设不匹配")
+        if (!presetFits(preset, tools)) {
+            presetFailure(AllToolsState.conflictMessage(AllToolsState.sequenceCompatibility(tools, workspaceSelection, preset)))
             return
         }
         const preflight = inspectSubmission(tools.map(tool => tool.id))
@@ -681,13 +859,19 @@ ApplicationWindow {
     }
 
     function useWorkspaceOutputs(index, paths) {
+        const job = backend.jobs[index]
+        if (!job || !job.directory) {
+            workflowNotice = "来源任务已不可用，保留当前输入"
+            return
+        }
         const valid = Array.from(backend.useResults(index, paths))
-        if (!valid.length) {
-            workflowNotice = "这批结果已不存在或不可用"
+        if (!valid.length || valid.length !== paths.length || valid.length !== job.outputs?.length) {
+            taskResults.showJob(index, job.directory)
+            taskResults.notice = "有结果不可用或已变化，当前输入未替换。请检查后勾选要继续处理的项目。"
             return
         }
         closeTool()
-        inputs = valid
+        replaceWorkspaceInputs(valid)
         workflowNotice = "已把 " + valid.length + " 项结果设为下一步输入"
     }
 
@@ -766,6 +950,27 @@ ApplicationWindow {
         outputDirectory: output.text
         onOutputDirectorySelected: directory => output.text = directory
     }
+    DocumentViewer {
+        id: documentViewer
+        controller: backend
+        service: backend.documentViewer
+        onPdfRequested: path => {
+            pdfReader.open()
+            pdfReader.openDocument(path)
+        }
+        onSurfaceFinished: route => root.finishDocumentRoute(route)
+    }
+    Connections {
+        target: pdfReader
+        function onClosed() {
+            const route = documentViewer.surfaceRoute
+            if (!route) return
+            Qt.callLater(() => {
+                if (!pdfReader.visible && documentViewer.suspended && documentViewer.surfaceRoute === route)
+                    documentViewer.show([])
+            })
+        }
+    }
     PdfReader {
         id: pdfReader
         objectName: "pdfReader"
@@ -796,10 +1001,27 @@ ApplicationWindow {
             pdfReader.openDocumentAt(path, page)
         }
     }
+    InputAssistance {
+        id: toolInputGuide
+        service: backend.inputAssist
+        tool: toolWorkspace.visible ? toolWorkspace.selected : root.selected
+        paths: toolWorkspace.visible ? toolWorkspace.paths : root.inputs
+        parameters: toolWorkspace.visible ? toolWorkspace.parameters : root.params
+        active: toolWorkspace.visible || root.inspectorVisible
+        admissible: toolWorkspace.visible ? toolWorkspace.admissible :
+            root.selectedReady && root.inputCountValid && !root.incompatibleSelection
+        scope: JSON.stringify([backend.activeProject, toolWorkspace.visible ? toolWorkspace.workspaceId :
+                               root.page + ":" + root.category, toolWorkspace.visible])
+        onParameterAccepted: (key, value) => {
+            if (toolWorkspace.visible) toolWorkspace.setParameter(key, value)
+            else root.setParam(key, value)
+        }
+    }
     ToolWorkspace {
         id: toolWorkspace
         objectName: "toolWorkspace"
         controller: backend
+        inputAssistance: toolInputGuide
         outputDirectory: output.text
         onOutputDirectorySelected: directory => output.text = directory
         onOperationRequested: (spec, paths, parameters) => {
@@ -820,7 +1042,7 @@ ApplicationWindow {
         objectName: "projectWorkbench"
         controller: backend
         libraryView: localLibrary
-        onInputsActivated: paths => root.inputs = paths
+        onInputsActivated: paths => root.replaceWorkspaceInputs(paths)
         onPdfPageRequested: (path, page) => {
             pdfReader.open()
             pdfReader.openDocumentAt(path, page)
@@ -838,6 +1060,7 @@ ApplicationWindow {
         id: localLibrary
         objectName: "libraryWorkbench"
         controller: backend
+        archiveDestination: output.text
         onInputsChosen: paths => { projectWorkbench.close(); projectWorkbench.inputsActivated(paths) }
         onWorkflowRequested: (scope, workflowFile) => libraryFlowPreview.showLibraryPlan(scope, workflowFile, output.text)
         onPreviewRequested: path => projectWorkbench.previewRequested(path)
@@ -853,7 +1076,10 @@ ApplicationWindow {
         objectName: "taskResults"
         controller: backend
         outputPath: output.text
-        onResultFilesChosen: function(paths) { root.inputs = paths; root.showCategory("常用") }
+        documentPreviewAvailable: documentViewer.canOpenFromSurface && !pdfReader.visible
+        onDocumentsRequested: (paths, taskId, directory) => root.readTaskDocuments(paths, taskId, directory)
+        onPairedDocumentsRequested: (paths, oldId, newId, relative) => root.readTaskPair(paths, oldId, newId, relative)
+        onResultFilesChosen: function(paths) { root.replaceWorkspaceInputs(paths); root.showCategory("常用") }
         onLibraryRequested: (taskId, paths) => localLibrary.showTaskResults(taskId, paths)
         onScanSearchRequested: path => studioPreview.show({id: "file.index_search", label: "搜索扫描资料"},
             [path], {query: "", scope: "content", suffix: "pdf", limit: 100}, output.text)
@@ -869,9 +1095,28 @@ ApplicationWindow {
         controller: backend
         onSubmitted: root.showTasks()
     }
-    TaskHistory { id: taskHistory; objectName: "taskHistory"; controller: backend }
+    TaskDraftDialog {
+        id: taskDraft
+        objectName: "taskDraftDialog"
+        controller: backend
+        workspaceInputs: root.inputs
+        onDraftChosen: (tool, paths, values) => {
+            root.chooseTool(tool)
+            root.replaceWorkspaceInputs(paths)
+            root.params = values
+            root.workspaceJobId = ""
+            root.jobPreflightFingerprint = ""
+            root.workflowNotice = "已取回参数，尚未执行。请核对输入和输出目录。"
+        }
+    }
+    TaskHistory {
+        id: taskHistory; objectName: "taskHistory"; controller: backend
+        onApplicationLogSaved: root.workflowNotice = "脱敏应用日志已保存到所选位置"
+    }
     SurfaceDialog {
         id: presetManager
+        helpProvider: backend
+        helpId: "page.presets"
         visualUi: root.visualUi
         objectName: "presetManager"
         title: "常用预设"
@@ -905,6 +1150,7 @@ ApplicationWindow {
                 delegate: RowLayout {
                     required property var modelData
                     readonly property var tools: root.presetTools(modelData)
+                    readonly property var admission: AllToolsState.sequenceCompatibility(tools, root.workspaceSelection, modelData)
                     width: ListView.view.width
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -917,16 +1163,22 @@ ApplicationWindow {
                             font.pixelSize: 11
                             elide: Text.ElideRight
                         }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: admission.state === "conflict"
+                            text: AllToolsState.conflictMessage(admission)
+                            textFormat: Text.PlainText; wrapMode: Text.Wrap
+                            color: Theme.muted; font.pixelSize: 11
+                        }
                     }
                     GlowButton {
                         text: "运行"
-                        enabled: root.presetFits(modelData, tools, root.inputs,
-                                                Array.from(backend.inputSuffixes(root.inputs))) && output.text.trim() !== ""
+                        enabled: admission.state !== "conflict" && output.text.trim() !== ""
                         onClicked: root.runPreset(modelData)
                     }
                     GlowButton {
                         text: "配置引擎"
-                        visible: !backend.hasBundledEngines && root.presetMissing(tools).length > 0
+                        visible: !backend.hasBundledEngines && admission.reason === "missing-engines"
                         onClicked: { presetManager.close(); root.showMissingEngines() }
                     }
                     GlowButton {
@@ -987,6 +1239,7 @@ ApplicationWindow {
     }
     AppearanceSettings {
         id: appearanceSettings
+        updateService: appUpdater
         parent: settingsHost
         anchors.fill: parent
         controller: backend
@@ -1002,9 +1255,25 @@ ApplicationWindow {
         onOpenEngines: root.showMissingEngines()
         onManagePlugins: extensionManager.show(root.inputs, output.text)
         onClearHistory: clearHistoryPrompt.open()
+        onOpenHelpCenter: root.showHelpCenter("")
+    }
+    Loader {
+        id: helpCenterLoader
+        active: false
+        sourceComponent: HelpCenter {
+            controller: backend
+            onToolRequested: id => root.openHelpTool(id)
+        }
+    }
+    InputBatchReview {
+        id: inputBatchReview
+        revision: root.intakeRevision
+        onConfirmed: stamp => root.applyReviewedInputBatch(stamp)
+        onCancelled: root.intakeReview = null
     }
     CommandPalette {
         id: commandPalette
+        helpProvider: backend
         objectName: "commandPalette"
         visualUi: root.visualUi
         entries: query.trim() ? root.commands : root.commandSuggestions()
@@ -1017,8 +1286,14 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+K"
-        enabled: !commandPalette.visible
+        enabled: !commandPalette.visible && !documentViewer.visible && !helpCenterLoader.item?.visible &&
+                 !inputBatchReview.visible && !workspaceCanvasLoader.item?.inputOrderVisible && !toolInputGuide.popupVisible
         onActivated: commandPalette.show(search.text)
+    }
+    Shortcut {
+        sequence: "F1"
+        enabled: root.shortcutFromMainWindow()
+        onActivated: root.showHelpCenter(root.page === "tool" && root.selected ? root.selected.id : "")
     }
     SurfaceDialog {
         id: clearHistoryPrompt
@@ -1027,7 +1302,7 @@ ApplicationWindow {
         width: Math.min(360, parent.width - 32)
         anchors.centerIn: Overlay.overlay
         modal: true
-        contentItem: Label { text: "清除任务记录后，源文件和导出的结果仍会保留。"; wrapMode: Text.Wrap }
+        contentItem: Label { text: "将清除全部任务记录，不仅是当前筛选结果。源文件和导出的结果仍会保留。"; wrapMode: Text.Wrap }
         footer: RowLayout {
             Item { Layout.fillWidth: true }
             GlowButton { text: "取消"; quiet: true; onClicked: clearHistoryPrompt.close() }
@@ -1112,9 +1387,10 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 Layout.minimumWidth: brand.implicitWidth + 20
                 enabled: !projectWorkbench.visible && !localLibrary.visible && !toolWorkspace.visible && !imageWorkbench.visible &&
-                         !pdfReader.visible && !pdfWorkbench.visible && !presetManager.visible && !renamePreview.visible &&
+                         !documentViewer.visible && !pdfReader.visible && !pdfWorkbench.visible && !presetManager.visible && !renamePreview.visible &&
                          !studioPreview.visible && !favorites.visible && !taskResults.visible && !taskHistory.visible &&
                          !commandPalette.visible && !clearHistoryPrompt.visible && !flowEditor.visible &&
+                         !toolInputGuide.popupVisible &&
                          !extensionManager.visible && !imagePrivacy.visible &&
                          !(engineSettings.item && engineSettings.item.visible)
                 RowLayout {
@@ -1192,6 +1468,32 @@ ApplicationWindow {
                             text: modelData.label
                             onTriggered: root.openWorkspace(modelData.id)
                         }
+                    }
+                }
+            }
+            GlowButton {
+                objectName: "workspaceInputBatchActions"
+                visible: !!root.intakeBatch
+                text: root.width < 850 ? qsTr("本批 %1").arg(root.inputs.length)
+                                      : qsTr("临时批次 · %1 项").arg(root.inputs.length)
+                glyph: "folder"; compact: true; quiet: true
+                Accessible.name: qsTr("当前实际输入 %1 项，返回原队列").arg(root.inputs.length)
+                ToolTip.text: qsTr("点击管理临时批次。换项目或替换整组输入会结束本次批次")
+                ToolTip.visible: hovered
+                onClicked: inputBatchMenu.open()
+                SurfaceMenu {
+                    id: inputBatchMenu
+                    objectName: "workspaceInputBatchMenu"
+                    y: parent.height + 3
+                    MenuItem {
+                        objectName: "workspaceReviewRestoreBatch"
+                        text: qsTr("返回原队列…")
+                        onTriggered: root.beginInputBatchExit("restore")
+                    }
+                    MenuItem {
+                        objectName: "workspaceReviewKeepBatch"
+                        text: qsTr("留用当前队列…")
+                        onTriggered: root.beginInputBatchExit("keep")
                     }
                 }
             }
@@ -1347,6 +1649,11 @@ ApplicationWindow {
                     }
                 }
                 Item { Layout.fillHeight: true }
+                Navigator {
+                    objectName: "openHelpCenter"
+                    grouped: false; label: "帮助中心"; glyph: "help"
+                    onClicked: root.showHelpCenter("")
+                }
                 Navigator { grouped: false; label: "设置"; glyph: "settings"; selected: root.page === "settings"; onClicked: root.showSettings("general") }
             }
         }
@@ -1368,9 +1675,10 @@ ApplicationWindow {
                     x: Math.max(0, (catalog.availableWidth - width) / 2)
                     spacing: 12
                     Item { Layout.preferredHeight: root.page === "home" ? 19 : 11 }
-                    Label {
+                    PageGuideTitle {
+                        Layout.fillWidth: true
                         visible: root.page === "home"
-                        text: "工作台"; color: Theme.ink; font.pixelSize: 29; font.weight: Font.DemiBold
+                        title: qsTr("工作台"); titleSize: 29; guideId: "page.home"
                     }
                     ShellSearch {
                         visible: root.page === "home"
@@ -1429,8 +1737,8 @@ ApplicationWindow {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: "这组文件没有可直接推荐的操作" + root.unsupportedFormats()
-                                  + "。可按分类选择适用的工具。"
+                            text: visible ? "这组文件没有可直接推荐的操作" + root.unsupportedFormats()
+                                  + "。可按分类选择适用的工具。" : ""
                             visible: root.suggestions.length === 0
                             wrapMode: Text.WordWrap
                             color: Theme.secondary
@@ -1499,7 +1807,9 @@ ApplicationWindow {
                         columnSpacing: 6
                         rowSpacing: 3
                         Repeater {
-                            model: root.visibleTools
+                            // Do not build a second, invisible grid of every tool
+                            // when the file workspace or another page is active.
+                            model: root.page === "home" && root.category === "常用" ? root.visibleTools : []
                             delegate: Item {
                                 required property var modelData
                                 Layout.fillWidth: true
@@ -1573,7 +1883,11 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.leftMargin: 16; Layout.rightMargin: 12; Layout.topMargin: 12
-                    Label { text: "文件工作台"; color: Theme.ink; font.pixelSize: 24; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                    PageGuideTitle {
+                        Layout.fillWidth: true
+                        title: qsTr("文件工作台"); titleSize: 24
+                        guideId: root.category === "收藏" ? "page.favorites" : "page.catalog"
+                    }
                     GlowButton {
                         visible: !root.inspectorVisible
                         text: "工具面板"; glyph: "panels"; compact: true
@@ -1612,12 +1926,23 @@ ApplicationWindow {
                     }
                 }
                 Loader {
+                    id: workspaceCanvasLoader
                     Layout.fillWidth: true; Layout.fillHeight: true
                     active: root.fileWorkspaceVisible
                     sourceComponent: AllToolsCanvas {
                         visualUi: root.visualUi
                         controller: backend
                         files: root.inputs
+                        inputProfile: root.workspaceSelection
+                        intakeBatchActive: !!root.intakeBatch
+                        onIntakeBatchRequested: root.beginInputBatchReview()
+                        inputContext: root.intakeEpoch
+                        onOrderRequested: paths => {
+                            root.inputs = paths
+                            root.jobPreflightFingerprint = ""
+                        }
+                        conflictRows: root.page === "tool" && root.incompatibleSelection
+                                      ? root.currentCompatibility.indices : []
                         recommendations: root.category === "全部工具" || ["收藏", "最近使用"].includes(root.category)
                                          ? root.suggestions : root.suggestions.filter(tool => root.sectionFor(tool) === root.category)
                         favoriteTools: root.featuredTools
@@ -1659,7 +1984,10 @@ ApplicationWindow {
                     x: (automationPage.availableWidth - width) / 2
                     spacing: 12
                     Item { Layout.preferredHeight: 14 }
-                    Label { text: "自动化"; font.pixelSize: 27; font.weight: Font.DemiBold }
+                    PageGuideTitle {
+                        Layout.fillWidth: true
+                        title: qsTr("自动化"); titleSize: 27; guideId: "page.automation"
+                    }
                     Flow {
                         Layout.fillWidth: true
                         spacing: 7
@@ -1708,12 +2036,20 @@ ApplicationWindow {
                 spacing: 7
                 RowLayout {
                     Layout.fillWidth: true; Layout.margins: 17
-                    Label { text: "历史记录"; font.pixelSize: 26; font.weight: Font.DemiBold }
-                    Item { Layout.fillWidth: true }
+                    PageGuideTitle {
+                        Layout.fillWidth: true
+                        title: qsTr("历史记录"); guideId: "page.history"
+                    }
                     GlowButton { text: "最近用过的工具"; quiet: true; onClicked: root.showCategory("最近使用") }
                     GlowButton {
-                        text: "清除历史"; quiet: true; destructive: true
-                        enabled: !backend.busy && backend.jobs.length > 0
+                        objectName: "previewApplicationLog"
+                        text: "导出应用日志"; quiet: true
+                        onClicked: taskHistory.showApplicationLog()
+                    }
+                    GlowButton {
+                        objectName: "clearAllTaskHistory"
+                        text: "清除全部历史"; quiet: true; destructive: true
+                        enabled: !backend.busy && backend.jobs.length > 0 && !historyList.narrowed
                         onClicked: clearHistoryPrompt.open()
                     }
                 }
@@ -1722,11 +2058,24 @@ ApplicationWindow {
                     GlowButton { text: "全部任务"; quiet: true; selected: root.historyScope === "all"; onClicked: root.historyScope = "all" }
                     GlowButton { text: "进行中"; quiet: true; selected: root.historyScope === "active"; onClicked: root.historyScope = "active" }
                     GlowButton { text: "自动化"; quiet: true; selected: root.historyScope === "automation"; onClicked: root.historyScope = "automation" }
+                    Item { Layout.fillWidth: true }
+                    GlowButton {
+                        objectName: "previewFilteredDiagnostics"
+                        visible: historyList.narrowed
+                        enabled: historyList.entries.length > 0 && historyList.entries.length <= 50
+                        text: historyList.entries.length > 50 ? "请筛至 50 项以内" : "预览筛选项脱敏诊断"
+                        quiet: true; compact: true
+                        onClicked: historyList.previewMatches()
+                    }
                 }
                 TaskList {
+                    id: historyList
+                    objectName: "historyList"
                     Layout.fillWidth: true; Layout.fillHeight: true
                     Layout.leftMargin: 17; Layout.rightMargin: 17
                     controller: backend; scope: root.historyScope
+                    onDiagnosticsRequested: ids => taskHistory.showFilteredDiagnostics(ids)
+                    onDraftRequested: id => taskDraft.showTask(id)
                     onRecordsRequested: task => taskHistory.showTask(task.taskId, task.title)
                     onResultRequested: (index, directory) => taskResults.showJob(index, directory)
                 }
@@ -1803,12 +2152,15 @@ ApplicationWindow {
                     Layout.fillWidth: true; wrapMode: Text.Wrap
                 }
                 Label {
-                    text: root.selected?.description || ""; visible: !!text; color: Theme.secondary
-                    Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
-                    maximumLineCount: 3; elide: Text.ElideRight
-                    ToolTip.visible: truncated && descriptionHover.hovered
-                    ToolTip.text: text
-                    HoverHandler { id: descriptionHover }
+                    objectName: "selectedToolSummary"
+                    text: selectedGuide.guideSummary
+                    visible: !!text
+                    color: Theme.secondary
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
                 }
                 ScrollView {
                     id: details
@@ -1819,6 +2171,14 @@ ApplicationWindow {
                     ColumnLayout {
                         width: details.availableWidth
                         spacing: 8
+                        ToolHelp {
+                            id: selectedGuide
+                            objectName: "activeToolHelp"
+                            Layout.fillWidth: true
+                            provider: backend
+                            tool: root.selected
+                            showSummary: false
+                        }
                         Label {
                             visible: !!root.selected && !root.selectedReady
                             text: backend.hasBundledEngines ? "内置引擎不可用，请重新安装万象" :
@@ -1864,14 +2224,9 @@ ApplicationWindow {
                         spacing: 6
                         Repeater { model: root.steps; delegate: RowLayout { required property var modelData; required property int index; Layout.fillWidth: true; Label { text: (index+1)+". "+modelData.tool; color: root.muted; Layout.fillWidth: true; elide: Text.ElideRight } GlowButton { compact: true; text:"×"; Accessible.name: "移除工作流步骤"; onClicked:{let a=root.steps.slice();a.splice(index,1);root.steps=a} } } }
                         Label {
-                            visible: root.workflowMissing.length > 0
-                            text: "工作流需要 " + root.workflowMissing.join("、")
-                            color: root.muted; wrapMode: Text.Wrap; Layout.fillWidth: true
-                        }
-                        Label {
-                            visible: root.steps.length > 0 && root.inputs.length > 0
-                                     && !!root.workflowTools[0] && !root.countFits(root.workflowTools[0])
-                            text: "当前输入数量不符合工作流第一步的要求"
+                            visible: root.steps.length > 0 && root.workflowAdmission.state === "conflict"
+                            text: AllToolsState.conflictMessage(root.workflowAdmission)
+                            textFormat: Text.PlainText
                             color: root.muted; wrapMode: Text.Wrap; Layout.fillWidth: true
                         }
                         GlowButton { text:"执行工作流"; Layout.fillWidth: true; enabled: root.workflowReady && output.text.trim().length > 0; onClicked: backend.submitWorkflow(root.steps,root.inputs,output.text) }
@@ -1949,44 +2304,56 @@ ApplicationWindow {
         }
     }
 
-    component ParameterEditor: ColumnLayout {
-        id: fieldEditor
+    component ParameterEditor: ToolParameterEditor {
+        id: editor
         required property var modelData
+        parameter: modelData
         Layout.fillWidth: true
-        spacing: 3
-        Label { text: fieldEditor.modelData.label; color: Theme.ink; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-        Loader {
+        value: root.params[modelData.key]
+        hint: HelpData.tip(backend, root.selected, modelData, selectedGuide.guideEntry)
+        choiceLabels: modelData.key === "mode" && root.selected?.id === "file.rename" ?
+                      ["编号", "替换文字", "按拍摄日期", "正则替换"] : modelData.choices || []
+        assistanceLabel: toolWorkspace.visible ? "" : toolInputGuide.actionLabel(modelData.key)
+        assistanceReady: !toolWorkspace.visible && toolInputGuide.canOpen(modelData.key)
+        onAssistanceRequested: toolInputGuide.openFor(modelData.key)
+        onEdited: value => root.setParam(modelData.key, value)
+    }
+
+    component PageGuideTitle: RowLayout {
+        id: heading
+        required property string title
+        required property string guideId
+        property int titleSize: 26
+        readonly property var entry: HelpData.entry(backend, guideId)
+        spacing: 6
+        ColumnLayout {
             Layout.fillWidth: true
-            sourceComponent: fieldEditor.modelData.kind === "choice" ? choices :
-                             fieldEditor.modelData.kind === "bool" ? flag : field
-        }
-        Component {
-            id: choices
-            ComboBox {
-                readonly property var values: fieldEditor.modelData.choices
-                model: fieldEditor.modelData.key === "mode" && root.selected?.id === "file.rename" ?
-                       ["编号", "替换文字", "按拍摄日期", "正则替换"] : values
-                currentIndex: Math.max(0, values.indexOf(root.params[fieldEditor.modelData.key]))
-                Accessible.name: fieldEditor.modelData.label
-                onActivated: root.setParam(fieldEditor.modelData.key, values[currentIndex])
+            spacing: 2
+            Label {
+                Layout.fillWidth: true
+                text: heading.title
+                textFormat: Text.PlainText
+                color: Theme.ink
+                font.pixelSize: heading.titleSize
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+            Label {
+                objectName: "pageHelpSummary"
+                Layout.fillWidth: true
+                visible: !!text
+                text: heading.entry?.summary || ""
+                textFormat: Text.PlainText
+                color: Theme.secondary
+                elide: Text.ElideRight
             }
         }
-        Component {
-            id: flag
-            CheckBox {
-                checked: String(root.params[fieldEditor.modelData.key]) === "true"
-                Accessible.name: fieldEditor.modelData.label
-                onToggled: root.setParam(fieldEditor.modelData.key, checked ? "true" : "false")
-            }
-        }
-        Component {
-            id: field
-            TextField {
-                text: String(root.params[fieldEditor.modelData.key] ?? "")
-                echoMode: fieldEditor.modelData.kind === "password" ? TextInput.Password : TextInput.Normal
-                Accessible.name: fieldEditor.modelData.label
-                onTextEdited: root.setParam(fieldEditor.modelData.key, text)
-            }
+        ToolHelpButton {
+            provider: backend
+            guideId: heading.guideId
+            guideEntry: heading.entry
+            toolTitle: heading.title
+            text: qsTr("说明")
         }
     }
 }

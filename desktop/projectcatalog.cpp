@@ -1613,6 +1613,18 @@ QVariantMap ProjectCatalog::libraryInputs(const QString &id, const QString &asse
 
 QVariantMap ProjectCatalog::librarySearchScope(const QString &id, const QVariantMap &filter, const QStringList &shown) const
 {
+    // A study batch is transient. Never replace a library's persistent FTS
+    // cache with just the copies the user confirmed in the intake dialog.
+    if (filter.contains("studyBatch")) {
+        const auto batch = filter.value("studyBatch").toMap();
+        const auto selection = batch.value("selection").toMap();
+        if (batch.value("library") != id || batch.value("task").toString().isEmpty() ||
+            selection.isEmpty() || selection.size() > 12)
+            return {{"error", QStringLiteral("本批副本范围无效，请返回资料库重新选择")}};
+        auto scope = resolveLibraryInputs(id, {}, filter, shown, true, &selection);
+        if (!scope.contains("error")) scope["indexEnabled"] = false;
+        return scope;
+    }
     return resolveLibraryInputs(id, {}, filter, shown, true);
 }
 
@@ -1668,6 +1680,10 @@ QVariantMap ProjectCatalog::resolveLibraryInputs(const QString &id, const QStrin
             continue;
         }
         if (selection) {
+            if (skipUnavailable && (ref.value("kind") != "artifact" ||
+                ref.value("taskId") != filter.value("studyBatch").toMap().value("task") ||
+                !path.endsWith(".pdf", Qt::CaseInsensitive)))
+                return {{"error", QStringLiteral("本批副本的来源已变化，请返回资料库重新选择")}};
             const auto previous = selection->value(key).toString();
             if (previous != path)
                 return {{"error", QStringLiteral("所选引用的位置已变化，请核对新位置后重新勾选。\n%1\n→ %2")

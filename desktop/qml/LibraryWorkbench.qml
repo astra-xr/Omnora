@@ -7,11 +7,14 @@ import QtQuick.Dialogs
 SurfaceDialog {
     id: pane
     required property var controller
+    helpProvider: controller
+    helpId: "page.library"
     signal inputsChosen(var paths)
     signal workflowRequested(var scope, url workflowFile)
     signal previewRequested(string path)
     signal pdfPageRequested(string path, int page)
     signal audioRangeRequested(string path, real start, real end, int track)
+    property string archiveDestination: controller.outputDefault
     property var libraries: []
     property string selectedId: ""
     readonly property var selected: libraries.find(row => row.id === selectedId) || null
@@ -34,6 +37,7 @@ SurfaceDialog {
         return Array.from(labels).sort((a, b) => a.localeCompare(b))
     }
     onSelectedIdChanged: {
+        if (studyArchive) studyArchive.leaveLibrary()
         if (dynamicCollection && dynamicCollection.visible) dynamicCollection.close()
         selectedMemberPaths = ({})
         resetFilters()
@@ -50,6 +54,7 @@ SurfaceDialog {
         if (searchDialog.visible) searchDialog.close()
         if (tagEditor.visible) tagEditor.close()
         if (referenceCheck.visible) referenceCheck.close()
+        studyArchive.leaveLibrary()
         if (intakePreview.visible) intakePreview.close()
         if (relocatePicker.libraryId.length) relocatePicker.cancelRequest()
         if (labelEditor.visible) labelEditor.close()
@@ -145,8 +150,16 @@ SurfaceDialog {
     function addTaskResults() {
         return !!resultTask && previewImport(resultPaths, resultTask)
     }
-    function previewImport(paths, task) {
+    function openStudyArchive() {
+        if (!selected) return
+        const useSelection = selectedMembers.length > 0
+        const paths = useSelection ? resolveSelectedMembers(selectedScope()) : []
+        if (!selected || (useSelection && !paths.length)) return
+        studyArchive.show(selectedId, selected.name, archiveDestination, paths)
+    }
+    function previewImport(paths, task, study = false) {
         if (!selected || !paths.length) return false
+        intakePreview.study = study
         intakePreview.libraryId = selectedId
         intakePreview.libraryName = selected.name
         intakePreview.taskId = task
@@ -270,8 +283,14 @@ SurfaceDialog {
     function openBodySearch() {
         return openSearch(false)
     }
-    function openSearch(metadata) {
+    function openSearch(metadata, batch = null) {
         if (!refresh() || !selected) return false
+        if (batch && batch.library !== selectedId) {
+            message = "目标库已变化，请重新选择。"
+            return false
+        }
+        searchDialog.batch = batch
+        searchDialog.batchOnly = !!batch
         searchDialog.metadata = metadata
         searchDialog.indexEnabled = !!selected.indexEnabled
         searchDialog.open()
@@ -280,10 +299,16 @@ SurfaceDialog {
 
     SurfaceDialog {
         id: searchDialog
+        helpProvider: pane.controller
+        helpId: "page.library"
         objectName: "libraryBodySearch"
         property bool pending: false
         property bool metadata: false
         property bool indexEnabled: false
+        property var batch: null
+        property bool batchOnly: false
+        readonly property var searchFilter: batchOnly ?
+            Object.assign({}, pane.criteria, {studyBatch: batch}) : pane.criteria
         property bool restoringScope: false
         property string selectedQueryId: ""
         readonly property bool hasConditions: metadata ?
@@ -291,6 +316,20 @@ SurfaceDialog {
                 .some(value => !!value.trim()) || noExtension.checked :
             !!libraryQuery.text.trim()
         property var hits: []
+        property var selectedRows: []
+        property string studyRevision: ""
+        property bool partial: false
+        onHitsChanged: {
+            selectedRows = []
+            if (studyRevision) pane.controller.discardStudyReview(studyRevision)
+            studyRevision = ""
+            partial = false
+        }
+        function selectRow(index, select) {
+            if (index < 0 || index >= hits.length || !studyRevision) return
+            const keep = selectedRows.filter(i => i !== index)
+            selectedRows = select ? keep.concat(index).sort((a, b) => a - b) : keep
+        }
         property var issues: []
         property string notice: ""
         title: metadata ? "查找资料库文件" : "搜索资料库正文"
@@ -301,6 +340,8 @@ SurfaceDialog {
         onOpened: (metadata ? fileName : libraryQuery).forceActiveFocus()
         onClosed: {
             stop()
+            batchOnly = false
+            batch = null
             queryNameDialog.close()
             deleteQueryDialog.close()
             hits = []
@@ -381,13 +422,14 @@ SurfaceDialog {
             hits = []
             issues = []
             const error = metadata ? pane.controller.findLibraryFiles(pane.selectedId, pane.criteria, memberIds(), fileConditions()) :
-                pane.controller.searchLibrary(pane.selectedId, pane.criteria, memberIds(), query)
+                pane.controller.searchLibrary(pane.selectedId, searchFilter, memberIds(), query)
             pending = !error
             notice = error || (metadata ? "正在查找成员文件…" :
-                indexEnabled ? "正在校验文件并更新资料库索引…" : "正在读取成员正文…")
+                indexEnabled && !batchOnly ? "正在校验文件并更新资料库索引…" : "正在读取成员正文…")
             return pending
         }
         function changeIndex(enabled, clear) {
+            if (batchOnly) return false
             const error = pane.controller.configureLibraryIndex(pane.selectedId, enabled, clear)
             if (!error) {
                 indexEnabled = enabled
@@ -410,7 +452,7 @@ SurfaceDialog {
             }
         }
         function openHit(hit) {
-            const error = pane.controller.validateLibraryHit(pane.selectedId, pane.criteria, memberIds(), hit)
+            const error = pane.controller.validateLibraryHit(pane.selectedId, searchFilter, memberIds(), hit)
             if (error) {
                 hits = []
                 issues = []
@@ -424,7 +466,7 @@ SurfaceDialog {
             return true
         }
         function openOrigin(hit) {
-            const target = pane.controller.libraryHitOrigin(pane.selectedId, pane.criteria, memberIds(), hit)
+            const target = pane.controller.libraryHitOrigin(pane.selectedId, searchFilter, memberIds(), hit)
             if (target.error) {
                 notice = target.error
                 return false
@@ -491,6 +533,7 @@ SurfaceDialog {
             id: deleteQueryDialog
             property string queryId: ""
             title: "删除保存的查询"
+            implicitWidth: 350
             modal: true
             anchors.centerIn: Overlay.overlay
             footer: GlassDialogButtons {}
@@ -507,6 +550,8 @@ SurfaceDialog {
                 if (!searchDialog.pending || libraryId !== pane.selectedId) return
                 searchDialog.pending = false
                 searchDialog.hits = result.matches || []
+                searchDialog.studyRevision = result.studyRevision || ""
+                searchDialog.partial = !!(result.limited || result.skipped)
                 searchDialog.issues = result.issues || []
                 const counts = result.indexed ? "复用 " + result.reused + " 份 · 提取 " + (result.scanned - result.reused) + " 份" :
                     (searchDialog.metadata ? "已检查 " : "已读取 ") + result.scanned + " 份"
@@ -515,12 +560,47 @@ SurfaceDialog {
                     (result.limited ? " · 已达到搜索上限，显示部分结果" : "")
             }
         }
+        StudyReview {
+            id: review
+            objectName: "studyReview"
+            parent: pane.Overlay.overlay
+            controller: pane.controller
+            libraryId: pane.selectedId
+            revision: searchDialog.studyRevision
+            keyword: libraryQuery.text.trim()
+            hits: searchDialog.hits
+            selectedRows: searchDialog.selectedRows
+            partial: searchDialog.partial
+            batchOnly: searchDialog.batchOnly
+            onVisit: (hit, origin) => {
+                if (!(origin ? searchDialog.openOrigin(hit) : searchDialog.openHit(hit)))
+                    review.notice = searchDialog.notice
+            }
+        }
         contentItem: ColumnLayout {
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                text: searchDialog.scopeLabel + " · " + pane.shownMembers.length + " 个引用"
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
+                Label {
+                    Layout.fillWidth: true
+                    text: searchDialog.batchOnly && searchDialog.batch ?
+                        (pane.selected?.name || "") + " · 仅本次入库的 " +
+                        Object.keys(searchDialog.batch.selection).length + " 份副本" :
+                        searchDialog.scopeLabel + " · " + pane.shownMembers.length + " 个引用"
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                }
+                GlowButton {
+                    objectName: "toggleStudySearchScope"
+                    visible: !!searchDialog.batch
+                    enabled: !searchDialog.pending && !pane.controller.inspecting
+                    text: searchDialog.batchOnly ? "切到全库" : "只搜本批"
+                    compact: true
+                    onClicked: {
+                        searchDialog.conditionsEdited()
+                        searchDialog.batchOnly = !searchDialog.batchOnly
+                        libraryQuery.forceActiveFocus()
+                    }
+                }
             }
             RowLayout {
                 visible: searchDialog.metadata && pane.savedQueries.length > 0
@@ -657,7 +737,9 @@ SurfaceDialog {
                     objectName: "libraryBodyQuery"
                     visible: !searchDialog.metadata
                     Layout.fillWidth: true
-                    placeholderText: "搜索 PDF 文字层、DOCX 或文本"
+                    readOnly: searchDialog.pending
+                    onTextEdited: searchDialog.conditionsEdited()
+                    placeholderText: searchDialog.batchOnly ? "搜索本次加入的 PDF 正文" : "搜索 PDF 文字层、DOCX 或文本"
                     maximumLength: 255
                     onAccepted: if (searchButton.enabled) searchDialog.search(text)
                 }
@@ -691,7 +773,33 @@ SurfaceDialog {
                 model: searchDialog.issues.map(issue => issue.path + " · " + issue.reason)
                 displayText: "查看跳过原因 · " + currentText
             }
+            RowLayout {
+                visible: !searchDialog.metadata && !!searchDialog.studyRevision
+                Layout.fillWidth: true
+                GlowButton {
+                    objectName: "selectStudyHits"
+                    compact: true
+                    text: searchDialog.selectedRows.length === searchDialog.hits.length ? "清空勾选" : "全选命中"
+                    onClicked: searchDialog.selectedRows = searchDialog.selectedRows.length === searchDialog.hits.length
+                        ? [] : Array.from(searchDialog.hits, (_, i) => i)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    color: Theme.secondary
+                    text: "已勾选 " + searchDialog.selectedRows.length + " 条"
+                }
+                GlowButton {
+                    objectName: "openStudyReview"
+                    text: "复习清单…"
+                    compact: true
+                    enabled: !!searchDialog.selectedRows.length && !pane.controller.inspecting
+                    onClicked: review.begin()
+                }
+            }
             SearchHitList {
+                selectable: !!searchDialog.studyRevision
+                selectedRows: searchDialog.selectedRows
+                onSelectionChangedByUser: (index, checked) => searchDialog.selectRow(index, checked)
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 model: searchDialog.hits
@@ -703,11 +811,12 @@ SurfaceDialog {
                 Layout.fillWidth: true
                 visible: !searchDialog.metadata
                 wrapMode: Text.WordWrap
-                text: "开启后在本机保存当前搜索范围的正文。切换筛选并搜索会更新缓存范围。"
+                text: searchDialog.batchOnly ? "本批直接检索，不读取或更新资料库的长期索引。" :
+                    "开启后在本机保存当前搜索范围的正文。切换筛选并搜索会更新缓存范围。"
                 color: Theme.secondary
             }
             RowLayout {
-                visible: !searchDialog.metadata
+                visible: !searchDialog.metadata && !searchDialog.batchOnly
                 GlowButton {
                     text: searchDialog.indexEnabled ? "关闭并清除索引" : "开启本库索引"
                     enabled: !pane.controller.inspecting
@@ -726,6 +835,8 @@ SurfaceDialog {
 
     SurfaceDialog {
         id: dynamicCollection
+        helpProvider: pane.controller
+        helpId: "page.library"
         objectName: "libraryDynamicCollection"
         title: "动态集合"
         modal: true
@@ -898,6 +1009,8 @@ SurfaceDialog {
     }
     SurfaceDialog {
         id: tagEditor
+        helpProvider: pane.controller
+        helpId: "page.library"
         objectName: "libraryTagEditor"
         property string libraryId: ""
         property string assetId: ""
@@ -974,6 +1087,8 @@ SurfaceDialog {
     }
     SurfaceDialog {
         id: favoriteList
+        helpProvider: pane.controller
+        helpId: "page.library"
         objectName: "libraryFavoriteWorkflows"
         property string highlightedPath: ""
         onClosed: highlightedPath = ""
@@ -1098,6 +1213,8 @@ SurfaceDialog {
     }
     SurfaceDialog {
         id: comparison
+        helpProvider: pane.controller
+        helpId: "page.library"
         objectName: "libraryComparison"
         title: "资料库对比与备份"
         modal: true
@@ -1315,6 +1432,7 @@ SurfaceDialog {
     SurfaceDialog {
         id: intakePreview
         objectName: "libraryIntakePreview"
+        property bool study: false
         property string libraryId: ""
         property string libraryName: ""
         property string taskId: ""
@@ -1365,9 +1483,16 @@ SurfaceDialog {
                 if (!pane.resultPaths.length) pane.resultTask = ""
                 pane.resetFilters()
             }
+            const searchAfter = study && libraryId === pane.selectedId
+            const batch = {library: libraryId, task: taskId, selection: {}}
+            if (searchAfter) {
+                for (const row of selection) batch.selection[row.assetId] = row.resolvedPath
+            }
             close()
             pane.message = "已加入 " + selection.length + " 项资料"
-            return pane.refresh()
+            if (!searchAfter) return pane.refresh()
+            pane.resetFilters()
+            return pane.openSearch(false, batch)
         }
         Connections {
             target: pane.controller
@@ -1458,11 +1583,37 @@ SurfaceDialog {
             GlowButton { text: "关闭"; onClicked: intakePreview.close() }
             GlowButton {
                 objectName: "confirmLibraryIntake"
-                text: "确认加入" + (intakePreview.picked.length ? " (" + intakePreview.picked.length + ")" : "")
+                text: (intakePreview.study ? "加入并打开搜索" : "确认加入") + (intakePreview.picked.length ? " (" + intakePreview.picked.length + ")" : "")
                 enabled: intakePreview.ready && !intakePreview.needsRefresh && intakePreview.picked.length > 0
                 highlighted: true
                 onClicked: intakePreview.commit()
             }
+        }
+    }
+    StudyArchive {
+        id: studyArchive
+        objectName: "studyArchive"
+        controller: pane.controller
+        currentLibrary: pane.selected
+        onSearchRequested: batch => {
+            if (!studyArchive.visible || !pane.visible || batch.library !== pane.selectedId ||
+                studyArchive.taskId !== batch.task || !studyArchive.batch?.joined) return
+            // Recheck the current catalog and the selected PDF snapshots before
+            // dropping a sidebar filter; never fall back to a whole-library query.
+            const check = pane.controller.selectedLibraryInputs(batch.library, {},
+                Array.from(pane.selected.members, row => row.assetId), batch.selection)
+            if (check.error || !check.paths?.length) {
+                studyArchive.notice = check.error || "副本引用已变化，请刷新资料库后重试。"
+                pane.refresh()
+                return
+            }
+            studyArchive.handOff()
+            pane.resetFilters()
+            pane.openSearch(false, batch)
+        }
+        onImportRequested: (library, task, copies) => {
+            if (pane.visible && pane.selectedId === library)
+                pane.previewImport(copies, task, true)
         }
     }
     LibraryReferenceCheck {
@@ -1475,6 +1626,7 @@ SurfaceDialog {
         id: confirm
         property string libraryId: ""
         title: "移除资料库"
+        implicitWidth: 410
         modal: true
         anchors.centerIn: Overlay.overlay
         footer: GlassDialogButtons {}
@@ -1586,12 +1738,20 @@ SurfaceDialog {
                         onActivated: index => pane.tagFilter = index === 0 ? null : index === 1 ? "" : pane.tagOptions[index - 2]
                     }
                 }
-                GlowButton {
-                    objectName: "openLibraryFavoriteWorkflows"
+                RowLayout {
                     visible: !!pane.selected
-                    text: "常用工作流" + (pane.savedWorkflows.length ? " · " + pane.savedWorkflows.length : "")
-                    compact: true
-                    onClicked: { pane.message = ""; favoriteList.open() }
+                    GlowButton {
+                        objectName: "openStudyArchive"
+                        text: "学习资料归档"
+                        compact: true
+                        onClicked: pane.openStudyArchive()
+                    }
+                    GlowButton {
+                        objectName: "openLibraryFavoriteWorkflows"
+                        text: "常用工作流" + (pane.savedWorkflows.length ? " · " + pane.savedWorkflows.length : "")
+                        compact: true
+                        onClicked: { pane.message = ""; favoriteList.open() }
+                    }
                 }
                 Label {
                     visible: pane.filtering && !pane.shownMembers.length

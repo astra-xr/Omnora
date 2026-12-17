@@ -14,6 +14,7 @@ if (Test-Path -LiteralPath $uninstallKey) {
 }
 $root = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP "Omnora-upgrade-$([guid]::NewGuid())")).FullName
 $target = Join-Path $root '万象 升级样本'
+$alternate = Join-Path $root '不能并装'
 $uninstaller = Join-Path $target 'Uninstall.exe'
 $app = Join-Path $target 'Omnora.exe'
 $oldApp = if ($PreviousVersion -eq '0.9.0') { Join-Path $target 'FormaBox.exe' } else { $app }
@@ -59,6 +60,15 @@ try {
     if (!(Test-Path -LiteralPath $preferences)) { New-Item -Path $preferences -Force | Out-Null }
     New-ItemProperty -LiteralPath $preferences -Name favorites -PropertyType MultiString -Value @('image.convert','pdf.merge') | Out-Null
 
+    # A directory override must not make a second installation or mutate the first.
+    if ((Invoke-Setup $next "/S /D=$alternate") -eq 0 -or (Test-Path -LiteralPath $alternate)) {
+        throw 'A registered upgrade accepted an alternate install directory.'
+    }
+    Assert-Fingerprint $oldApp $original
+    if ((Get-ItemProperty -LiteralPath $uninstallKey).InstallLocation -ne $target) {
+        throw 'The alternate destination attempt changed the registered directory.'
+    }
+
     # This path sorts after the executable and uninstaller, so the failure exercises a real partial switch.
     $locked = [IO.File]::Open((Join-Path $target 'worker/formabox/__init__.py'),
                               [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
@@ -82,11 +92,13 @@ try {
         throw 'The original program does not start after rollback.'
     }
 
-    if ((Invoke-Setup $next "/S /D=$target") -ne 0) {
+    if ((Invoke-Setup $next "/S") -ne 0) {
         throw 'The upgrade could not be retried after releasing the locked file.'
     }
     $expectedVersion = (Get-Item -LiteralPath $next).VersionInfo.ProductVersion
     if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -ne $expectedVersion -or
+        (Get-ItemProperty -LiteralPath $uninstallKey).InstallLocation -ne $target -or
+        (Test-Path -LiteralPath $alternate) -or
         (Invoke-Setup $app '--verify-runtime') -ne 0) {
         throw 'The upgraded installation failed startup verification.'
     }
@@ -101,7 +113,7 @@ try {
     }
     Assert-Fingerprint $personal $personalHash
     Assert-Fingerprint $history $historyHash
-    Write-Host "Verified $PreviousVersion to ${expectedVersion}: locked-file rollback, original startup, retry, data preservation and uninstall."
+    Write-Host "Verified $PreviousVersion to ${expectedVersion}: alternate directory rejection, locked-file rollback, in-place retry, data preservation and uninstall."
 } finally {
     if ((Test-Path -LiteralPath $uninstallKey) -and (Test-Path -LiteralPath $uninstaller) -and
         (Get-ItemProperty -LiteralPath $uninstallKey).InstallLocation -eq $target) {

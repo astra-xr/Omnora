@@ -14,6 +14,7 @@ Item {
     required property bool hoverLight
     required property string preferredOutput
     required property bool canUseTray
+    property var updateService: null
     property string section: "general"
     property var engineResults: ({})
     property string engineMessage: ""
@@ -26,6 +27,7 @@ Item {
         {id: "engines", name: "处理引擎"},
         {id: "privacy", name: "隐私与安全"},
         {id: "shortcuts", name: "快捷键"},
+        {id: "updates", name: "版本更新"},
         {id: "about", name: "关于万象"}
     ]
     signal themeSelected(string mode)
@@ -35,6 +37,7 @@ Item {
     signal openEngines()
     signal managePlugins()
     signal clearHistory()
+    signal openHelpCenter()
 
     readonly property var visuals: Window.window?.visualUi ?? null
     FileDialog {
@@ -120,6 +123,12 @@ Item {
                     text: pane.categories.find(item => item.id === pane.section)?.name || ""
                     font.pixelSize: 20; font.weight: Font.DemiBold
                 }
+                ToolHelp {
+                    Layout.fillWidth: true
+                    visible: pane.section !== "updates"
+                    provider: pane.controller
+                    guideId: "page.settings"
+                }
                 ColumnLayout {
                     Layout.fillWidth: true
                     visible: pane.section === "general"
@@ -169,11 +178,12 @@ Item {
                         textFormat: Text.PlainText
                     }
                     RowLayout {
-                        visible: !!pane.visuals?.wallpaperSource
+                        visible: !!pane.visuals?.wallpaperActive
                         Layout.fillWidth: true
                         Label { text: "壁纸浓度" }
                         Slider {
                             id: strength
+                            objectName: "windowWallpaperStrength"
                             Accessible.name: "壁纸浓度"
                             Layout.fillWidth: true
                             Layout.maximumWidth: 260
@@ -277,9 +287,16 @@ Item {
                     visible: pane.section === "shortcuts"
                     spacing: 8
                     SettingText { text: "Ctrl + K　打开命令面板" }
+                    SettingText { text: "F1　打开离线帮助；工具页直接查当前工具" }
                     SettingText { text: "↑ / ↓　选择命令" }
                     SettingText { text: "Enter　打开选中的工具或工作台" }
                     SettingText { text: "Esc　关闭命令面板" }
+                }
+                UpdateSettings {
+                    Layout.fillWidth: true
+                    visible: pane.section === "updates"
+                    updater: pane.updateService
+                    helpProvider: pane.controller
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -287,7 +304,11 @@ Item {
                     spacing: 10
                     Label { text: "万象 · Omnora " + Qt.application.version; font.weight: Font.DemiBold }
                     SettingText { text: "开源、本地运行的 Windows 文件处理工作台。" }
-                    GlowButton { text: "复制版本号"; quiet: true; onClicked: pane.controller.copyText(Qt.application.version) }
+                    Flow {
+                        Layout.fillWidth: true; spacing: 6
+                        GlowButton { text: "离线帮助中心"; glyph: "help"; onClicked: pane.openHelpCenter() }
+                        GlowButton { text: "复制版本号"; quiet: true; onClicked: pane.controller.copyText(Qt.application.version) }
+                    }
                 }
             }
         }

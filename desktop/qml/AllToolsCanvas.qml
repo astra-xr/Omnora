@@ -3,6 +3,9 @@ import QtQuick
 import QtQuick.Controls
 import "visual" as Visual
 import QtQuick.Layouts
+import "WorkspaceInputFilter.js" as InputFilter
+import "WorkspaceIntakeBatch.js" as IntakeBatch
+import "WorkspaceInputOrder.js" as Order
 
 ScrollView {
     id: canvas
@@ -10,6 +13,45 @@ ScrollView {
     objectName: "allToolsCanvas"
     required property var controller
     property var files: []
+    // Main supplies the same one-pass snapshot used for tool admission.
+    // The canvas must not stat files again, even transiently on input changes.
+    required property var inputProfile
+    readonly property var queueRows: inputProfile?.displayRows || []
+    readonly property var inputIndex: InputFilter.prepare(queueRows)
+    readonly property var inputProjection: InputFilter.filter(inputIndex, queueFilter.query,
+                                                              queueFilter.mode, queueFilter.extension)
+    readonly property var visibleInputs: inputProjection.matches
+    readonly property bool filteringInputs: inputProjection.active
+    property int inputFilterRevision: 0
+    property bool intakeBatchActive: false
+    readonly property bool canStartIntakeBatch: !intakeBatchActive && !nonFileMode && filteringInputs &&
+        queueRows.length === files.length && IntakeBatch.canActivate(files.length, visibleInputs.length)
+    signal intakeBatchRequested()
+    property double inputContext: 0
+    readonly property bool inputOrderVisible: orderReview.visible
+    signal orderRequested(var paths)
+    InputOrderReview {
+        id: orderReview
+        paths: canvas.files
+        rows: canvas.queueRows
+        revision: String(canvas.inputContext) + ":" + String(canvas.inputFilterRevision)
+        available: canvas.visible && !canvas.nonFileMode && !canvas.filteringInputs && !canvas.intakeBatchActive &&
+            canvas.files.length >= 2 && canvas.files.length <= Order.MAX_INPUTS &&
+            canvas.files.length === canvas.queueRows.length
+        onOrdered: paths => canvas.orderRequested(paths)
+    }
+    property var conflictRows: []
+    property int conflictCursor: -1
+    readonly property int focusedConflict: conflictRows[conflictCursor] ?? -1
+    property int locatedInput: -1
+    property int locatorRevision: 0
+    property string inputLocationNotice: ""
+    onConflictRowsChanged: conflictCursor = -1
+    onFilesChanged: {
+        conflictCursor = -1
+        clearInputLocation()
+        if (!files.length) queueFilter.reset()
+    }
     property var recommendations: []
     property var favoriteTools: []
     property var recentTools: []
@@ -42,11 +84,98 @@ ScrollView {
     readonly property int resultIndex: resultTask ? resultTask.index : -1
     readonly property bool hasResult: !!task && resultIndex >= 0 && !!task.directory
     readonly property var outputs: hasResult ? Array.from(controller.resultItems(resultIndex)) : []
-    readonly property var availableOutputs: outputs.filter(item => item.available).map(item => item.path)
+    readonly property bool reviewOutputs: outputs.length > 256 || outputs.some(item => !item.canReuse)
 
     clip: true
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+    function currentFilteredSourceIndices() {
+        if (!canStartIntakeBatch) return []
+        const indices = []
+        let previous = -1
+        for (const row of visibleInputs) {
+            if (!Number.isSafeInteger(row.source) || row.source <= previous || row.source >= files.length ||
+                    queueRows[row.source]?.snapshot !== row.snapshot)
+                return []
+            indices.push(row.source)
+            previous = row.source
+        }
+        return indices
+    }
+
+    function clearInputFilters() {
+        queueFilter.reset()
+    }
+
+    function inputFilterChanged() {
+        ++inputFilterRevision
+        clearInputLocation()
+    }
+
+    function clearInputLocation() {
+        ++locatorRevision
+        locatedInput = -1
+        inputLocationNotice = ""
+    }
+
+    function currentInput(row) {
+        // QML delegates can hold a QVariantMap copy, not the JS object
+        // itself. A sequence marker avoids applying an old row to new inputs.
+        return row && row.source < files.length &&
+               queueRows[row.source]?.snapshot === row.snapshot &&
+               InputFilter.position(visibleInputs, row.source) >= 0
+    }
+
+    // Visit only the definite row-level conflicts supplied by admission,
+    // regardless of the display filter. The full input selection is unchanged.
+    function locateConflict(direction) {
+        const count = conflictRows.length
+        if (!count) return
+        const next = conflictCursor < 0 ? (direction > 0 ? 0 : count - 1)
+                                        : (conflictCursor + direction + count) % count
+        const source = conflictRows[next]
+        if (!Number.isInteger(source) || source < 0 || source >= files.length) return
+        clearInputLocation()
+        if (InputFilter.position(visibleInputs, source) < 0) {
+            queueFilter.reset()
+            inputLocationNotice = qsTr("筛选已清除，定位到第 %1 项不兼容输入。").arg(source + 1)
+        }
+        conflictCursor = next
+        revealInput(source)
+    }
+
+    function locateInput(row) {
+        if (!currentInput(row)) return
+        const source = row.source
+        queueFilter.reset()
+        conflictCursor = -1
+        locatedInput = source
+        inputLocationNotice = qsTr("已显示完整队列，并定位到原顺序的第 %1 项。").arg(source + 1)
+        revealInput(source)
+    }
+
+    function revealInput(source) {
+        const revision = ++locatorRevision
+        Qt.callLater(() => {
+            if (!canvas.visible || revision !== locatorRevision) return
+            const position = InputFilter.position(visibleInputs, source)
+            if (position < 0) return
+            inputQueue.forceLayout()
+            inputQueue.positionViewAtIndex(position, ListView.Center)
+            Qt.callLater(() => {
+                if (!canvas.visible || revision !== locatorRevision) return
+                const row = inputQueue.itemAtIndex(position)
+                if (!row || row.sourceIndex !== source) return
+                const viewport = contentItem
+                const y = row.mapToItem(viewport, 0, 0).y
+                const shift = y < 0 ? y : Math.max(0, y + row.height - viewport.height)
+                if (shift)
+                    viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
+                                                              viewport.contentY + shift))
+            })
+        })
+    }
 
     function toolsFor(entries) {
         const models = Array.from(controller.tools)
@@ -137,7 +266,8 @@ ScrollView {
 
         SectionHeading {
             number: "01"
-            title: canvas.nonFileMode ? "文档输入" : "待处理文件"
+            title: canvas.nonFileMode ? qsTr("文档输入") :
+                canvas.intakeBatchActive ? qsTr("临时批次输入") : qsTr("待处理文件")
             detail: canvas.hasInputs ? canvas.files.length + " 项" : ""
         }
 
@@ -324,33 +454,92 @@ ScrollView {
                     Layout.fillWidth: true
                     Layout.leftMargin: 6
                     Label {
-                        text: "输入顺序"; color: Theme.muted
+                        text: !canvas.conflictRows.length ? "输入顺序" :
+                              canvas.conflictCursor < 0 ? canvas.conflictRows.length + " 处不兼容" :
+                              "第 " + (canvas.focusedConflict + 1) + " 项 · " +
+                              (canvas.conflictCursor + 1) + "/" + canvas.conflictRows.length
+                        color: canvas.conflictRows.length ? Theme.warning : Theme.muted
                         font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight
                     }
                     GlowButton {
-                        text: "清空"; quiet: true; compact: true
-                        Accessible.name: "清空当前输入"
+                        objectName: "workspacePreviousConflict"
+                        visible: canvas.conflictRows.length > 1
+                        text: "上一处"; quiet: true; compact: true
+                        Accessible.name: "定位上一处不兼容的输入"
+                        onClicked: canvas.locateConflict(-1)
+                    }
+                    GlowButton {
+                        objectName: "workspaceNextConflict"
+                        visible: canvas.conflictRows.length > 0
+                        text: canvas.conflictRows.length === 1 ? "定位" : "下一处"
+                        quiet: true; compact: true
+                        Accessible.name: "定位下一处不兼容的输入"
+                        onClicked: canvas.locateConflict(1)
+                    }
+                    GlowButton {
+                        text: canvas.intakeBatchActive ? qsTr("清空本批") : qsTr("清空队列")
+                        quiet: true; compact: true
+                        Accessible.name: canvas.intakeBatchActive ? qsTr("清空临时批次，不影响原队列") :
+                                                                   qsTr("清空当前输入队列")
                         onClicked: canvas.clearRequested()
                     }
+                }
+                WorkspaceInputFilter {
+                    id: queueFilter
+                    Layout.fillWidth: true
+                    total: canvas.files.length
+                    shown: canvas.visibleInputs.length
+                    filtered: canvas.filteringInputs
+                    hiddenConflicts: filtered ? InputFilter.hiddenConflicts(canvas.visibleInputs, canvas.conflictRows) : 0
+                    locationNote: canvas.inputLocationNotice
+                    batchActive: canvas.intakeBatchActive
+                    canStartBatch: canvas.canStartIntakeBatch
+                    batchLimit: IntakeBatch.MAX_ORIGINAL_INPUTS
+                    orderAvailable: orderReview.available
+                    undoAvailable: orderReview.canUndo
+                    orderLimit: Order.MAX_INPUTS
+                    onOrderRequested: orderReview.show()
+                    onUndoRequested: orderReview.undo()
+                    onBatchRequested: if (canvas.canStartIntakeBatch) canvas.intakeBatchRequested()
+                    onQueryChanged: canvas.inputFilterChanged()
+                    onModeChanged: canvas.inputFilterChanged()
+                    onExtensionChanged: canvas.inputFilterChanged()
+                }
+                Label {
+                    objectName: "workspaceNoMatchingInputs"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: visible ? 44 : 0
+                    visible: canvas.filteringInputs && !canvas.visibleInputs.length
+                    text: qsTr("没有匹配的输入。可重置筛选查看全部。")
+                    wrapMode: Text.Wrap
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: Text.AlignHCenter
+                    color: Theme.muted
                 }
                 ListView {
                     id: inputQueue
                     objectName: "allToolsInputQueue"
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(canvas.files.length, 6) * 46
-                    model: canvas.files
+                    Layout.preferredHeight: Math.min(canvas.visibleInputs.length, 6) * 46
+                    visible: count > 0
+                    model: canvas.visibleInputs
                     clip: true
                     reuseItems: true
                     ScrollBar.vertical: ScrollBar {}
                     delegate: Rectangle {
                         id: input
-                        required property int index
-                        required property string modelData
-                        readonly property var details: canvas.controller.inputMetadata(modelData)
+                        required property var modelData
+                        readonly property var details: modelData
+                        readonly property int sourceIndex: details.source
+                        readonly property bool sameName: InputFilter.duplicated(canvas.inputIndex, sourceIndex)
+                        readonly property string actionName: qsTr("第 %1 项：%2").arg(sourceIndex + 1).arg(details.name)
                         width: inputQueue.width - 6
                         height: 46
                         radius: Theme.radius
-                        color: inputHover.hovered ? Theme.hover : "transparent"
+                        readonly property bool conflicts: canvas.focusedConflict === sourceIndex
+                        readonly property bool located: conflicts || canvas.locatedInput === sourceIndex
+                        color: located ? Theme.selection : inputHover.hovered ? Theme.hover : "transparent"
+                        border.color: located ? (conflicts ? Theme.warning : Theme.focusRim) : "transparent"
                         HoverHandler { id: inputHover }
                         RowLayout {
                             anchors.fill: parent
@@ -358,32 +547,56 @@ ScrollView {
                             anchors.rightMargin: 2
                             spacing: 5
                             Label {
-                                text: input.index + 1
+                                objectName: "workspaceInputRowNumber"
+                                text: input.sourceIndex + 1
                                 horizontalAlignment: Text.AlignHCenter
-                                Layout.preferredWidth: 21
+                                Layout.preferredWidth: Math.max(21, String(canvas.files.length).length * 8)
                                 color: Theme.muted
                                 font.pixelSize: 11
                             }
                             LineIcon {
-                                name: input.details.directory ? "folder" : "file"
+                                name: input.details.kind === "folder" ? "folder" : "file"
                                 tint: Theme.emphasis
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 1
                                 Label {
+                                    id: inputName
+                                    objectName: "workspaceInputBasename"
                                     Layout.fillWidth: true
-                                    text: input.details.name || input.modelData.replace(/^.*[\\/]/, "")
+                                    text: input.details.name
                                     textFormat: Text.PlainText
                                     elide: Text.ElideMiddle
-                                    ToolTip.text: input.modelData
-                                    ToolTip.visible: truncated && inputHover.hovered
+                                    activeFocusOnTab: input.sameName
+                                    Accessible.description: input.sameName ? qsTr("同名输入，聚焦或悬停可查看路径") : ""
+                                    ToolTip {
+                                        id: identityTip
+                                        objectName: "workspaceInputPathTip"
+                                        delay: 500
+                                        timeout: 6500
+                                        visible: (inputName.truncated || input.sameName) &&
+                                                 (inputHover.hovered || inputName.activeFocus) &&
+                                                 canvas.currentInput(input.details)
+                                        // Only this deliberate, local disambiguation reads the
+                                        // displayed path. It is never indexed or persisted.
+                                        text: visible ? (canvas.files[input.sourceIndex] || "") : ""
+                                        width: Math.max(110, Math.min(380, canvas.width - 16))
+                                        contentItem: Label {
+                                            text: identityTip.text
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.WrapAnywhere
+                                        }
+                                    }
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: input.details.directory ? "文件夹" :
-                                          input.details.file ? [input.details.suffix, canvas.sizeLabel(input.details.bytes)]
-                                              .filter(Boolean).join(" · ") : "不可用"
+                                    text: input.details.kind === "folder" ? qsTr("文件夹") :
+                                          input.details.kind === "file" ?
+                                              [input.details.suffix === null ? qsTr("后缀不可确认") :
+                                               input.details.suffix ? "." + input.details.suffix : qsTr("无后缀"),
+                                               canvas.sizeLabel(input.details.bytes)].filter(Boolean).join(" · ")
+                                              : qsTr("不可确认")
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     color: Theme.muted
@@ -391,30 +604,48 @@ ScrollView {
                                 }
                             }
                             GlowButton {
-                                text: "预览"; quiet: true; compact: true
-                                visible: !!input.details.file && input.width >= 300
+                                objectName: "workspaceInputLocate"
+                                text: qsTr("定位"); quiet: true; compact: true
+                                visible: canvas.filteringInputs
+                                Accessible.name: qsTr("在原队列定位 %1").arg(input.actionName)
+                                onClicked: canvas.locateInput(input.details)
+                            }
+                            GlowButton {
+                                objectName: "workspaceInputPreview"
+                                text: qsTr("预览"); quiet: true; compact: true
+                                visible: input.details.kind === "file" && input.width >= 300
                                 enabled: !canvas.controller.inspecting
-                                onClicked: canvas.previewRequested(input.modelData)
+                                Accessible.name: qsTr("预览 %1").arg(input.actionName)
+                                onClicked: if (canvas.currentInput(input.details) && !canvas.controller.inspecting)
+                                    canvas.previewRequested(canvas.files[input.sourceIndex])
                             }
                             GlowButton {
+                                objectName: "workspaceInputUp"
                                 text: "↑"; quiet: true; compact: true
-                                Accessible.name: "上移 " + (input.details.name || "文件")
-                                ToolTip.visible: hovered; ToolTip.text: Accessible.name
-                                enabled: input.index > 0
-                                onClicked: canvas.moveRequested(input.index, input.index - 1)
+                                Accessible.name: qsTr("上移 %1").arg(input.actionName)
+                                ToolTip.visible: hovered; ToolTip.text: qsTr("在原队列上移")
+                                visible: !canvas.filteringInputs
+                                enabled: !canvas.filteringInputs && input.sourceIndex > 0
+                                onClicked: if (enabled && canvas.currentInput(input.details))
+                                    canvas.moveRequested(input.sourceIndex, input.sourceIndex - 1)
                             }
                             GlowButton {
+                                objectName: "workspaceInputDown"
                                 text: "↓"; quiet: true; compact: true
-                                Accessible.name: "下移 " + (input.details.name || "文件")
-                                ToolTip.visible: hovered; ToolTip.text: Accessible.name
-                                enabled: input.index + 1 < canvas.files.length
-                                onClicked: canvas.moveRequested(input.index, input.index + 1)
+                                Accessible.name: qsTr("下移 %1").arg(input.actionName)
+                                ToolTip.visible: hovered; ToolTip.text: qsTr("在原队列下移")
+                                visible: !canvas.filteringInputs
+                                enabled: !canvas.filteringInputs && input.sourceIndex + 1 < canvas.files.length
+                                onClicked: if (enabled && canvas.currentInput(input.details))
+                                    canvas.moveRequested(input.sourceIndex, input.sourceIndex + 1)
                             }
                             GlowButton {
+                                objectName: "workspaceInputRemove"
                                 glyph: "close"; quiet: true; compact: true; destructive: true
-                                Accessible.name: "移除 " + (input.details.name || "文件")
-                                ToolTip.visible: hovered; ToolTip.text: Accessible.name
-                                onClicked: canvas.removeRequested(input.index)
+                                Accessible.name: qsTr("从队列移除 %1").arg(input.actionName)
+                                ToolTip.visible: hovered; ToolTip.text: qsTr("从队列移除（不删除文件）")
+                                onClicked: if (canvas.currentInput(input.details))
+                                    canvas.removeRequested(input.sourceIndex)
                             }
                         }
                     }
@@ -502,19 +733,19 @@ ScrollView {
                         Layout.fillWidth: true
                         Label {
                             Layout.fillWidth: true
-                            text: outputRow.modelData.name
+                            text: outputRow.modelData.relativeName || outputRow.modelData.name
                             textFormat: Text.PlainText
                             elide: Text.ElideMiddle
                         }
                         Label {
-                            text: !outputRow.modelData.available ? "已移走或删除" :
+                            text: !outputRow.modelData.available ? "不可用" : !outputRow.modelData.canReuse ? "已变化" :
                                   outputRow.modelData.folder ? "文件夹" : canvas.sizeLabel(outputRow.modelData.bytes)
                             color: Theme.muted
                             font.pixelSize: 11
                         }
                         GlowButton {
                             text: "打开"; quiet: true; compact: true
-                            enabled: outputRow.modelData.available
+                            enabled: outputRow.modelData.canOpen
                             onClicked: canvas.resultFileRequested(canvas.resultIndex, outputRow.modelData.path)
                         }
                     }
@@ -541,14 +772,16 @@ ScrollView {
                         onClicked: canvas.continueRequested(canvas.task.toolId)
                     }
                     GlowButton {
-                        text: "用结果作输入"; quiet: true; compact: true
+                        objectName: "useWorkspaceResults"
+                        text: canvas.reviewOutputs ? "选择结果作输入" : "用结果作输入"
+                        quiet: true; compact: true
                         width: Math.min(implicitWidth, resultActions.width)
-                        visible: canvas.availableOutputs.length > 0
+                        visible: canvas.outputs.length > 0
                         onClicked: {
-                            if (canvas.availableOutputs.length > 256)
+                            if (canvas.reviewOutputs)
                                 canvas.resultRequested(canvas.resultIndex, canvas.task.directory)
                             else
-                                canvas.useOutputsRequested(canvas.resultIndex, canvas.availableOutputs)
+                                canvas.useOutputsRequested(canvas.resultIndex, canvas.outputs.map(item => item.path))
                         }
                     }
                 }

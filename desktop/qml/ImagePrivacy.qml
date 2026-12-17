@@ -2,11 +2,15 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "ToolHelpData.js" as HelpData
 import QtQuick.Dialogs
 
 SurfaceDialog {
     id: pane
     required property var controller
+    helpProvider: controller
+    helpId: "image.privacy_clean"
+    helpTool: controller.tools?.find(spec => spec.id === helpId) || null
     property var inputPaths: []
     property var images: []
     property var preview: null
@@ -426,11 +430,22 @@ SurfaceDialog {
                     Label { text: "清理模式" }
                     ComboBox {
                         id: mode
+                        readonly property string fieldHelp: HelpData.tip(pane.controller, pane.helpTool, {key: "mode"}, pane.helpEntry)
+                        hoverEnabled: !!fieldHelp
+                        Accessible.description: fieldHelp
+                        ToolHelpTip { target: mode; description: mode.fieldHelp }
                         model: ["彻底清理", "隐私清理", "仅清除定位", "自定义清理"]
                         Accessible.name: "清理模式"
                     }
                     Label { text: "重名" }
-                    ComboBox { id: collision; model: ["自动编号", "跳过", "该文件失败"]; Accessible.name: "重名处理" }
+                    ComboBox {
+                        id: collision
+                        readonly property string fieldHelp: HelpData.tip(pane.controller, pane.helpTool, {key: "conflict"}, pane.helpEntry)
+                        hoverEnabled: !!fieldHelp
+                        Accessible.description: fieldHelp
+                        ToolHelpTip { target: collision; description: collision.fieldHelp }
+                        model: ["自动编号", "跳过", "该文件失败"]; Accessible.name: "重名处理"
+                    }
                     Item { Layout.fillWidth: true }
                 }
                 Flow {
@@ -458,17 +473,39 @@ SurfaceDialog {
                     Label { text: "文件名规则" }
                     TextField {
                         id: nameRule
+                        readonly property string fieldHelp: HelpData.tip(pane.controller, pane.helpTool, {key: "naming"}, pane.helpEntry)
+                        hoverEnabled: !!fieldHelp
+                        Accessible.description: fieldHelp
+                        ToolHelpTip { target: nameRule; description: nameRule.fieldHelp }
                         Layout.fillWidth: true
                         enabled: !anonymous.checked
                         text: "{stem}-已清理"
                         placeholderText: "{stem} 原名，{n} 序号"
                         Accessible.name: "图片清理文件名规则"
                     }
-                    CheckBox { id: anonymous; text: "匿名文件名" }
-                    CheckBox { id: resetTimes; text: "重置文件时间" }
+                    CheckBox {
+                        id: anonymous
+                        readonly property string fieldHelp: HelpData.tip(pane.controller, pane.helpTool, {key: "anonymous"}, pane.helpEntry)
+                        hoverEnabled: !!fieldHelp
+                        Accessible.description: fieldHelp
+                        ToolHelpTip { target: anonymous; description: anonymous.fieldHelp }
+                        text: "匿名文件名"
+                    }
+                    CheckBox {
+                        id: resetTimes
+                        readonly property string fieldHelp: HelpData.tip(pane.controller, pane.helpTool, {key: "reset_times"}, pane.helpEntry)
+                        hoverEnabled: !!fieldHelp
+                        Accessible.description: fieldHelp
+                        ToolHelpTip { target: resetTimes; description: resetTimes.fieldHelp }
+                        text: "重置文件时间"
+                    }
                 }
                 CheckBox {
                     id: rewriteTiff
+                    readonly property string fieldHelp: HelpData.tip(pane.controller, pane.helpTool, {key: "allow_tiff_rewrite"}, pane.helpEntry)
+                    hoverEnabled: !!fieldHelp
+                    Accessible.description: fieldHelp
+                    ToolHelpTip { target: rewriteTiff; description: rewriteTiff.fieldHelp }
                     text: "允许无损重写 TIFF（可能改变文件大小）"
                     enabled: pane.modeIndex === 0
                 }
