@@ -26,7 +26,7 @@ def fixture(tmp):
 
 def test_sync_copy_only_and_opt_in_updates(tmp_path):
     run, plan, _, dst = fixture(tmp_path)
-    data = json.loads(plan.read_text())
+    data = json.loads(plan.read_text(encoding='utf-8'))
     assert data['copy'] == ['new.txt'] and data['updates'] == ['change.txt']
     assert data['conflicts'] == ['blocked/child.txt']
     for updates in (False, True):
@@ -37,7 +37,7 @@ def test_sync_copy_only_and_opt_in_updates(tmp_path):
         if updates:
             assert candidate.read_bytes() == b'new version'
         assert not (Path(files)/'blocked').exists()
-        assert not json.loads(Path(summary).read_text())['original_target_modified']
+        assert not json.loads(Path(summary).read_text(encoding='utf-8'))['original_target_modified']
         assert (dst/'change.txt').read_bytes() == b'target original'
         assert (dst/'only.txt').exists() and not (dst/'new.txt').exists()
 
@@ -151,7 +151,7 @@ def test_sync_flags_case_and_normalized_unicode_collisions(tmp_path):
     (src / 'Café.txt').write_text('original')
     (dst / 'Cafe\u0301.txt').write_text('different')
     package, = run('folder.sync_plan', [src, dst], tmp_path / 'portable')['files']
-    data = json.loads(Path(package).read_text())
+    data = json.loads(Path(package).read_text(encoding='utf-8'))
     assert 'Ascii.txt' in data['conflicts'] and 'Café.txt' in data['conflicts']
     assert not {'Ascii.txt', 'Café.txt'}.intersection(data['copy'])
 
@@ -161,7 +161,7 @@ def test_sync_does_not_export_internal_task_receipts(tmp_path):
     (src / '.omnora-commit.json').write_text('private receipt')
     plan, = run('folder.sync_plan', [src, dst], tmp_path / 'receipt-plan')['files']
     package, _ = run('folder.sync_apply', [Path(plan)], tmp_path / 'receipt-package')['files']
-    assert '.omnora-commit.json' not in Path(plan).read_text()
+    assert '.omnora-commit.json' not in Path(plan).read_text(encoding='utf-8')
     assert not (Path(package) / '.omnora-commit.json').exists()
 
 

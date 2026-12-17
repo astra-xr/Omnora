@@ -243,6 +243,26 @@ def test_handoff_rejects_changed_tree_without_publication(tmp_path, tool, change
     assert changed and list(out.iterdir()) == []
 
 
+@pytest.mark.parametrize('tool', ['file.copy_tree', 'file.zip_handoff'])
+def test_handoff_rechecks_nested_names_with_unchanged_directory_stamp(tmp_path, tool, monkeypatch):
+    root = tmp_path / 'root'
+    nested = root / 'empty'
+    nested.mkdir(parents=True)
+    (root / 'z.txt').write_bytes(b'last')
+    out = tmp_path / 'out'
+    stamp = batch_handoff.file_stamp
+    monkeypatch.setattr(batch_handoff, 'file_stamp',
+                        lambda info: () if stat.S_ISDIR(info.st_mode) else stamp(info))
+
+    def add_child(event, **details):
+        if event == 'progress' and details.get('message') == 'z.txt':
+            (nested / 'added.txt').write_bytes(b'new')
+
+    with pytest.raises(ValueError, match='已变化'):
+        execute(dict(tool=tool, inputs=[str(root)], output=str(out), params={}), add_child)
+    assert (nested / 'added.txt').is_file() and not list(out.iterdir())
+
+
 def test_cli_handoff_hash_and_sync_agree_on_whole_tree(tmp_path):
     import sys
 

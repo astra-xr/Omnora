@@ -76,15 +76,35 @@ def _selection(ctx, inputs):
 
 
 def _check_snapshot(ctx, entries):
-    for path, _, before in entries:
+    # Directory timestamps can remain unchanged across edits on Windows.
+    # Match direct children against the bounded selection without opening new files.
+    children = {}
+    for _, member, _ in entries:
+        ctx.check()
+        if len(member.parts) > 1:
+            children.setdefault(member.parent, set()).add(member.name)
+
+    for path, member, before in entries:
         ctx.check()
         try:
             checked_path(str(display_path(path)))
             current = path.lstat()
+            if stat_is_link(current) or current.st_mode != before.st_mode or file_stamp(current) != file_stamp(before):
+                raise ValueError(CHANGED)
+            if stat.S_ISDIR(before.st_mode):
+                remaining = children.get(member, set())
+                with os.scandir(path) as listing:
+                    for child in listing:
+                        ctx.check()
+                        if child.name.casefold() == INTERNAL_RECEIPT:
+                            continue
+                        if child.name not in remaining:
+                            raise ValueError(CHANGED)
+                        remaining.remove(child.name)
+                if remaining:
+                    raise ValueError(CHANGED)
         except OSError:
             raise ValueError(CHANGED) from None
-        if stat_is_link(current) or current.st_mode != before.st_mode or file_stamp(current) != file_stamp(before):
-            raise ValueError(CHANGED)
 
 
 def _write_exact(ctx, source, sink, expected, *, hash_bytes=False):

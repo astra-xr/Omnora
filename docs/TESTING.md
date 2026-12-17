@@ -1,5 +1,9 @@
 # 实际测试记录
 
+## 3.1.0 · 发布前复测
+
+初次 [Windows 构建](https://github.com/astra-xr/Omnora/actions/runs/49993603398) 的后端回归出现 3 项失败。目录时间戳可能未及时变化，在提交交付物前重新枚举直接成员并比较名称，新增两项嵌套目录时间戳不变的回归。同步测试按 UTF-8 读取 JSON，避免依赖系统默认编码。Windows 本机运行 `python -m pytest -q -ra tests/test_sync_copy.py tests/test_batch_handoff.py tests/test_delivery_verify.py tests/test_file_snapshot.py tests/test_delivery_supplement.py`，92 通过，7 跳过，0 失败。Ubuntu CI 已补齐 LibreOffice Calc 与 Impress，重测通过。
+
 ## 3.1.0 · Windows 本机验收
 
 - 64 位 Windows、MSVC、Qt 6.8.3、Python 3.11，独立目录配置 `-DOMNORA_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release`。执行 `cmake --build build/windows-r13-310 --parallel 6`、`cmake --install` 和 `ctest --test-dir build/windows-r13-310 -C Release --output-on-failure`，21 项全过。
