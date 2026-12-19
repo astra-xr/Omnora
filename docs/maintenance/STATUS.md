@@ -1,5 +1,9 @@
 # 当前进度
 
+## 2026-12-19 · 用户文档整理
+
+新增正式版[用户手册](../user/README.md)、[工具目录](../features/README.md)和反馈模板，更新双语首页与网站入口。目录根据工具清单和中文帮助生成，核对 184 项。仅调整文档与相关维护脚本，未重新发布安装包。
+
 ## 3.1.0 · Windows x64 · 已发布 · 2026-12-17
 
 [v3.1.0 正式版](https://github.com/astra-xr/Omnora/releases/tag/v3.1.0) 对应 [850390b](https://github.com/astra-xr/Omnora/commit/850390b51cb293ccd7df488459dc4e69f8d89d72)。[持续集成](https://github.com/astra-xr/Omnora/actions/runs/49995992982) 4 项通过。[发布流程](https://github.com/astra-xr/Omnora/actions/runs/49995992808) 完成安装冒烟和 14 组原目录升级、回滚验证，含上一正式版 3.0.6。[官网下载与校验](https://astra-xr.github.io/Omnora/download/)

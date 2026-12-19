@@ -5,6 +5,9 @@
 | 读者 | 入口 |
 | --- | --- |
 | 初次使用 | [用户手册](user/README.md) |
+| 查工具与格式 | [分类目录](features/README.md) · [查看器格式表](user/viewer.md) |
+| 使用中遇到问题 | [常见问题](user/faq.md) · [隐私说明](user/privacy.md) |
+| English | [Quick start](user/quickstart.en.md) |
 | 开发者与插件作者 | [开发指南](developer/README.md) |
 | 维护者 | [维护与交接](maintenance/README.md) |
 | 查询正式版证据 | [发布验收索引](releases/README.md) |

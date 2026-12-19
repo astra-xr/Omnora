@@ -2,7 +2,7 @@ Omnora / 万象 — Windows installer
 
 The Omnora application is covered by the MIT license in this directory.
 
-Qt 6.8.3 — LGPL-3.0. FormaBox dynamically loads the Qt libraries supplied in
+Qt 6.8.3 — LGPL-3.0. Omnora dynamically loads the Qt libraries supplied in
 the application directory. These files can be replaced with ABI-compatible
 builds. The Omnora distribution terms permit modification for your own use
 and reverse engineering for debugging those modifications. The GNU GPL and

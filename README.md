@@ -4,11 +4,11 @@
 
 **3.1.0 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载与安装](https://github.com/astra-xr/Omnora/releases/tag/v3.1.0) | [文档中心](docs/README.md)
 
-**184 项内置工具 · 查看器登记 114 个扩展名及 7 个特定文件名 · 38 篇页面指南**
+[184 项工具](docs/features/README.md) · [查看器支持格式](docs/user/viewer.md) · [用户手册](docs/user/README.md) · [常见问题](docs/user/faq.md)
+
+把扫描讲义变成可搜索的 PDF，给整批照片统一格式，或把反复使用的操作保存为工作流。日常处理在本机完成，无需账号，默认保留原件。
 
 ![万象 Windows 工作台实拍](site/assets/workbench-glass.webp)
-
-在同一工作台转换、阅读、整理和批量处理文件，串联重复操作，管理本地资料及任务产物。日常文件处理在本机完成，无需注册账号，默认保留原件。
 
 ## 核心功能
 
@@ -26,6 +26,16 @@
 
 查看器对 PDF 显示原页面；Office、电子书和网页主要采用结构化阅读，不保证原版排版。部分格式或工具需要可选组件、模型或特定输入条件。详见[用户手册](docs/user/README.md)。
 
+## 两个常用场景
+
+**批量转换照片**　拖入多张图片，一次设置格式和质量。运行后从历史记录打开副本，核对画质和大小。
+
+![图片格式转换的批量输入、输出格式和质量设置](site/assets/batch.webp)
+
+**整理课程资料**　在「自动化」中选择「学习资料归档」模板。预演时检查分支，扫描 PDF 做文字识别，Office 文档转为 PDF，图片单独压缩。[查看操作步骤](docs/user/study.md)
+
+![学习资料归档工作流的三条分支](site/assets/automation.webp)
+
 ## 下载与安装
 
 - [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.0/Omnora-3.1.0-Windows-x64-Full-Setup.exe)（约 432 MB）
@@ -41,7 +51,7 @@
 2. 选择推荐操作或打开全部工具，确认参数及输出目录。
 3. 提交任务，在历史记录中查看进度、产物或脱敏诊断。重复操作可保存为预设或工作流。
 
-[桌面工作台](docs/DESKTOP.md) · [工作流](docs/WORKFLOWS.md) · [文档查看器](docs/maintenance/DOCUMENT-VIEWER.md) · [本地插件](docs/EXTENSIONS.md)
+[桌面工作台](docs/DESKTOP.md) · [工作流](docs/WORKFLOWS.md) · [文档查看器](docs/user/viewer.md) · [本地插件](docs/EXTENSIONS.md)
 
 ## 3.1.0 新增
 
@@ -51,10 +61,10 @@
 
 文件内容默认本地处理；主动检查更新、下载模型等操作需要网络。可选正文索引在本机以明文 SQLite 保存，可关闭并清除。任务进程隔离不等于所有解析器均具备 OS 沙箱；处理不可信文件仍应谨慎。
 
-万象源码采用 [MIT 许可](LICENSE)，随包第三方组件按各自许可分发。[安全边界](docs/SECURITY.md) · [第三方依赖与许可](docs/DEPENDENCIES.md) · [漏洞报告](SECURITY.md)
+万象源码采用 [MIT 许可](LICENSE)，随包第三方组件按各自许可分发。[隐私说明](docs/user/privacy.md) · [安全边界](docs/SECURITY.md) · [第三方依赖与许可](docs/DEPENDENCIES.md) · [漏洞报告](SECURITY.md)
 
 ## 开发与贡献
 
 桌面端使用 C++20、Qt 6、QML，文件处理使用独立 Python worker 与成熟第三方引擎。
 
-[开发指南与构建](docs/developer/README.md) · [贡献指南](CONTRIBUTING.md) · [路线图](ROADMAP.md) · [维护与交接](docs/maintenance/README.md) · [历史记录](docs/archive/README.md)
+[开发指南与构建](docs/developer/README.md) · [贡献指南](CONTRIBUTING.md) · [路线图](ROADMAP.md)

@@ -16,6 +16,10 @@
 
 文档改动无需自动提升软件版本；功能发布由维护者按实际验收决定。项目源码采用 [MIT 许可](LICENSE)，第三方组件须保留各自许可。仅提交你有权贡献的内容。
 
+## 工具目录维护
+
+工具清单或中文离线帮助变更后，在仓库根目录运行 `python scripts/build_tool_docs.py`，再运行 `python scripts/build_tool_docs.py --check`。请将生成的[工具目录](docs/features/README.md)与相关改动一起提交。
+
 ## English
 
 Issues, documentation fixes, tests and focused pull requests are welcome. Include reproduction steps, the version and Windows environment, and sanitized samples. See the developer guide for build/test commands. Do not claim unrun tests passed or include private data. Discuss large changes first and report security issues privately where possible. Contributions must be compatible with the project's MIT license and applicable third-party terms.

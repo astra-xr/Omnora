@@ -4,7 +4,9 @@ A free, open-source, privacy-first file processing and automation workspace for 
 
 **3.1.0 · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download](https://github.com/astra-xr/Omnora/releases/tag/v3.1.0) | [Documentation (Chinese)](docs/README.md)
 
-**184 built-in tools · 114 registered viewer extensions and 7 specific filenames · 38 in-app guides**
+[Quick start in English](docs/user/quickstart.en.md) · [184 tools](docs/features/README.md) · [Viewer formats](docs/user/viewer.md)
+
+The interface is in Simplified Chinese. The English guide includes a menu translation table.
 
 ![Omnora Windows workspace](site/assets/workbench-glass.webp)
 
@@ -25,6 +27,16 @@ Convert, read, organize and batch-process files in one workspace. Chain repetiti
 | Privacy & extensions | Metadata cleanup, reviewed redaction, sanitized diagnostics, local declarative and signed plugins |
 
 PDF pages are rendered visually. Office documents, ebooks and web pages mainly use structured reading rather than original-layout rendering. Some formats and tools require optional components or model downloads.
+
+## Two workflows in practice
+
+**Convert a photo folder.** Select the output format and quality once, then review the copies in History.
+
+![Batch image conversion](site/assets/batch.webp)
+
+**Organize study materials.** The study template routes scanned PDFs to OCR, office documents to PDF conversion and photos to compression.
+
+![Study workflow branches](site/assets/automation.webp)
 
 ## Download and install
 
