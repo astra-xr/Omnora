@@ -16,9 +16,11 @@
 #include "taskreplydecoder.h"
 #include "extensionstore.h"
 #include "flowschedule.h"
+#include "flowreviewreceipt.h"
 #include "inspectionrunner.h"
 #include "documentviewerservice.h"
 #include "inputassistservice.h"
+#include "folderintakeservice.h"
 #include "librarycomparison.h"
 #include "previewservice.h"
 #include "projectcatalog.h"
@@ -41,6 +43,7 @@ class Controller final : public QObject {
  Q_PROPERTY(bool systemDark READ systemDark NOTIFY systemThemeChanged)
  Q_PROPERTY(QObject *documentViewer READ documentViewer CONSTANT)
  Q_PROPERTY(QObject *inputAssist READ inputAssist CONSTANT)
+ Q_PROPERTY(QObject *folderIntake READ folderIntake CONSTANT)
  Q_PROPERTY(bool inspecting READ inspecting NOTIFY inspectionChanged)
  Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
  Q_PROPERTY(QStringList favorites READ favorites NOTIFY favoritesChanged)
@@ -63,7 +66,9 @@ public:
  QVariantList jobs() const {return m_jobs;}
  QStringList draftTaskIds() const { return taskDrafts.ids(m_activeProject); }
  Q_INVOKABLE QVariantMap reviewTaskDraft(const QString &id, const QVariantList &inputs) const {
-  return taskDrafts.review(id, m_activeProject, inputs);
+  auto result = taskDrafts.review(id, m_activeProject, inputs);
+  if (result.value("fromFailure").toBool() && !taskStore.isCurrentFailure(id)) return {};
+  return result;
  }
  QString status() const {return m_status;}
  QString historyWarning() const { return m_historyWarning; }
@@ -72,6 +77,7 @@ public:
  bool systemDark() const;
  QObject *documentViewer() { return &viewer; }
  QObject *inputAssist() { return &inputAssistance; }
+ QObject *folderIntake() { return &folderIntakeService; }
  bool inspecting() const { return inspection.busy(); }
  QVariantList presets() const { return m_presets; }
  QStringList favorites() const { return m_favorites; }
@@ -116,6 +122,11 @@ public:
  Q_INVOKABLE QString addLibraryMembers(const QString &id, const QStringList &paths, const QString &projectId,
                                        const QString &taskId) { return projectCatalog.addLibraryMembers(id, paths, projectId, taskId); }
  Q_INVOKABLE QString removeLibraryMember(const QString &id, const QString &asset) { return projectCatalog.removeLibraryMember(id, asset); }
+ Q_INVOKABLE QString libraryCatalogRevision() const { return projectCatalog.libraryCatalogRevision(); }
+ Q_INVOKABLE QString removeReviewedLibraryMember(const QString &id, const QString &asset, const QString &path,
+                                                const QStringList &tags, const QString &revision) {
+  return projectCatalog.removeReviewedLibraryMember(id, asset, path, tags, revision);
+ }
  Q_INVOKABLE QVariantMap libraryInputs(const QString &id, const QString &asset) const { return projectCatalog.libraryInputs(id, asset); }
  Q_INVOKABLE QString changeMemberTag(const QString &id, const QString &asset, const QString &label, bool add) {
   return projectCatalog.changeMemberTags(id, {asset}, label, add);
@@ -125,6 +136,10 @@ public:
  }
  Q_INVOKABLE QVariantList filterLibraryMembers(const QVariantList &members, const QVariantMap &filter) const {
   return ProjectCatalog::filterMembers(members, filter);
+ }
+ Q_INVOKABLE QVariantMap libraryInputReceipt(const QString &id, const QVariantMap &filter, const QStringList &shown,
+                                           const QVariantMap &selection) const {
+  return projectCatalog.libraryInputReceipt(id, filter, shown, selection);
  }
  Q_INVOKABLE QVariantMap filteredLibraryInputs(const QString &id, const QVariantMap &filter, const QStringList &shown) const {
   return projectCatalog.libraryInputs(id, {}, filter, shown);
@@ -220,6 +235,10 @@ public:
                                         int limit, bool problemsOnly);
  Q_INVOKABLE QString exportTaskLog(const QString &taskId, const QVariantMap &reviewed, const QUrl &destination,
                                    int limit, bool problemsOnly, bool summaryOnly, const QString &format) const;
+ // Private, read-only worker: the caller must confirm the same UI revision before submitting.
+ Q_INVOKABLE void startToolPreflight(const QString &ticket, const QVariantList &steps,
+                                     const QVariantList &inputs, const QString &output, bool independent);
+ Q_INVOKABLE void cancelToolPreflight();
  Q_INVOKABLE QVariantMap jobPreflight(const QStringList &toolIds, const QVariantList &inputs, const QString &output) const;
  Q_INVOKABLE QString taskDiagnosticBatch(const QStringList &taskIds);
  Q_INVOKABLE QString exportTaskDiagnosticBatch(const QStringList &taskIds, const QUrl &destination);
@@ -250,6 +269,8 @@ public:
  Q_INVOKABLE QString submitScanRetry(int index, const QString &report, const QVariantList &paths, const QString &output);
  Q_INVOKABLE void submitWorkflow(QVariantList steps,QVariantList inputs,QString output);
  Q_INVOKABLE QString submitGraph(const QVariantMap &workflow, const QVariantList &inputs, const QString &output);
+ Q_INVOKABLE QString submitReviewedGraph(const QVariantMap &workflow, const QVariantList &inputs,
+                                         const QString &output, const QString &snapshot);
  Q_INVOKABLE QString submitGraphSample(const QVariantMap &workflow, const QVariantList &samples);
  void resetFlowObservations() { flowSchedule.resetObservations(); }
  Q_INVOKABLE QVariantMap flowRule() const;
@@ -261,6 +282,7 @@ public:
  void setKeepInTray(bool enabled);
  Q_INVOKABLE void previewGraph(const QVariantMap &workflow, const QVariantList &inputs);
  Q_INVOKABLE QVariantList flowNodes(const QString &taskId) const;
+ Q_INVOKABLE QVariantMap flowNodeIssuePage(const QString &taskId,const QString &nodeId,const QString &group,int page) const;
  Q_INVOKABLE QString approveFlow(const QString &taskId, const QString &nodeId, const QString &token);
  Q_INVOKABLE bool revealFlowOutput(const QString &taskId, const QString &relative);
  Q_INVOKABLE bool hasFlowReport(const QString &taskId) const;
@@ -269,6 +291,8 @@ public:
  Q_INVOKABLE void pauseRunningBatch(int index);
  Q_INVOKABLE void pauseQueued(int index, bool paused);
  Q_INVOKABLE void retry(int index);
+ Q_INVOKABLE QString retryTask(const QString &taskId);
+ Q_INVOKABLE qint64 latestTaskEventTime(const QString &taskId) const;
  Q_INVOKABLE QString readWorkflow(const QUrl &url);
  Q_INVOKABLE bool writeWorkflow(const QUrl &url, const QString &text);
  Q_INVOKABLE void openFolder(QString path);
@@ -282,6 +306,7 @@ signals:
  void draftTasksChanged();
  void taskEventsChanged(const QString &taskId);
  void inspectionChanged();
+ void toolPreflightReady(const QString &ticket, const QVariantMap &result);
  void presetsChanged();
  void favoritesChanged();
  void projectsChanged();
@@ -321,7 +346,11 @@ private:
  mutable bool helpSearchReady = false;
  DocumentViewerService viewer;
  InputAssistService inputAssistance;
+ FolderIntakeService folderIntakeService;
  InspectionRunner inspection;
+ InspectionRunner toolAdmission;
+ QJsonObject nextToolCheck;
+ FlowReviewReceipt flowReview;
  PreviewService previews;
  TaskStore taskStore;
  TaskDrafts taskDrafts;
@@ -366,12 +395,12 @@ private:
  void startJob(WorkerSlot &slot, Request request, bool heavy);
  void finishJob(WorkerSlot &slot, QVariantMap values);
  void readWorkerOutput(WorkerSlot &slot, bool finished = false);
- bool storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight);
+ bool storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight, bool claimRetry = false);
  void reportHistoryError(const QString &error);
- void enqueue(QJsonObject request, QString title, int existing = -1, const QString &jobId = {},
-              const QStringList &scanSources = {});
+ bool enqueue(QJsonObject request, QString title, int existing = -1, const QString &jobId = {},
+              const QStringList &scanSources = {}, const QString &batchParentId = {});
  QString submitGraphJob(const QVariantMap &workflow, const QVariantList &inputs, const QString &output, const QString &jobId,
-                        const QString &title = {});
+                        const QString &title = {}, const QStringList &idleNodes = {});
  QString flowOutputRoot(const QString &taskId, QString *state = nullptr) const;
  void update(int index, QVariantMap values, const QJsonObject *request = nullptr, bool inFlight = false);
  void setStatus(QString);

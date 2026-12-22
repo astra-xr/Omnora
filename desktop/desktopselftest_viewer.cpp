@@ -1,4 +1,5 @@
 #include "desktopselftest_helpers.h"
+#include "selftestclipboard.h"
 #include "controller.h"
 
 #include <QClipboard>
@@ -223,23 +224,26 @@ bool verifyDocumentViewer(QQmlApplicationEngine &engine, QObject *root, Controll
     const auto previewText = textView->property("text").toString();
     if (previewText.contains(QStringLiteral("已完成")) || previewText.contains("subjects.tsv") ||
         previewText.contains(samples.path())) return false;
-    auto *clipboard = QGuiApplication::clipboard();
-    const auto previousClipboard = clipboard->text();
-    const auto restoreClipboard = qScopeGuard([&] { clipboard->setText(previousClipboard); });
+    // Never snapshot or "restore" someone else's text/MIME formats. An
+    // explicitly enabled system test belongs on a disposable clipboard.
+    if (!ExcerptClipboard::verify("viewer-search-summary", [&] {
+            auto *clipboard = QGuiApplication::clipboard();
+            return clipboard && summary.property("copyReport").callWithInstance(summary).toBool() &&
+                   clipboard->text() == previewText;
+        })) return false;
     const auto destination = reportDir.filePath(QStringLiteral("查找摘要.txt"));
     const auto destinationUrl = engine.toScriptValue(QUrl::fromLocalFile(destination));
     const auto saveReport = [&] {
         return summary.property("saveReport").callWithInstance(summary, {destinationUrl}).toBool();
     };
-    if (!summary.property("copyReport").callWithInstance(summary).toBool() ||
-        clipboard->text() != previewText || !saveReport() ||
+    if (!saveReport() ||
         contents(destination) != previewText.toUtf8() ||
         saveReport() || contents(destination) != previewText.toUtf8() ||
         !invokeQml(summary, "close") || !waitForVerification([&] {
             return !summaryGuard || !summaryGuard->property("visible").toBool();
         }))
         return false;
-    qInfo("Viewer search summary verified: authentic search snapshot, no source name or excerpt by default, copied/saved exactly, no overwrite.");
+    qInfo("Viewer search summary verified: authentic search snapshot, no source name or excerpt by default, exact saved text, no overwrite.");
     if (!invokeQml(collection, "selectResult", {QJSValue(0)}) || !ready(rows) ||
         !waitForVerification([&] {
             return pane.property("reader").property("coordinate").toString() == "B3";
@@ -274,10 +278,11 @@ bool verifyDocumentViewer(QQmlApplicationEngine &engine, QObject *root, Controll
             return !pane.property("visible").toBool() && pdf.property("visible").toBool() &&
                    pdf.property("sizes").property("length").toInt() == 2 &&
                    QFileInfo(image).isFile() && !controller.inspecting();
-        }, 20000) || !invokeQml(pdf, "close") ||
-        !waitForVerification([&] { return !pdf.property("visible").toBool(); }) ||
-        !invokeQml(window, "openWorkspace", {QJSValue("viewer")}) ||
-        !waitForVerification([&] { return pane.property("pdfCard").toBool(); }) ||
+        }, 20000) || !pdf.property("returnsToViewer").toBool() || !invokeQml(pdf, "leave") ||
+        !waitForVerification([&] {
+            return !pdf.property("visible").toBool() && pane.property("opened").toBool() &&
+                   pane.property("pdfCard").toBool() && pane.property("requested").toString() == path;
+        }) ||
         pane.property("choices").property("length").toInt() != sessionCount ||
         pane.property("marks").property("length").toInt() != 3 ||
         mark(QStringLiteral("PDF 应使用自身书签")) != 0 ||

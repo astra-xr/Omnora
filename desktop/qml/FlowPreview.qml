@@ -9,7 +9,7 @@ SurfaceDialog {
     required property var controller
     helpProvider: controller
     helpId: "page.flowPreview"
-    signal submitted()
+    signal submitted(string taskId)
     signal locate(string nodeId, string advice)
     property var editorRef: null
     property string stopId: ""
@@ -47,10 +47,17 @@ SurfaceDialog {
         typeof controller?.copyText === "function"
 
     title: "运行前预演"
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(760, parent.width - 32)
-    height: Math.min(560, parent.height - 32)
+    // The editor already spends space on its header, canvas and footer. A
+    // secondary dialog must use the window, not subtract that chrome again.
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    width: Math.min(760, Math.max(0, (parent?.width || 0) - 32))
+    height: Math.min(560, Math.max(0, (parent?.height || 0) - 32))
+    readonly property bool compactReview: height < 500
+    padding: compactReview ? 10 : 16
+    spacing: compactReview ? 5 : 12
     modal: true
+    focus: true
     onAboutToHide: {
         expireSummary()
         pending = false
@@ -121,6 +128,7 @@ SurfaceDialog {
     }
 
     function showPlan(target) {
+        resetNodeFilter()
         stopId = target
         libraryScope = null
         workflowName = target ? "仅运行至 " + target + "（含其上游）" : "全部节点"
@@ -129,6 +137,7 @@ SurfaceDialog {
     }
 
     function showLibraryPlan(scope, url, output) {
+        resetNodeFilter()
         libraryScope = scope
         destination = output
         workflow = null
@@ -201,7 +210,8 @@ SurfaceDialog {
         snapshot = ""
         errorNode = ""
         checkedInputs = -1
-        resetNodeFilter()
+        // A rescan replaces authority (rows, snapshot and reviewed report),
+        // not the user's display filter. New sessions reset the filter.
         rows = []
         summary = null
         ready = false
@@ -263,10 +273,11 @@ SurfaceDialog {
             if (result.snapshot !== snapshot || output !== destination)
                 return invalidate("输入、流程或检查结果已变化，未提交。请重新预演后确认。")
             if (!sameSelection()) return
-            const failure = controller.submitGraph(workflow, files, output)
+            const size = controller.jobs?.length || 0
+            const failure = controller.submitReviewedGraph(workflow, files, output, result.snapshot)
             if (failure) return invalidate(failure)
             close()
-            submitted()
+            submitted(controller.jobs?.length > size ? (controller.jobs[controller.jobs.length - 1].taskId || "") : "")
             return
         }
         snapshot = result.snapshot
@@ -278,6 +289,16 @@ SurfaceDialog {
                : !hasRoute ? "没有输入进入处理工具，请检查筛选条件。"
                : blocked ? "有 " + blocked + " 个节点需要修正，修正后再预演。"
                : "每步最多展示 12 条路径。运行前复核全部输入信息，其中 " + result.hashed + " 份校验内容。"
+    }
+
+    function locateResult(row) {
+        // The cursor is an index in the filtered view, not in the workflow.
+        // Both mouse and keyboard locate by the actual node ID, and neither
+        // can activate a task or access the editor from a library review.
+        if (!row || !editorRef || !ready || pending || !sameSelection()) return
+        const issues = row.issues || []
+        const issue = issues.find(item => item.blocking) || issues[0]
+        jump(row.id, issue ? issue.message + "。" + issue.action : qsTr("可在右侧修改节点参数。"))
     }
 
     function jump(nodeId, advice) {
@@ -382,6 +403,7 @@ SurfaceDialog {
     }
 
     contentItem: ColumnLayout {
+        spacing: pane.compactReview ? 3 : 5
         Label {
             Layout.fillWidth: true
             visible: !!pane.workflowName
@@ -438,7 +460,17 @@ SurfaceDialog {
                 placeholderText: qsTr("筛选节点名称、标识或类型")
                 Accessible.name: qsTr("筛选预演节点")
                 Accessible.description: qsTr("只筛选显示，不改变运行范围")
-                Keys.onDownPressed: if (previewList.count) previewList.forceActiveFocus()
+                // A candidate-list arrow belongs to the input method.
+                Keys.enabled: !inputMethodComposing
+                Keys.onDownPressed: event => {
+                    if (event.modifiers !== Qt.NoModifier || !previewList.count) {
+                        event.accepted = false
+                        return
+                    }
+                    previewList.currentIndex = 0
+                    previewList.positionViewAtBeginning()
+                    previewList.forceActiveFocus(Qt.TabFocusReason)
+                }
             }
             GlowButton {
                 objectName: "workflowPreviewClearFilter"
@@ -484,15 +516,33 @@ SurfaceDialog {
                 Accessible.description: qsTr("没有输入的节点，或没有文件通过的筛选分支。")
             }
         }
-        Label {
-            objectName: "workflowPreviewShownCount"
+        RowLayout {
             Layout.fillWidth: true
             visible: pane.ready
-            text: qsTr("显示 %1 / %2 个节点。筛选不改变运行范围。")
-                .arg(pane.shownRows.length).arg(pane.rows.length)
-            textFormat: Text.PlainText
-            color: Theme.secondary
-            wrapMode: Text.Wrap
+            spacing: 4
+            Label {
+                objectName: "workflowPreviewShownCount"
+                Layout.fillWidth: true
+                text: qsTr("显示 %1 / %2 个节点。筛选不改变运行范围。")
+                    .arg(pane.shownRows.length).arg(pane.rows.length)
+                    + (pane.editorRef && !pane.compactReview ? qsTr(" ↑↓ 浏览，Enter 定位节点。") : "")
+                textFormat: Text.PlainText
+                color: Theme.secondary
+                wrapMode: Text.Wrap
+            }
+            GlowButton {
+                objectName: "workflowPreviewRevealBlockers"
+                text: qsTr("查看全部需修正")
+                compact: true
+                quiet: true
+                visible: pane.stateCounts.blocked > pane.shownRows.filter(entry => entry.state?.blocked).length
+                Accessible.description: qsTr("清除查询并只显示会阻止运行的节点，不会运行任务。")
+                onClicked: {
+                    filterQuery.clear()
+                    pane.nodeFilter = "blocked"
+                    filterQuery.forceActiveFocus(Qt.TabFocusReason)
+                }
+            }
         }
         Label {
             Layout.fillWidth: true
@@ -511,8 +561,28 @@ SurfaceDialog {
             objectName: "flowPreviewRows"
             model: pane.shownRows
             activeFocusOnTab: true
+            enabled: pane.ready && count > 0
             Accessible.name: qsTr("预演节点及提示")
-            onModelChanged: positionViewAtBeginning()
+            Accessible.description: pane.editorRef ? qsTr("上下键选择，回车定位到编辑器，不会运行。") : qsTr("上下键浏览节点。")
+            onModelChanged: {
+                currentIndex = pane.shownRows.length ? 0 : -1
+                positionViewAtBeginning()
+            }
+            highlightMoveDuration: 0
+            highlightResizeDuration: 0
+            highlight: Rectangle {
+                visible: previewList.activeFocus
+                color: "transparent"
+                border.color: Theme.focusRim
+                border.width: 1
+                radius: Theme.radius
+            }
+            Keys.onPressed: event => {
+                if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier ||
+                        (event.key !== Qt.Key_Enter && event.key !== Qt.Key_Return)) return
+                event.accepted = true
+                pane.locateResult(pane.shownRows[currentIndex]?.row)
+            }
             delegate: Column {
                 id: row
                 required property var modelData
@@ -520,7 +590,6 @@ SurfaceDialog {
                 spacing: 3
                 readonly property var result: modelData.row
                 readonly property var issues: result.issues || []
-                readonly property var firstIssue: issues.find(issue => issue.blocking) || issues[0]
                 RowLayout {
                     width: parent.width
                     Label {
@@ -540,8 +609,7 @@ SurfaceDialog {
                         enabled: !pane.pending
                         text: "定位节点"
                         compact: true
-                        onClicked: pane.jump(row.result.id, row.firstIssue
-                            ? row.firstIssue.message + "。" + row.firstIssue.action : "可在右侧修改节点参数。")
+                        onClicked: pane.locateResult(row.result)
                     }
                 }
                 Repeater {

@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "WorkspaceInputOrder.js" as Order
 
 // Review-only handoff. The caller owns the live session, and must still
 // revalidate this token and the actual input metadata before applying it.
@@ -10,11 +11,13 @@ SurfaceDialog {
     objectName: "inputBatchReview"
     property string revision: ""
     signal confirmed(string revision)
+    signal editRequested(string revision)
     signal cancelled()
 
     property var proposal: ({})
     property bool invalidated: false
     property string pending: ""
+    property bool editInstead: false
     readonly property bool restoring: proposal.kind === "restore"
     readonly property bool keeping: proposal.kind === "keep"
     readonly property int originalCount: proposal.originalCount || 0
@@ -47,16 +50,18 @@ SurfaceDialog {
 
     function snapshot(rows) {
         return Array.from(rows || []).slice(0, 16).map(row => ({
-            name: String(row?.name || qsTr("未命名输入")).replace(/[\r\n\t]/g, " "),
+            name: Order.safeDisplay(String(row?.name || qsTr("未命名输入"))),
             ordinal: count(row?.ordinal)
         }))
     }
 
     function show(model) {
         pending = ""
+        editInstead = false
         invalidated = false
         proposal = {
             kind: model?.kind,
+            manual: model?.kind === "activate" && model.manual === true,
             revision: String(model?.revision || ""),
             toolTitle: String(model?.toolTitle || ""),
             originalCount: count(model?.originalCount),
@@ -72,21 +77,24 @@ SurfaceDialog {
         cancel.forceActiveFocus()
     }
 
-    function confirmReview() {
-        if (!canConfirm) return false
+    function confirmReview(edit = false) {
+        if (!canConfirm || (edit && !proposal.manual)) return false
+        editInstead = edit
         pending = proposal.revision
         close()
         return true
     }
 
     onRevisionChanged: if (visible && proposal.revision !== revision) invalidated = true
-    onOpened: cancel.forceActiveFocus()
     onClosed: {
         const acceptedToken = !stale && validPlan ? pending : ""
+        const back = editInstead && proposal.manual
+        editInstead = false
         pending = ""
         proposal = ({})
         invalidated = false
-        if (acceptedToken) confirmed(acceptedToken)
+        if (acceptedToken && back) editRequested(acceptedToken)
+        else if (acceptedToken) confirmed(acceptedToken)
         else cancelled()
     }
 
@@ -165,6 +173,14 @@ SurfaceDialog {
 
     footer: RowLayout {
         spacing: 6
+        GlowButton {
+            objectName: "editInputBatchSelection"
+            Layout.leftMargin: 10; Layout.bottomMargin: 10
+            text: qsTr("返回修改勾选"); quiet: true
+            visible: review.proposal.manual === true
+            enabled: visible && review.canConfirm
+            onClicked: review.confirmReview(true)
+        }
         Item { Layout.fillWidth: true }
         GlowButton {
             id: cancel

@@ -12,14 +12,30 @@ Item {
         signal taskEventsChanged(string id)
         property var jobs: []
         property var tools: []
+        property var draftTaskIds: []
         property var called: []
         property var events: []
         property int saves: 0
         property int copies: 0
         property bool failCopy: false
         function taskEvents(id) { return events }
-        function flowNodes(id) { return [] }
-        function retry(index) { called = ["retry", index] }
+        property var nodeSnapshot: []
+        property var issueQueries: []
+        property bool missingIssuePage: false
+        function hasFlowReport(id) { return false }
+        function flowNodes(id) { return id === "a200" ? nodeSnapshot : [] }
+        function flowNodeIssuePage(task, node, group, page) {
+            issueQueries = issueQueries.concat([[task,node,group,page]])
+            return missingIssuePage ? {error:"此节点记录已变化。"} : {items:page ? ["第61项：不能读取"] : ["第21项：超出页码范围","第22项：只读"]}
+        }
+        property string retryProblem: ""
+        property var clocks: ({})
+        property var clockReads: ({})
+        function latestTaskEventTime(id) {
+            clockReads[id] = (clockReads[id] || 0) + 1
+            return clocks[id] || 0
+        }
+        function retryTask(id) { called = ["retry", id]; return retryProblem }
         function pauseQueued(index, value) { called = ["pause", index, value] }
         function cancel(index) { called = ["cancel", index] }
         function taskDiagnostic(id) { return jobs.find(task => task.taskId === id)?.state || "" }
@@ -81,6 +97,7 @@ Item {
             id: tasks
             anchors.fill: parent
             controller: backend
+            onDraftRequested: id => backend.called = ["draft", id]
             onDiagnosticsRequested: ids => history.showFilteredDiagnostics(ids)
             onRecordsRequested: task => history.showTask(task.taskId, task.title)
             onResultRequested: (index, directory) => backend.called = ["result", index, directory]
@@ -95,12 +112,20 @@ Item {
             tasks.scope = "all"
             tasks.clearFilters()
             backend.called = []
+            backend.draftTaskIds = []
             backend.saves = 0
             backend.copies = 0
             backend.failCopy = false
+            backend.retryProblem = ""
+            backend.clockReads = ({})
+            backend.clocks = ({})
+            win.width = 640
+            win.height = 520
+            tasks.visible = true
             backend.fullLogReads = 0
             backend.missingScope = false
             backend.events = []
+            backend.nodeSnapshot = []; backend.issueQueries = []; backend.missingIssuePage = false
             backend.jobs = [
                 {taskId:"a100", title:"图片压缩", inputName:"复习[1].JPG", state:"完成", directory:"out"},
                 {taskId:"a200", title:"工作流", state:"失败", graph:true, canRetry:true, message:"hidden-secret", errorCode:"io_error"},
@@ -116,6 +141,60 @@ Item {
             history.close()
         }
         function ids() { return tasks.entries.map(entry => entry.task.taskId).join(",") }
+        function test_nodeIssuePagesReadOnClickAndDoNotMixGroups() {
+            backend.nodeSnapshot = [{id:"step",label:"拆分",state:"failed",errors:["前20项示例"],
+                error_group:"group01",error_pages:2,error_count:61}]
+            history.showTask("a200","工作流")
+            tryCompare(history, "opened", true)
+            function view() { return findChild(history.contentItem,"nodeIssuePager") }
+            tryVerify(() => !!view())
+            compare(findChild(view(),"nodeIssueCount").text,"失败共 61 项")
+            compare(backend.issueQueries.length,0)
+            const toggle = findChild(view(),"nodeIssuePageToggle")
+            toggle.clicked()
+            compare(backend.issueQueries,[["a200","step","group01",0]])
+            compare(view().items[0],"第21项：超出页码范围")
+            verify(!findChild(view(),"nodeIssuePrev").enabled)
+            findChild(view(),"nodeIssueNext").clicked()
+            compare(view().items,["第61项：不能读取"])
+            verify(!findChild(view(),"nodeIssueNext").enabled)
+            backend.missingIssuePage = true
+            findChild(view(),"nodeIssuePrev").clicked()
+            compare(view().items.length,0)
+            compare(view().lookupError,"此节点记录已变化。")
+            backend.nodeSnapshot = [Object.assign({},backend.nodeSnapshot[0],{error_group:"group02"})]
+            history.showTask("a200","工作流")
+            tryVerify(() => !!view() && view().group === "group02" && !view().expanded)
+            compare(backend.issueQueries.length,3)
+            history.showTask("a100","其他任务")
+            tryVerify(() => !view() || !view().visible)
+            compare(backend.issueQueries.length,3)
+        }
+        function test_partialFailureReasonMatchesCompactAutomationAndHistory() {
+            const info = {reason:"成功 1 项，失败 1 项。第 2 项：图片损坏。",code:"batch_partial",
+                          suggestion:"请更换第二张图片。",detail:"错误代码：batch_partial",copyText:"脱敏排障。"}
+            backend.jobs = [{taskId:"batch", title:"批量图片", inputName:"正常.jpg",state:"部分成功",
+                automated:true,feedback:info,canRetryFailed:true,batch:{total:2,succeeded:1,failed:1,
+                    failures:[{index:1,name:"坏图.jpg",code:"invalid_image",message:"图片损坏。"}]}}]
+            tasks.compact = true; tasks.scope = "automation"
+            const list = findChild(tasks, "taskHistoryRows")
+            list.forceLayout()
+            tryVerify(() => !!list.itemAtIndex(0))
+            const reason = findChild(list.itemAtIndex(0), "taskFailureReason")
+            tryVerify(() => reason.visible && reason.text === info.reason)
+            tasks.compact = false; tasks.stateFilter = 1
+            compare(ids(), "batch"); list.forceLayout()
+            clickAction("batch", "showTaskRecords")
+            tryCompare(history, "opened", true)
+            compare(findChild(history, "historyErrorFeedback").reason, info.reason)
+            verify(history.canExportDiagnostic && history.canReviewTaskLog)
+            history.close()
+            tasks.stateFilter = 5
+            compare(ids(),"batch")
+            clickAction("batch","retryTask")
+            compare(backend.called,["retry","batch"])
+        }
+
         function test_projection() {
             compare(ids(), "a600,a500,a400,a300,a200,a100")
             tasks.stateFilter = 1
@@ -156,9 +235,40 @@ Item {
             verify(btn.visible)
             mouseClick(btn)
         }
+        function test_recoveryAndExactRetryAreSeparateActions() {
+            backend.jobs = [
+                {taskId:"ok", title:"完成的编号", state:"完成"},
+                {taskId:"bad", title:"失败的编号", state:"失败", canRetry:true},
+                {taskId:"not-eligible", title:"其他失败", state:"失败", canRetry:true}
+            ]
+            backend.draftTaskIds = ["bad", "ok"]
+            tasks.stateFilter = 7
+            compare(ids(), "bad,ok")
+            const list = findChild(tasks, "taskHistoryRows")
+            list.forceLayout()
+            tryVerify(() => list.itemAtIndex(0)?.taskId === "bad" && list.itemAtIndex(1)?.taskId === "ok")
+            const recovery = findChild(list.itemAtIndex(0), "openTaskDraft")
+            const retry = findChild(list.itemAtIndex(0), "retryTask")
+            const completed = findChild(list.itemAtIndex(1), "openTaskDraft")
+            verify(recovery.visible && retry.visible && completed.visible)
+            compare(recovery.text, "调整后再试")
+            compare(completed.text, "再做一份")
+            mouseClick(recovery)
+            compare(backend.called, ["draft", "bad"])
+            mouseClick(completed)
+            compare(backend.called, ["draft", "ok"])
+            mouseClick(retry)
+            compare(backend.called, ["retry", "bad"])
+            backend.draftTaskIds = ["ok"]
+            compare(ids(), "ok")
+            tasks.clearFilters()
+            clickAction("not-eligible", "retryTask")
+            compare(backend.called, ["retry", "not-eligible"])
+            verify(!findChild(list.itemAtIndex(0), "openTaskDraft").visible)
+        }
         function test_actionsKeepQueueIndices() {
             clickAction("a200", "retryTask")
-            compare(backend.called, ["retry", 1])
+            compare(backend.called, ["retry", "a200"])
             clickAction("a300", "pauseQueuedTask")
             compare(backend.called, ["pause", 2, false])
             clickAction("a300", "taskResultOrCancel")
@@ -167,6 +277,177 @@ Item {
             compare(backend.called, ["result", 0, "out"])
             mouseClick(findChild(tasks, "resetTaskHistoryFilters"))
             verify(!tasks.filtered)
+        }
+        function test_stableRowsAndBoundedTimestampReads() {
+            const list = findChild(tasks, "taskHistoryRows")
+            backend.jobs = [
+                {taskId:"target", title:"已失败", state:"失败", canRetry:true},
+                {taskId:"busy", title:"另一个任务", state:"运行中", progress:0.1}
+            ]
+            win.requestActivate()
+            list.forceLayout()
+            tryVerify(() => list.itemAtIndex(1)?.taskId === "target")
+            const original = list.itemAtIndex(1), button = findChild(original, "showTaskRecords")
+            button.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(button, "activeFocus", true)
+            const targetReads = backend.clockReads.target, busyReads = backend.clockReads.busy
+            verify(targetReads > 0 && busyReads > 0)
+            for (let i = 0; i < 7; ++i) {
+                backend.jobs = [backend.jobs[0], Object.assign({}, backend.jobs[1], {progress:0.2+i/10})]
+                list.forceLayout()
+                wait(2)
+            }
+            compare(list.itemAtIndex(1), original)
+            verify(button.activeFocus)
+            compare(backend.clockReads.target, targetReads)
+            compare(backend.clockReads.busy, busyReads)
+            backend.clocks = {target:1234567,busy:7654321}
+            backend.taskEventsChanged("busy")
+            compare(list.itemAtIndex(0).when, 7654321)
+            compare(backend.clockReads.busy, busyReads+1)
+            compare(backend.clockReads.target, targetReads)
+            // A new visible task moves the original down, but not off the focused button.
+            backend.jobs = backend.jobs.concat([{taskId:"other",title:"新增",state:"等待"}])
+            list.forceLayout()
+            tryVerify(() => list.itemAtIndex(2) === original)
+            verify(button.activeFocus)
+            keyClick(Qt.Key_Space)
+            tryCompare(history, "opened", true)
+            compare(history.taskId, "target")
+            compare(backend.called, [])
+        }
+        function test_removedFocusedRowDoesNotHandSpaceToAnotherAction() {
+            const list = findChild(tasks, "taskHistoryRows")
+            tasks.stateFilter = 1
+            win.requestActivate()
+            list.forceLayout()
+            tryVerify(() => list.itemAtIndex(1)?.taskId === "a200")
+            const retry = findChild(list.itemAtIndex(1), "retryTask")
+            retry.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(retry, "activeFocus", true)
+            backend.jobs = backend.jobs.filter(task => task.taskId !== "a200")
+            list.forceLayout()
+            tryCompare(list, "count", 1)
+            keyClick(Qt.Key_Space)
+            verify(!history.visible)
+            compare(backend.called, [])
+        }
+        function test_hiddenRowsReadTimestampOnReturn() {
+            tasks.query = "a200"
+            const list = findChild(tasks, "taskHistoryRows")
+            tryVerify(() => !!list.itemAtIndex(0))
+            const count = backend.clockReads.a200 || 0
+            tasks.visible = false
+            backend.clocks = {a200:11111}
+            backend.taskEventsChanged("a200")
+            backend.taskEventsChanged("a200")
+            compare(backend.clockReads.a200 || 0, count)
+            tasks.visible = true
+            tryVerify(() => list.itemAtIndex(0).when === 11111)
+            compare(backend.clockReads.a200, count+1)
+        }
+        function test_searchKeyboardOpensOnlyChosenRecord() {
+            const search = findChild(tasks, "taskHistorySearch")
+            win.requestActivate()
+            mouseClick(search)
+            tryCompare(search, "activeFocus", true)
+            keyClick(Qt.Key_Down); keyClick(Qt.Key_Down) // a500, marked resumable
+            backend.jobs = backend.jobs.concat([{taskId:"new", title:"新入队", state:"等待"}])
+            keyClick(Qt.Key_Return)
+            tryCompare(history, "opened", true)
+            compare(history.taskId, "a500")
+            compare(backend.called, [])
+            history.close()
+            tryCompare(history, "visible", false)
+            mouseClick(search)
+            // A previously selected task disappears. Enter must not open an adjacent record.
+            backend.jobs = backend.jobs.filter(t => t.taskId !== "a500")
+            keyClick(Qt.Key_Enter)
+            verify(!history.visible)
+            tasks.query = "A200"
+            keyClick(Qt.Key_Return) // typing isn't selection
+            verify(!history.visible)
+            keyClick(Qt.Key_Up); keyClick(Qt.Key_Enter)
+            tryCompare(history, "opened", true)
+            compare(history.taskId, "a200")
+            compare(backend.called, [])
+            history.close()
+            tryCompare(history, "visible", false)
+            mouseClick(search)
+            tasks.query = "not-present"
+            keyClick(Qt.Key_Down); keyClick(Qt.Key_Up); keyClick(Qt.Key_Enter)
+            verify(!history.visible)
+            keyClick(Qt.Key_Escape)
+            compare(tasks.query, "")
+        }
+        function test_searchCompositionDoesNotNavigateSubmitOrReset() {
+            const search = findChild(tasks, "taskHistorySearch")
+            win.requestActivate()
+            tasks.stateFilter = 1
+            tasks.query = "a"
+            verify(waitForPolish(win, 1000))
+            mouseClick(search)
+            tryCompare(search, "activeFocus", true)
+            tryCompare(findChild(tasks, "taskHistoryRows"), "count", 2)
+            keyClick(Qt.Key_Down)
+            const selected = tasks.keyboardKey
+            verify(!!selected)
+            for (const key of [Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape]) {
+                // The platform may dismiss the candidate on a key, so begin a fresh
+                // preedit each time. No real OS input method is required for this test.
+                verify(nativeTextInputProbe.inputMethod(search, "任", ""))
+                verify(search.inputMethodComposing)
+                keyClick(key)
+                verify(!history.visible)
+                compare(tasks.keyboardKey, selected)
+                compare(tasks.stateFilter, 1)
+                compare(tasks.query, "a")
+                verify(nativeTextInputProbe.inputMethod(search, "", ""))
+            }
+            keyClick(Qt.Key_Return)
+            tryCompare(history, "opened", true)
+            compare(history.taskId, "a600")
+            compare(backend.called, [])
+        }
+        function test_refusedRetryIsVisibleAndClearsWhenScopeChanges() {
+            backend.retryProblem = "任务记录已变化，请刷新后核对。"
+            clickAction("a200", "retryTask")
+            compare(backend.called, ["retry", "a200"])
+            const notice = findChild(tasks, "historyActionNotice")
+            tryCompare(notice, "visible", true)
+            verify(notice.text.includes(backend.retryProblem))
+            tasks.query = "a500"
+            verify(!notice.visible)
+            backend.retryProblem = ""
+            clickAction("a500", "retryTask")
+            compare(backend.called, ["retry", "a500"])
+            verify(!notice.visible)
+        }
+        function test_narrowBatchKeepsTitleAndActionsReachable_data() {
+            return [{tag:"narrow", width:480, stacked:true}, {tag:"wide", width:800, stacked:false}]
+        }
+        function test_narrowBatchKeepsTitleAndActionsReachable(data) {
+            win.width = data.width
+            backend.clocks = {one:1234567}
+            backend.jobs = [{taskId:"one",title:"正在处理这一批文件",inputName:"演示文档与照片整理",
+                             state:"运行中",toolId:"folder.batch",progress:0.4}]
+            const list = findChild(tasks, "taskHistoryRows")
+            list.forceLayout()
+            tryVerify(() => list.itemAtIndex(0)?.taskId === "one")
+            const row = list.itemAtIndex(0), title = findChild(row, "taskRowTitle")
+            const pause = findChild(row, "pauseRunningFolderTask"), cancel = findChild(row, "taskResultOrCancel")
+            tryCompare(row,"stacked",data.stacked)
+            waitForRendering(row)
+            verify(title.width > 120, "title width: " + title.width)
+            const a = title.mapToItem(row, 0, 0), b = pause.mapToItem(row, 0, 0)
+            verify(!data.stacked || b.y >= a.y+title.height)
+            for (const control of [pause,findChild(row,"showTaskRecords"),cancel]) {
+                const pos = control.mapToItem(row, 0, 0)
+                verify(control.visible && pos.x >= 0 && pos.x+control.width <= row.width+1)
+                verify(pos.y >= 0 && pos.y+control.height <= row.height+1)
+            }
+            mouseClick(cancel)
+            compare(backend.called, ["cancel",0])
         }
         function test_exactSelectionAndStaleReport() {
             tasks.stateFilter = 1

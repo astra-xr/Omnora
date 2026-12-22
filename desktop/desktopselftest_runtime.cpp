@@ -562,6 +562,13 @@ static bool verifyApprovalReopen(const QString &directory)
         if (before.value("taskId") != id || before.value("state") != QStringLiteral("待人工确认") ||
             before.value("canRetry").toBool() || reopened.hasFlowReport(id))
             return false;
+        // Ordinary retry (including its legacy index form) must not launch an
+        // unapproved attempt or consume the explicit approval token.
+        const auto beforeEvents = reopened.taskEvents(id);
+        if (reopened.retryTask(id).isEmpty() || reopened.retryTask(QString{}).isEmpty())
+            return false;
+        reopened.retry(0);
+        if (reopened.busy() || reopened.taskEvents(id) != beforeEvents) return false;
         const auto reviewNodes = reopened.flowNodes(id);
         if (reviewNodes.size() != 2 || reviewNodes.last().toMap().value("review_token") != token ||
             reopened.approveFlow(id, "review", "not-the-token").isEmpty() || reopened.busy() ||
@@ -669,6 +676,32 @@ static bool verifyActiveWorkerCancellation(const QString &directory)
            source.open(QIODevice::ReadOnly) && source.readAll() == original;
 }
 
+static bool verifyRetryWithoutLedger(const QString &directory)
+{
+    const QDir root(directory);
+    if (!QDir().mkpath(directory)) return false;
+    // An ordinary file in place of the history directory reproducibly makes
+    // SQLite unavailable, even when a test runs as an administrator.
+    QFile blocked(root.filePath(QStringLiteral("历史不可写")));
+    if (!blocked.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return false;
+    blocked.close();
+    Controller controller(blocked.fileName());
+    if (!waitForVerification([&] { return !controller.tools().isEmpty(); }, 15000) ||
+        controller.historyWarning().isEmpty()) return false;
+    const auto source = root.filePath(QStringLiteral("稍后补回.txt"));
+    const auto output = root.filePath(QStringLiteral("结果"));
+    const auto id = controller.submit("file.split", {source}, {}, output);
+    if (id.isEmpty() || !waitForVerification([&] { return !controller.busy(); }, 15000)) return false;
+    const auto before = controller.jobs();
+    if (before.isEmpty() || before.last().toMap().value("state") != QStringLiteral("失败")) return false;
+    QFile restored(source);
+    if (!restored.open(QIODevice::WriteOnly | QIODevice::NewOnly) || restored.write("restored") != 8) return false;
+    restored.close();
+    const auto notice = controller.retryTask(id);
+    return notice.contains(QStringLiteral("未重新排队")) && !controller.busy() &&
+           controller.jobs() == before && !QFileInfo::exists(QDir(output).filePath("Omnora-" + id));
+}
+
 bool verifyRecoverySuite(const QString &directory)
 {
     const QDir root(directory);
@@ -683,7 +716,8 @@ bool verifyRecoverySuite(const QString &directory)
         !checked(verifyCommittedRecovery(root.filePath("receipts")), "valid, late and size-mismatched receipts") ||
         !checked(verifyReceiptRefusal(root.filePath("invalid-receipts")), "truncated, wrong-version and wrong-task receipts") ||
         !checked(verifyApprovalReopen(root.filePath("approval")), "reopen approval, reject stale/duplicate token, resume") ||
-        !checked(verifyActiveWorkerCancellation(root.filePath("live-cancel")), "active worker cancellation and same-ID retry"))
+        !checked(verifyActiveWorkerCancellation(root.filePath("live-cancel")), "active worker cancellation and same-ID retry") ||
+        !checked(verifyRetryWithoutLedger(root.filePath("unavailable-history")), "unavailable ledger rejects live retry"))
         return false;
 #ifdef Q_OS_WIN
     if (!checked(verifyWorkerProcessTrees(), "Windows worker process-tree cleanup")) return false;

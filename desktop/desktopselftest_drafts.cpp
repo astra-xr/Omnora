@@ -52,10 +52,11 @@ bool verifyTaskDrafts(QQmlApplicationEngine &engine, QObject *root, Controller &
     output->setProperty("text", destination);
     if (!controller.draftTaskIds().contains(id) ||
         !invokeQml(window, "setParam", {QJSValue("blank_line"), QJSValue("false")})) return fail("capture");
+    auto targetId = id;
     const auto open = [&] {
         if (!invokeQml(window, "showTasks")) return false;
         list->setProperty("stateFilter", 7);
-        list->setProperty("query", id);
+        list->setProperty("query", targetId);
         QQuickItem *trigger = nullptr;
         if (!waitForVerification([&] {
             auto *item = rows.property("itemAtIndex").callWithInstance(rows, {QJSValue(0)}).toQObject();
@@ -64,7 +65,7 @@ bool verifyTaskDrafts(QQmlApplicationEngine &engine, QObject *root, Controller &
             return trigger && trigger->isVisible();
         }, 2500)) return false;
         return click(trigger) && waitForVerification([&] { return draft->property("opened").toBool(); }, 2000) &&
-               dialog.property("sourceId").toString() == id;
+               dialog.property("sourceId").toString() == targetId;
     };
     const QVariantList current{next, last};
     select({next, wrong});
@@ -94,7 +95,40 @@ bool verifyTaskDrafts(QQmlApplicationEngine &engine, QObject *root, Controller &
     select({});
     if (!open() || !button("draftWorkspace") || !click(apply) || run->isEnabled() || !inputs().isEmpty() ||
         controller.jobs().size() != completed.size() + 1) return fail("parameters before files");
-    qInfo("Task drafts verified: filtered session history, changed and incompatible inputs, subset order, later import, new outputs only on explicit run.");
+    // A failed job is not retried here: recover its editable settings, change an
+    // input, then submit an independent job and preserve the original history.
+    const auto invalid = dir.filePath("invalid.json");
+    const auto fixed = dir.filePath("fixed.json");
+    QFile bad(invalid), good(fixed);
+    const QByteArray fixedBytes("{  \"n\":2 }");
+    if (!bad.open(QIODevice::NewOnly | QIODevice::WriteOnly) || bad.write("{bad") != 4 ||
+        !good.open(QIODevice::NewOnly | QIODevice::WriteOnly) || good.write(fixedBytes) != fixedBytes.size())
+        return fail("recovery fixtures");
+    bad.close(); good.close();
+    select({invalid});
+    const auto oldSize = controller.jobs().size();
+    if (!invokeQml(window, "reopenTool", {QJSValue("data.json")}) ||
+        !invokeQml(window, "setParam", {QJSValue("compact"), QJSValue("true")}) || !click(run) ||
+        !waitForVerification([&] { return controller.jobs().size() == oldSize + 1 && !controller.busy(); }) ||
+        controller.jobs().constLast().toMap().value("state") != QStringLiteral("失败"))
+        return fail("create genuine parse failure");
+    const auto failedJobs = controller.jobs();
+    targetId = failedJobs.last().toMap().value("taskId").toString();
+    const auto failedEvents = controller.taskEvents(targetId);
+    select({fixed});
+    if (!open() || !dialog.property("recovery").toBool() || !click(apply) ||
+        controller.jobs() != failedJobs || controller.taskEvents(targetId) != failedEvents ||
+        inputs() != QVariantList{fixed} || window.property("params").property("compact").toString() != "true")
+        return fail("prepare new task without touching original failed history");
+    if (!runTask(controller, [&] { return click(run); }) ||
+        controller.taskEvents(targetId) != failedEvents ||
+        controller.jobs().at(oldSize).toMap() != failedJobs.last().toMap())
+        return fail("failed history changed when submitting a new job");
+    const auto repaired = controller.jobs().last().toMap();
+    QFile json(QDir(repaired.value("directory").toString()).filePath("0001-fixed.json"));
+    if (repaired.value("taskId") == targetId || !json.open(QIODevice::ReadOnly) ||
+        json.readAll() != "{\"n\":2}") return fail("recovery output bytes");
+    qInfo("Task drafts verified: filtered session history, changed and incompatible inputs, subset order, later import, failed JSON recovery with retained history; new outputs only on explicit run.");
     return true;
 }
 } // namespace SelfTest

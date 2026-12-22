@@ -25,10 +25,12 @@ SurfaceDialog {
     readonly property var selectedRule: rules.find(item => item.id === ruleId) || null
 
     function activityStatus(event) {
-        if (event.kind === "failed") return "检查或提交失败"
+        const reason = event.feedback?.reason || event.message || ""
+        if (event.kind === "failed") return reason || qsTr("检查或提交失败；这条旧记录未保存原因。")
         if (event.kind === "stale") return "跳过：待处理文件已变化"
         if (event.state === "完成") return "任务成功"
-        if (event.state === "失败") return "任务失败"
+        if (["失败", "部分成功", "已中断", "已取消"].includes(event.state))
+            return event.state + "：" + (reason || qsTr("这条旧记录没有保存具体原因。"))
         if (event.state) return "任务" + event.state
         return "已提交；执行结果不可查"
     }
@@ -262,13 +264,30 @@ SurfaceDialog {
                 }
                 Repeater {
                     model: pane.selectedRule ? (pane.selectedRule.activity || []) : []
-                    delegate: Label {
+                    delegate: ColumnLayout {
+                        id: tick
                         required property var modelData
+                        readonly property string stamp: Qt.formatDateTime(new Date(modelData.at), "MM-dd hh:mm")
+                        readonly property string qty: modelData.count ? " · " + modelData.count + " 个文件" : ""
                         Layout.fillWidth: true
-                        text: Qt.formatDateTime(new Date(modelData.at), "MM-dd hh:mm") + " · "
-                              + pane.activityStatus(modelData) + (modelData.count ? " · " + modelData.count + " 个文件" : "")
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WrapAnywhere
+                        Label {
+                            visible: !tick.modelData.feedback?.reason
+                            Layout.fillWidth: true
+                            text: tick.stamp + " · " + pane.activityStatus(tick.modelData) + tick.qty
+                            textFormat: Text.PlainText
+                            wrapMode: Text.WrapAnywhere
+                        }
+                        Loader {
+                            active: !!tick.modelData.feedback?.reason
+                            visible: active
+                            Layout.fillWidth: true
+                            sourceComponent: ErrorFeedback {
+                                controller: pane.controller
+                                heading: tick.stamp + tick.qty
+                                feedback: tick.modelData.feedback
+                                identity: (tick.modelData.task || pane.ruleId) + ":" + tick.modelData.at
+                            }
+                        }
                     }
                 }
                 Label { visible: !!pane.notice; text: pane.notice; wrapMode: Text.Wrap; Layout.fillWidth: true }

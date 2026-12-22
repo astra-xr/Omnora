@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "TaskFeedback.js" as Feedback
 
 Item {
     id: pane
@@ -39,11 +40,11 @@ Item {
         const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
         const filter = states.currentValue
         return scopedEntries.filter(({task}) => {
-            if (filter === "failure" && !["失败", "已中断"].includes(task.state)) return false
+            if (filter === "failure" && !["失败", "已中断", "部分成功"].includes(task.state)) return false
             if (filter === "cancelled" && task.state !== "已取消") return false
             if (filter === "approval" && task.state !== "待人工确认") return false
             if (filter === "paused" && !(task.state === "等待" && task.paused)) return false
-            if (filter === "retry" && task.canRetry !== true) return false
+            if (filter === "retry" && task.canRetry !== true && task.canRetryFailed !== true) return false
             if (filter === "complete" && task.state !== "完成") return false
             if (filter === "draft" && !draftIds.includes(task.taskId)) return false
             if (!tokens.length) return true
@@ -51,6 +52,46 @@ Item {
                 .filter(Boolean).map(value => String(value).toLowerCase())
             return tokens.every(word => fields.some(field => field.includes(word)))
         })
+    }
+
+    property string keyboardKey: ""
+    readonly property real compactContentHeight: list.contentHeight
+    property string retryNotice: ""
+    function resetProjectionCursor() { keyboardKey = ""; retryNotice = "" }
+    onQueryChanged: resetProjectionCursor()
+    onStateFilterChanged: resetProjectionCursor()
+    onScopeChanged: resetProjectionCursor()
+    onCompactChanged: resetProjectionCursor()
+
+    TaskRowsModel {
+        id: rows
+        entries: pane.entries
+        onMembershipChanged: {
+            const i = snapshot.keys.indexOf(pane.keyboardKey)
+            if (i < 0) pane.keyboardKey = ""
+            else if (search.activeFocus) list.positionViewAtIndex(i, ListView.Contain)
+        }
+    }
+
+    function stepRecords(delta) {
+        const keys = rows.snapshot.keys
+        if (!keys.length) return
+        const from = keys.indexOf(keyboardKey)
+        const to = from < 0 ? (delta > 0 ? 0 : keys.length - 1)
+                            : Math.max(0, Math.min(keys.length - 1, from + delta))
+        keyboardKey = keys[to]
+        list.positionViewAtIndex(to, ListView.Contain)
+    }
+
+    function openKeyboardRecord() {
+        const entry = rows.snapshot.byKey.get(keyboardKey)
+        // Never infer an action from the current index when a selected task disappears.
+        // Enter only inspects records, even if the task is retryable or needs approval.
+        if (entry?.task?.taskId) recordsRequested(entry.task)
+    }
+
+    function requestRetry(taskId) {
+        retryNotice = controller.retryTask(taskId)
     }
 
     function clearFilters() {
@@ -80,6 +121,12 @@ Item {
             Accessible.name: "搜索任务，空格分隔的词需同时匹配"
             ToolTip.visible: hovered && !text
             ToolTip.text: "可用任务名、首个文件名、任务编号、工具 ID 或错误码；空格分隔多个条件。"
+            Accessible.description: "按上下方向键选择匹配任务，按回车只打开执行记录。"
+            Keys.enabled: !search.inputMethodComposing
+            Keys.onDownPressed: pane.stepRecords(1)
+            Keys.onUpPressed: pane.stepRecords(-1)
+            Keys.onReturnPressed: pane.openKeyboardRecord()
+            Keys.onEnterPressed: pane.openKeyboardRecord()
             Keys.onEscapePressed: pane.clearFilters()
         }
         ComboBox {
@@ -96,7 +143,7 @@ Item {
                 {label: "已暂停排队", key: "paused"},
                 {label: "可重试或继续", key: "retry"},
                 {label: "已完成", key: "complete"},
-                {label: "可再做一份", key: "draft"}
+                {label: "可复用参数", key: "draft"}
             ]
         }
         Label {
@@ -112,120 +159,196 @@ Item {
         }
     }
 
+    Label {
+        id: feedback
+        objectName: "historyActionNotice"
+        anchors { top: filters.bottom; left: parent.left; right: parent.right; topMargin: 4 }
+        visible: !pane.compact && !!pane.retryNotice
+        text: pane.retryNotice
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: Theme.warning
+        Accessible.role: Accessible.AlertMessage
+    }
+
     ListView {
         id: list
         objectName: "taskHistoryRows"
-        anchors { top: parent.top; bottom: parent.bottom; left: parent.left; right: parent.right }
-        anchors.topMargin: pane.compact ? 0 : filters.height + 7
+        anchors {
+            top: pane.compact ? parent.top : feedback.visible ? feedback.bottom : filters.bottom
+            bottom: parent.bottom; left: parent.left; right: parent.right
+            topMargin: pane.compact ? 0 : 7
+        }
         clip: true
-        model: pane.entries
+        // The search field owns keyboard row selection. ListView's automatic
+        // current item would steal button focus on insertion, even with stable delegates.
+        currentIndex: -1
+        keyNavigationEnabled: false
+        model: rows
         spacing: 1
         ScrollBar.vertical: ScrollBar {}
         delegate: Rectangle {
-            required property var modelData
-            readonly property var task: modelData.task
+            id: row
+            required property string rowKey
+            readonly property var entry: rows.snapshot.byKey.get(rowKey)
+            readonly property var task: entry?.task || ({title: "", state: "", progress: 0})
+            readonly property string taskId: task.taskId || ""
+            readonly property bool stacked: !pane.compact && list.width < 550
+            readonly property bool keyboardFocus: search.activeFocus && pane.keyboardKey === rowKey
             readonly property bool running: task.state === "运行中"
             readonly property bool waiting: task.state === "等待"
             readonly property bool complete: task.state === "完成"
+            readonly property var issue: Feedback.forJob(task)
+            readonly property string outcome: {
+                const reason = issue?.reason || "", b = task.batch
+                const counts = !b || reason.includes("成功 " + b.succeeded + " 项，失败 " + b.failed + " 项") ? "" : Feedback.counts(b)
+                return [reason, counts].filter(Boolean).join(" · ")
+            }
             readonly property color stateColor: complete ? Theme.success : running ? Theme.emphasis
                                                 : waiting ? Theme.muted : task.canRetry ? Theme.warning : Theme.error
-            readonly property var events: pane.controller.taskEvents(task.taskId)
-            readonly property var when: events.length ? events[0].timestamp : undefined
-            width: list.width
-            height: 45
-            radius: 6
-            color: pointer.hovered ? Theme.hover : "transparent"
-            HoverHandler { id: pointer }
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                spacing: 8
-                LineIcon {
-                    name: complete ? "check" : running || waiting ? "clock" : "alert"
-                    tint: stateColor
+            // Read only the timestamp, and only after a matching durable event (not progress).
+            property double when: 0
+            property bool timeDirty: true
+            property bool timeReady: false
+            function readTime() {
+                if (!timeReady || !timeDirty || !visible || !taskId) return
+                when = pane.controller.latestTaskEventTime(taskId)
+                timeDirty = false
+            }
+            Component.onCompleted: { timeReady = true; readTime() }
+            onTaskIdChanged: { timeDirty = true; when = 0; readTime() }
+            onVisibleChanged: readTime()
+            Connections {
+                target: pane.controller
+                function onTaskEventsChanged(id) {
+                    if (id !== row.taskId) return
+                    row.timeDirty = true
+                    row.readTime()
                 }
-                ColumnLayout {
+            }
+            width: list.width
+            height: (stacked ? 77 : 45) + (rowFeedback.visible ? rowFeedback.implicitHeight + 4 : 0)
+            radius: 6
+            enabled: !!entry
+            color: keyboardFocus || pointer.hovered ? Theme.hover : "transparent"
+            border.width: keyboardFocus ? 2 : 0
+            border.color: Theme.focusRim
+            HoverHandler { id: pointer }
+            GridLayout {
+                anchors { left: parent.left; top: parent.top; right: parent.right; leftMargin: 8; rightMargin: 8 }
+                height: row.stacked ? 77 : 45
+                columns: row.stacked ? 1 : 2
+                columnSpacing: 8; rowSpacing: 0
+                RowLayout {
                     Layout.fillWidth: true
-                    spacing: 1
-                    Label {
-                        text: task.inputName ? task.inputName + (task.inputCount > 1 ? " +" + (task.inputCount - 1) : "") : task.title
-                        textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight
+                    spacing: 8
+                    LineIcon {
+                        name: complete ? "check" : running || waiting ? "clock" : "alert"
+                        tint: stateColor
                     }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Label {
+                            objectName: "taskRowTitle"
+                            text: task.inputName ? task.inputName + (task.inputCount > 1 ? " +" + (task.inputCount - 1) : "") : task.title
+                            textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight
+                        }
+                        Label {
+                            visible: !row.outcome && (!!task.inputName || (!!task.message && !pane.compact))
+                            text: task.inputName && (pane.compact || !task.message) ? task.title
+                                : task.inputName ? task.title + " · " + task.message : task.message || ""
+                            textFormat: Text.PlainText
+                            color: Theme.muted
+                            font.pixelSize: 11
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+                    }
+                    Label { text: task.pauseRequested ? "安全暂停中" : task.paused ? "已暂停" : task.state; color: stateColor; font.pixelSize: 11 }
                     Label {
-                        visible: !!task.inputName || (!!task.message && !pane.compact)
-                        text: task.inputName && (pane.compact || !task.message) ? task.title
-                            : task.inputName ? task.title + " · " + task.message : task.message || ""
-                        textFormat: Text.PlainText
+                        visible: !!when
+                        text: when ? Qt.formatDateTime(new Date(when), "MM-dd HH:mm") : ""
                         color: Theme.muted
                         font.pixelSize: 11
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
+                    }
+                    ProgressBar {
+                        visible: running
+                        value: Math.max(0, task.progress)
+                        indeterminate: running && task.progress < 0
+                        Layout.preferredWidth: 66
                     }
                 }
-                Label { text: task.pauseRequested ? "安全暂停中" : task.paused ? "已暂停" : task.state; color: stateColor; font.pixelSize: 11 }
-                Label {
-                    visible: !!when
-                    text: when ? Qt.formatDateTime(new Date(when), "MM-dd HH:mm") : ""
-                    color: Theme.muted
-                    font.pixelSize: 11
+                RowLayout {
+                    Layout.alignment: row.stacked ? Qt.AlignLeft : Qt.AlignRight
+                    spacing: 8
+                    GlowButton {
+                        visible: pane.compact && !!task.toolId && pane.controller.tools.some(tool => tool.id === task.toolId)
+                        text: "重开工具"; quiet: true; compact: true
+                        onClicked: pane.toolRequested(task.toolId)
+                    }
+                    GlowButton {
+                        quiet: true; compact: true
+                        objectName: "openTaskDraft"
+                        visible: !pane.compact && (complete || task.state === "失败") && pane.draftIds.includes(task.taskId)
+                        text: complete ? "再做一份" : "调整后再试"
+                        Accessible.description: complete ? "取回本次启动内的工具参数，不会直接运行。"
+                            : "保留失败记录，先换输入或修改参数；手动执行才生成新任务。"
+                        ToolTip.visible: hovered || visualFocus
+                        ToolTip.text: Accessible.description
+                        onClicked: pane.draftRequested(task.taskId)
+                    }
+                    GlowButton {
+                        quiet: true; compact: true
+                        objectName: "retryTask"
+                        visible: !pane.compact && (task.canRetry === true || task.canRetryFailed === true) && !!row.taskId
+                        text: task.canRetryFailed ? qsTr("仅重试失败项") : task.graph && task.state === "失败" && task.canResume ? "重试失败项" : task.canResume ? "继续" : "重试"
+                        Accessible.description: "使用这项任务的原参数，读取原路径当前的文件，不使用工作区的临时选区。"
+                        ToolTip.visible: hovered || visualFocus
+                        ToolTip.text: Accessible.description
+                        onClicked: pane.requestRetry(row.taskId)
+                    }
+                    GlowButton {
+                        quiet: true; compact: true
+                        objectName: "pauseQueuedTask"
+                        visible: !pane.compact && waiting
+                        text: task.paused ? "继续排队" : "暂停排队"
+                        onClicked: pane.controller.pauseQueued(row.entry.index, !task.paused)
+                    }
+                    GlowButton {
+                        objectName: "pauseRunningFolderTask"
+                        quiet: true; compact: true
+                        visible: !pane.compact && running && task.toolId === "folder.batch"
+                        enabled: !task.pauseRequested
+                        text: "处理完当前文件后暂停"
+                        onClicked: pane.controller.pauseRunningBatch(row.entry.index)
+                    }
+                    GlowButton {
+                        quiet: true; compact: true
+                        text: task.state === "待人工确认" ? "审阅" : "记录"
+                        objectName: "showTaskRecords"
+                        Accessible.name: "执行记录"
+                        onClicked: pane.recordsRequested(task)
+                    }
+                    GlowButton {
+                        quiet: true; compact: true
+                        objectName: "taskResultOrCancel"
+                        visible: !!task.directory || (!pane.compact && (running || waiting))
+                        text: task.directory ? "结果" : "取消"
+                        onClicked: task.directory ? pane.resultRequested(row.entry.index, task.directory)
+                                                  : pane.controller.cancel(row.entry.index)
+                    }
                 }
-                ProgressBar {
-                    visible: running
-                    value: Math.max(0, task.progress)
-                    indeterminate: running && task.progress < 0
-                    Layout.preferredWidth: 66
-                }
-                GlowButton {
-                    visible: pane.compact && !!task.toolId && pane.controller.tools.some(tool => tool.id === task.toolId)
-                    text: "重开工具"; quiet: true; compact: true
-                    onClicked: pane.toolRequested(task.toolId)
-                }
-                GlowButton {
-                    quiet: true; compact: true
-                    objectName: "openTaskDraft"
-                    visible: !pane.compact && complete && pane.draftIds.includes(task.taskId)
-                    text: "再做一份"
-                    ToolTip.visible: hovered
-                    ToolTip.text: "取回本次启动内的工具参数，换一批文件或重新选择原件。不会直接运行。"
-                    onClicked: pane.draftRequested(task.taskId)
-                }
-                GlowButton {
-                    quiet: true; compact: true
-                    objectName: "retryTask"
-                    visible: !pane.compact && task.canRetry === true
-                    text: task.graph && task.state === "失败" && task.canResume ? "重试失败项" : task.canResume ? "继续" : "重试"
-                    onClicked: pane.controller.retry(modelData.index)
-                }
-                GlowButton {
-                    quiet: true; compact: true
-                    objectName: "pauseQueuedTask"
-                    visible: !pane.compact && waiting
-                    text: task.paused ? "继续排队" : "暂停排队"
-                    onClicked: pane.controller.pauseQueued(modelData.index, !task.paused)
-                }
-                GlowButton {
-                    quiet: true; compact: true
-                    visible: !pane.compact && running && task.toolId === "folder.batch"
-                    enabled: !task.pauseRequested
-                    text: "处理完当前文件后暂停"
-                    onClicked: pane.controller.pauseRunningBatch(modelData.index)
-                }
-                GlowButton {
-                    quiet: true; compact: true
-                    text: task.state === "待人工确认" ? "审阅" : "记录"
-                    objectName: "showTaskRecords"
-                    Accessible.name: "执行记录"
-                    onClicked: pane.recordsRequested(task)
-                }
-                GlowButton {
-                    quiet: true; compact: true
-                    objectName: "taskResultOrCancel"
-                    visible: !!task.directory || (!pane.compact && (running || waiting))
-                    text: task.directory ? "结果" : "取消"
-                    onClicked: task.directory ? pane.resultRequested(modelData.index, task.directory)
-                                              : pane.controller.cancel(modelData.index)
-                }
+            }
+            Label {
+                id: rowFeedback
+                objectName: "taskFailureReason"
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 9; rightMargin: 9; bottomMargin: 3 }
+                visible: !!row.outcome
+                text: row.outcome
+                textFormat: Text.PlainText; wrapMode: Text.Wrap
+                color: row.issue ? Theme.warning : Theme.secondary
+                font.pixelSize: 12
             }
         }
     }

@@ -1,9 +1,11 @@
 #include "controller.h"
+#include "batchfeedback.h"
 #include "desktopwallpaper.h"
 #include "toolhelpregistry.h"
 #include <QLocale>
 #include "queuepolicy.h"
 #include "taskcompletion.h"
+#include "taskfeedback.h"
 #include "taskresultoutputs.h"
 #include "taskresultpairs.h"
 #include "taskworkerlifecycle.h"
@@ -73,6 +75,7 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
     }
     process.setProcessEnvironment(env);
    }),
+   toolAdmission([this](QProcess &process, const QVariantMap *paths) { configure(process, paths); }),
    previews(inspection), taskStore(taskDirectory), projectCatalog(taskDirectory), extensionStore(taskDirectory), flowSchedule(taskDirectory) {
  loadHistory();
  connect(this, &Controller::projectsChanged, this, &Controller::draftTasksChanged);
@@ -97,11 +100,50 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
  });
  for (auto &slot : workers)
   attachWorker(slot);
+ connect(&toolAdmission, &InspectionRunner::finished, this, [this](const QString &, const QJsonObject &request,
+                                                                const QJsonValue &value, const QString &error) {
+  auto result = value.toObject().toVariantMap();
+  if (!error.isEmpty() || !value.isObject()) {
+   result = {{"error", error.isEmpty() ? QStringLiteral("未收到有效的检查结果；未提交任务") : error},
+             {"code", error.contains(QStringLiteral("超时")) ? "timeout" : "engine_failed"}};
+  }
+  if (!result.value("error").toString().isEmpty()) {
+   auto info = TaskFeedback::make(result.value("code").toString(), result.value("error").toString(), {}, request,
+                                  result.value("field").toString());
+   const auto next = TaskFeedback::scrub(result.value("suggestion").toString(), request);
+   if (!next.isEmpty()) {
+    info["suggestion"] = next;
+    info["copyText"] = TaskFeedback::copy(info);
+   }
+   info["error"] = info.value("reason");
+   // Runtime problems will be recorded by the real task. If *none* can enter the
+   // queue, expose a read-only list by input number; this list never enters clipboard.
+   QVariantList rows;
+   for (const auto &entry: result.value("failures").toList().first(
+                std::min<qsizetype>(2048, result.value("failures").toList().size()))) {
+    const auto failure = entry.toMap();
+    const auto index = failure.value("index", -1).toInt();
+    if (index < 0 || index >= request.value("inputs").toArray().size()) continue;
+    const auto normalized = TaskFeedback::make(failure.value("code").toString(), failure.value("message").toString());
+    rows.append(QVariantMap{{"index", index}, {"message",normalized.value("reason")}, {"code",normalized.value("code")}});
+   }
+   if (!rows.isEmpty()) info["failures"] = rows;
+   result = info;
+  }
+  const auto queued = std::exchange(nextToolCheck, QJsonObject{});
+  if (!queued.isEmpty()) toolAdmission.start("check-tool-inputs", 45000, queued);
+  emit toolPreflightReady(request.value("_ticket").toString(), result);
+ });
  connect(&inspection, &InspectionRunner::busyChanged, this, &Controller::inspectionChanged);
  connect(&inspection, &InspectionRunner::finished, this, [this](const QString &command, const QJsonObject &request,
                                                                const QJsonValue &result, const QString &error) {
   if (command == "check-engines" || command == "check-bundled-engines") finishEngineCheck(result, error);
-  if (command == "preview-workflow") emit flowPreviewReady(result.toObject().toVariantMap(), error);
+  if (command == "preview-workflow") {
+   if (error.isEmpty()) flowReview.observe(request, result.toObject());
+   else flowReview.clear();
+   emit flowPreviewReady(result.toObject().toVariantMap(), error);
+   flowReview.clear(); // Not reusable after the synchronous confirmation callback.
+  }
   if (command == "manage-native-plugins")
    emit nativePluginsReady(request.value("action").toString(), result.toObject().toVariantMap(), error);
   if (command == "preview-image-privacy")
@@ -190,6 +232,8 @@ Controller::~Controller(){
   slot.worker.stop();
  }
  inspection.stop();
+ toolAdmission.disconnect(this);
+ toolAdmission.stop();
 }
 
 void Controller::attachWorker(WorkerSlot &slot)
@@ -1095,6 +1139,14 @@ QString Controller::submitGraph(const QVariantMap &workflow, const QVariantList 
  return submitGraphJob(workflow, inputs, output, {});
 }
 
+QString Controller::submitReviewedGraph(const QVariantMap &workflow, const QVariantList &inputs,
+                                        const QString &output, const QString &snapshot)
+{
+ const auto idle = flowReview.take(QJsonObject::fromVariantMap(workflow), QJsonArray::fromVariantList(inputs), snapshot);
+ if (!idle) return QStringLiteral("工作流、输入或依赖与本次复核不一致，请重新预演。");
+ return submitGraphJob(workflow, inputs, output, {}, {}, *idle);
+}
+
 QString Controller::submitGraphSample(const QVariantMap &workflow, const QVariantList &samples)
 {
  return workflowSamples.prepareAndSubmit(workflow, samples,
@@ -1182,18 +1234,21 @@ QVariantMap Controller::flowRule() const
 {
  auto data = flowSchedule.settings();
  auto rules = data.value("rules").toList();
- QHash<QString, QString> states;
+ QHash<QString, QVariantMap> taskById;
  for (const auto &value : m_jobs) {
   const auto job = value.toMap();
-  states.insert(job.value("taskId").toString(), job.value("state").toString());
+  taskById.insert(job.value("taskId").toString(), job);
  }
  for (auto &entry : rules) {
   auto rule = entry.toMap();
   auto activity = rule.value("activity").toList();
   for (auto &value : activity) {
    auto event = value.toMap();
-   if (event.value("kind") == "submitted")
-    event.insert("state", states.value(event.value("task").toString()));
+   if (event.value("kind") == "submitted") {
+    const auto job = taskById.value(event.value("task").toString());
+    event.insert("state", job.value("state"));
+    if (job.contains("feedback")) event.insert("feedback", job.value("feedback"));
+   }
    value = event;
   }
   rule.insert("activity", activity);
@@ -1294,6 +1349,30 @@ QVariantList Controller::flowNodes(const QString &taskId) const
  return list;
 }
 
+QVariantMap Controller::flowNodeIssuePage(const QString &taskId,const QString &nodeId,const QString &group,int page) const
+{
+ const QVariantMap unavailable{{"error",QStringLiteral("这页失败详情已变化或不可读取；请刷新节点记录。")}};
+ static const QRegularExpression nodePattern(R"(\A[a-z][a-z0-9_-]{0,31}\z)"), groupPattern(R"(\A[0-9a-f]{32}\z)");
+ if (page < 0 || page > 4096 || !nodePattern.match(nodeId).hasMatch() || !groupPattern.match(group).hasMatch())
+  return unavailable;
+ const auto root=flowOutputRoot(taskId);
+ if (root.isEmpty()) return unavailable;
+ const QFileInfo info(QDir(root).filePath(QStringLiteral(".flow-issues-%1-%2.json").arg(nodeId).arg(page)));
+ if (!info.isFile() || !isTaskOutput(QFileInfo(root), info) || info.size() > 128*1024) return unavailable;
+ QFile file(info.absoluteFilePath());
+ if (!file.open(QIODevice::ReadOnly)) return unavailable;
+ const auto payload=QJsonDocument::fromJson(file.read(128*1024+1)).object();
+ if (payload.value("version")!=1 || payload.value("group")!=group || payload.value("page").toInt(-1)!=page) return unavailable;
+ const auto raw=payload.value("items").toArray();
+ if (raw.isEmpty() || raw.size()>40) return unavailable;
+ QStringList rows;
+ for (const auto &value:raw) {
+  if (!value.isString() || value.toString().isEmpty() || value.toString().size()>800) return unavailable;
+  rows << TaskFeedback::scrub(value.toString());
+ }
+ return {{"items",rows}};
+}
+
 bool Controller::revealFlowOutput(const QString &taskId, const QString &relative)
 {
  const auto directory = flowOutputRoot(taskId);
@@ -1318,9 +1397,8 @@ QString Controller::approveFlow(const QString &taskId, const QString &nodeId, co
        node.value("review_token") != token) continue;
    auto request = retryRequests.value(index);
    request.insert("workflow_approval", QJsonObject{{"node", nodeId}, {"token", token}});
-   enqueue(request, job.value("title").toString(), index);
-   return m_jobs.at(index).toMap().value("state") != QStringLiteral("待人工确认") ? QString{}
-         : QStringLiteral("任务记录无法写入，批准尚未提交");
+   return enqueue(request, job.value("title").toString(), index) ? QString{}
+         : QStringLiteral("批准尚未提交：") + taskStore.error();
   }
  }
  return QStringLiteral("确认状态已变化，请重新打开执行记录");
@@ -1341,7 +1419,7 @@ bool Controller::openFlowReport(const QString &taskId)
 }
 
 QString Controller::submitGraphJob(const QVariantMap &workflow, const QVariantList &inputs, const QString &output,
-                                  const QString &jobId, const QString &title)
+                                  const QString &jobId, const QString &title, const QStringList &idleNodes)
 {
  static const QRegularExpression idPattern("^[a-f0-9]{32}$");
  if (!jobId.isEmpty()) {
@@ -1359,13 +1437,15 @@ QString Controller::submitGraphJob(const QVariantMap &workflow, const QVariantLi
   const auto node = entry.toObject();
   if (node.value("kind") != "tool") continue;
   const auto spec = toolRegistry.find(node.value("tool").toString());
-  if (spec.isEmpty() || node.value("tool") == "folder.batch" || !spec.value("missing_engines").toList().isEmpty())
+  if (spec.isEmpty() || node.value("tool") == "folder.batch" ||
+      (!spec.value("missing_engines").toList().isEmpty() && !idleNodes.contains(node.value("id").toString())))
    return QStringLiteral("工具或其处理引擎不可用：") + node.value("tool").toString();
   for (const auto &param : spec.value("params").toList())
    if (param.toMap().value("kind") == "password")
     return QStringLiteral("密码工具不能加入可恢复的工作流");
  }
- const auto request = QJsonObject::fromVariantMap({{"workflow", workflow}, {"inputs", inputs}, {"output", output}});
+ auto request = QJsonObject::fromVariantMap({{"workflow", workflow}, {"inputs", inputs}, {"output", output}});
+ if (!idleNodes.isEmpty()) request.insert("reviewed_idle_nodes", QJsonArray::fromStringList(idleNodes));
  if (QJsonDocument(request).toJson(QJsonDocument::Compact).size() > 1024 * 1024)
   return QStringLiteral("工作流请求过大");
  const auto before = m_jobs.size();
@@ -1387,6 +1467,9 @@ static void addTaskDisplayDetails(QVariantMap &row, const QJsonObject &request)
 
 QVariantMap Controller::inputMetadata(const QString &path) const
 {
+ // A disconnected UNC server can stall QFileInfo::exists() on the GUI thread.
+ // Unknown metadata is not denial: asynchronous admission/worker remain authoritative.
+ if (comparableTaskPath(path).startsWith("//")) return {};
  const QFileInfo info(path);
  if (!info.isAbsolute() || !info.exists()) return {};
  const bool regular = info.isFile();
@@ -1395,8 +1478,16 @@ QVariantMap Controller::inputMetadata(const QString &path) const
          {"modifiedMs", regular ? info.lastModified().toMSecsSinceEpoch() : -1}};
 }
 
-void Controller::enqueue(QJsonObject json, QString title, int existing, const QString &jobId,
-                         const QStringList &scanSources) {
+bool Controller::enqueue(QJsonObject json, QString title, int existing, const QString &jobId,
+                         const QStringList &scanSources, const QString &batchParentId) {
+ const auto n = json.value("inputs").toArray().size();
+ const auto spec = toolRegistry.find(json.value("tool").toString());
+ const auto retrySources = json.value("params").toObject().value("retry_sources");
+ if (n >= 2 && n <= BatchFeedback::maxItems && spec.value("independentBatch").toBool() &&
+     !json.contains("steps") && !json.contains("workflow") && !json.contains("native_plugin") &&
+     (retrySources.isUndefined() || (retrySources.isString() && retrySources.toString().isEmpty())) &&
+     !TaskStore::hasPassword(json))
+  json["independent_batch"] = true;
  if (json.value("tool").toString() == "folder.batch" && batchSession(json).isEmpty()) {
   auto params = json.value("params").toObject();
   params["session"] = TaskStore::newId();
@@ -1405,7 +1496,14 @@ void Controller::enqueue(QJsonObject json, QString title, int existing, const QS
  const bool retrying = existing >= 0;
  const auto id = retrying ? m_jobs.at(existing).toMap().value("taskId").toString()
                           : jobId.isEmpty() ? TaskStore::newId() : jobId;
- const auto project = retrying ? m_jobs.at(existing).toMap().value("projectId").toString() : m_activeProject;
+ auto project = retrying ? m_jobs.at(existing).toMap().value("projectId").toString() : m_activeProject;
+ if (!batchParentId.isEmpty()) {
+  auto parent = std::find_if(m_jobs.cbegin(), m_jobs.cend(), [&](const auto &entry) {
+   return entry.toMap().value("taskId").toString() == batchParentId;
+  });
+  if (retrying || parent == m_jobs.cend()) return false;
+  project = parent->toMap().value("projectId").toString();
+ }
  QVariantMap row{{"taskId", id}, {"title", title}, {"state", "等待"}, {"progress", 0.0}, {"projectId", project},
                        {"message", ""}, {"directory", ""}};
  addTaskDisplayDetails(row, json);
@@ -1422,10 +1520,14 @@ void Controller::enqueue(QJsonObject json, QString title, int existing, const QS
   row.insert("commitRoot", QDir::cleanPath(output));
   json.insert("output_commit_id", id);
  }
- const bool saved = storeTask(row, json, true);
- if (!saved && ((retrying && taskStore.available()) || json.contains("workflow")))
-  return;
+ if (!batchParentId.isEmpty()) row.insert("batchSourceId", batchParentId);
+ const bool saved = batchParentId.isEmpty() ? storeTask(row, json, true, retrying)
+                                            : taskStore.claimFailedBatch(batchParentId, {row, json});
+ // Never restart an old attempt without its atomic ledger claim, including when SQLite is unavailable.
+ if (!saved && (retrying || !batchParentId.isEmpty() || json.contains("workflow")))
+  return false;
  const int index = retrying ? existing : m_jobs.size();
+ if (taskDrafts.forget(id)) emit draftTasksChanged();
  if (retrying) {
   retryRequests.remove(index);
   scanQualitySources.remove(index);
@@ -1438,9 +1540,11 @@ void Controller::enqueue(QJsonObject json, QString title, int existing, const QS
  pending.enqueue({index, std::move(json)});
  emit jobsChanged();
  startNext();
+ return true;
 }
 void Controller::update(int index, QVariantMap values, const QJsonObject *request, bool inFlight) {
  if (index < 0 || index >= m_jobs.size()) return;
+ TaskFeedback::attach(values, request ? *request : QJsonObject{});
  auto row = m_jobs.at(index).toMap();
  if (values.value("state").toString() == "完成" && !row.contains("completedMs"))
   values.insert("completedMs", QDateTime::currentMSecsSinceEpoch());
@@ -1557,19 +1661,25 @@ void Controller::finishJob(WorkerSlot &slot, QVariantMap values){
  } else if (retention == TaskCompletion::Retention::Retry) {
   retryRequests.insert(slot.index, request);
   values.insert("canRetry",true);
+  const auto retry = BatchFeedback::retry(request, values);
+  if (!retry.isEmpty()) values.insert("canRetryFailed", true);
   values.insert("canResume", canResume);
  }
  const int finished=slot.index;
  const auto draft = std::exchange(slot.draft, {});
- const bool remember = state == QStringLiteral("完成") && !draft.tool.isEmpty();
- if (remember) {
-  const auto job = m_jobs.at(finished).toMap();
-  taskDrafts.remember(job.value("taskId").toString(), job.value("projectId").toString(), draft);
- }
+ const bool failed = state == QStringLiteral("失败") && values.value("canRetry").toBool();
+ const auto source = m_jobs.at(finished).toMap();
+ const auto id = source.value("taskId").toString();
  slot.index=-1;
  slot.temp.reset();
  update(finished,values,&request);
- if (remember) emit draftTasksChanged();
+ // Jobs-changed observers may have cleared history or queued another attempt.
+ const auto current = m_jobs.value(finished).toMap();
+ if (!draft.tool.isEmpty() && current.value("taskId") == id && current.value("state") == state &&
+     (state == QStringLiteral("完成") || (failed && taskStore.isCurrentFailure(id)))) {
+  taskDrafts.remember(id, source.value("projectId").toString(), draft, failed);
+  emit draftTasksChanged();
+ }
  QTimer::singleShot(0,this,&Controller::startNext);
 }
 void Controller::cancel(int index) {
@@ -1628,9 +1738,54 @@ void Controller::pauseQueued(int index, bool paused)
  startNext();
 }
 
-void Controller::retry(int index){
- if(!retryRequests.contains(index))return;
- enqueue(retryRequests.value(index),m_jobs.at(index).toMap().value("title").toString(),index);
+void Controller::retry(int index)
+{
+ if (index < 0 || index >= m_jobs.size()) return;
+ const auto error = retryTask(m_jobs.at(index).toMap().value("taskId").toString());
+ if (!error.isEmpty()) setStatus(error);
+}
+
+QString Controller::retryTask(const QString &taskId)
+{
+ for (int index = 0; index < m_jobs.size(); ++index) {
+  const auto row = m_jobs.at(index).toMap();
+  if (taskId.isEmpty() || row.value("taskId") != taskId) continue;
+  const auto state = row.value("state").toString();
+  if (state == QStringLiteral("待人工确认"))
+   return QStringLiteral("此任务需要人工确认，请在执行记录中审阅。未重新排队。");
+  if (row.contains("batch") && row.value("batch").toMap().value("failed").toInt() > 0) {
+   if (row.contains("batchRetriedAs") || !row.value("canRetryFailed").toBool())
+    return QStringLiteral("这批失败项目已重新排队或记录不再可用。未重复提交。");
+   const auto retry = BatchFeedback::retry(retryRequests.value(index), row);
+   if (retry.isEmpty()) return QStringLiteral("无法核对原始失败项目及参数，未重新排队。");
+   const auto child = TaskStore::newId();
+   if (!enqueue(retry, row.value("title").toString(), -1, child, {}, taskId))
+    return QStringLiteral("未重新排队：") + taskStore.error();
+   // enqueue can deliver jobsChanged synchronously; SQL consumption above is the
+   // authority, even if observers re-enter or a second window clicks first.
+   if (index < m_jobs.size() && m_jobs.at(index).toMap().value("taskId") == taskId) {
+    auto old = m_jobs.at(index).toMap();
+    old["batchRetriedAs"] = child; old["canRetry"] = false; old["canRetryFailed"] = false;
+    m_jobs[index] = old;
+    retryRequests.remove(index);
+    emit jobsChanged();
+   }
+   return {};
+  }
+  if (!row.value("canRetry").toBool() || !retryRequests.contains(index) ||
+      (state != QStringLiteral("失败") && state != QStringLiteral("已中断") &&
+       state != QStringLiteral("已取消") && state != QStringLiteral("可继续")))
+   return QStringLiteral("此任务当前不可重试。未重新排队。");
+  if (!enqueue(retryRequests.value(index), row.value("title").toString(), index))
+   return QStringLiteral("未重新排队：") + taskStore.error();
+  return {};
+ }
+ return QStringLiteral("找不到所选任务，可能已清除。未重新排队。");
+}
+
+qint64 Controller::latestTaskEventTime(const QString &taskId) const
+{
+ return taskStore.latestEventTime(taskId);
 }
 QString Controller::readWorkflow(const QUrl &url){
  QFile file(localPath(url));
@@ -1668,11 +1823,14 @@ void Controller::loadHistory() {
   reportHistoryError(taskStore.error());
  for (const auto &record : rows) {
   auto row = record.view;
+  if (!row.contains("feedback")) TaskFeedback::attach(row, record.request);
   if (record.request.contains("workflow")) row.insert("graph", true);
-  addTaskDisplayDetails(row, record.request);
+  if (!record.request.isEmpty()) addTaskDisplayDetails(row, record.request);
   const bool retryable = !record.request.isEmpty() && !TaskStore::hasPassword(record.request);
   row.insert("canRetry", retryable && row.value("state") != QStringLiteral("待人工确认"));
   row.insert("canResume", retryable && resumable(record.request));
+  if (row.contains("batch")) row.insert("canRetryFailed", retryable &&
+      !BatchFeedback::retry(record.request, row).isEmpty());
   if (record.request.value("tool") == "pdf.scan_quality" && row.value("state") == QStringLiteral("完成")) {
    const auto inputs = record.request.value("inputs").toArray();
    if (inputs.size() == 1) scanQualitySources.insert(m_jobs.size(), inputs.first().toString());
@@ -1688,7 +1846,7 @@ void Controller::reportHistoryError(const QString &error) {
  m_historyWarning = message;
  emit historyWarningChanged();
 }
-bool Controller::storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight) {
+bool Controller::storeTask(const QVariantMap &row, const QJsonObject &request, bool inFlight, bool claimRetry) {
  const auto tool = request.value("tool").toString();
  const auto params = request.value("params").toObject();
  const bool inlineDraft = (tool == "doc.markdown" && !params.value("draft").toString().isEmpty()) ||
@@ -1696,15 +1854,23 @@ bool Controller::storeTask(const QVariantMap &row, const QJsonObject &request, b
  auto persisted = row;
  for (const auto *key : {"toolId", "inputName", "inputCount"})
   persisted.remove(key);
- if (taskStore.save({persisted, inlineDraft ? QJsonObject{} : request}, inFlight)) {
+ const TaskStore::Record record{persisted, inlineDraft ? QJsonObject{} : request};
+ if (claimRetry ? taskStore.claimRetry(record) : taskStore.save(record, inFlight)) {
   emit taskEventsChanged(row.value("taskId").toString());
   return true;
  }
- reportHistoryError(taskStore.error());
+ // A stale, refused retry has a local action notice. It did not corrupt history.
+ if (!claimRetry) reportHistoryError(taskStore.error());
  return false;
 }
 QVariantList Controller::taskEvents(const QString &taskId) {
- return taskStore.events(taskId);
+ auto rows = taskStore.events(taskId);
+ for (auto &item : rows) {
+  auto view = item.toMap();
+  TaskFeedback::attach(view);
+  item = view;
+ }
+ return rows;
 }
 
 QString Controller::taskDiagnostic(const QString &taskId) {
@@ -1713,6 +1879,19 @@ QString Controller::taskDiagnostic(const QString &taskId) {
      [this](const QString &id) { return toolRegistry.find(id); },
      [this](qsizetype index) { return retryRequests.value(int(index)); }, hasBundledEngines());
 }
+
+void Controller::startToolPreflight(const QString &ticket, const QVariantList &steps,
+                                    const QVariantList &inputs, const QString &output, bool independent)
+{
+ const QJsonObject request{{"_ticket", ticket}, {"steps", QJsonArray::fromVariantList(steps)},
+                           {"inputs", QJsonArray::fromVariantList(inputs)}, {"output",output},
+                           {"independent_batch",independent}};
+ if (toolAdmission.busy()) {
+  nextToolCheck = request;
+  toolAdmission.cancel();
+ } else toolAdmission.start("check-tool-inputs", 45000, request);
+}
+void Controller::cancelToolPreflight() { nextToolCheck={}; toolAdmission.cancel(); }
 
 QVariantMap Controller::jobPreflight(const QStringList &toolIds, const QVariantList &inputs, const QString &output) const
 {

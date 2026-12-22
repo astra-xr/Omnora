@@ -65,6 +65,7 @@ jobs:
           $env:FORMABOX_PYTHON = (Get-Command python).Source
           $env:QT_QUICK_BACKEND = 'software'
           $env:QT_FORCE_STDERR_LOGGING = '1'
+          $env:OMNORA_VERIFY_EXCERPT_CLIPBOARD = '1' # Disposable Windows runner: retain PDF clipboard checks.
           $process = Start-Process -FilePath (Join-Path $stage 'Omnora.exe') -ArgumentList '--verify-runtime' -WindowStyle Hidden -PassThru -Wait
           if ($process.ExitCode) {
               $log = Join-Path $stage 'desktop.log'
@@ -181,6 +182,7 @@ jobs:
           $env:FORMABOX_WHISPER = $stale
           $env:TESSDATA_PREFIX = Join-Path $stage 'stale-tessdata'
           $log = Join-Path $stage 'bundled-verify.log'
+          $env:OMNORA_VERIFY_EXCERPT_CLIPBOARD = '1' # Disposable Windows runner: retain PDF clipboard checks.
           $verify = Start-Process -FilePath (Join-Path $runtime 'Omnora.exe') -ArgumentList '--verify-runtime' -WindowStyle Hidden -RedirectStandardError $log -PassThru -Wait
           Get-Content -LiteralPath $log -Encoding utf8
           if ($verify.ExitCode) { exit $verify.ExitCode }

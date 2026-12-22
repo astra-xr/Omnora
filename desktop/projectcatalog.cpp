@@ -1,4 +1,5 @@
 #include "projectcatalog.h"
+#include "libraryinputidentity.h"
 #include "outputpath.h"
 #include "taskstore.h"
 
@@ -1084,6 +1085,18 @@ QString ProjectCatalog::removeLibraryMember(const QString &id, const QString &as
     return removeLibraryReferences(id, {asset});
 }
 
+QString ProjectCatalog::libraryCatalogRevision() const
+{
+    return LibraryInputIdentity::observe(QDir(m_directory).absoluteFilePath(CatalogName));
+}
+
+QString ProjectCatalog::removeReviewedLibraryMember(const QString &id, const QString &asset, const QString &path,
+                                                     const QStringList &tags, const QString &revision) const
+{
+    if (asset.isEmpty() || path.isEmpty() || revision.isEmpty()) return QStringLiteral("无法核对待移出的资料库引用");
+    return removeLibraryReferences(id, {asset}, {}, MemberReview{path, tags, revision});
+}
+
 QVariantMap ProjectCatalog::libraryReferenceIssues(const QString &id) const
 {
     State state;
@@ -1242,7 +1255,8 @@ QString ProjectCatalog::removeCheckedLibraryMembers(const QString &id, const QVa
 }
 
 QString ProjectCatalog::removeLibraryReferences(const QString &id, const QStringList &assets,
-                                                const QVariantMap &checked) const
+                                                const QVariantMap &checked,
+                                                const std::optional<MemberReview> &reviewedMember) const
 {
     if (assets.isEmpty() || assets.size() > 200) return QStringLiteral("每次请选择 1–200 项资料");
     std::unique_ptr<QLockFile> lock;
@@ -1253,6 +1267,14 @@ QString ProjectCatalog::removeLibraryReferences(const QString &id, const QString
         auto members = row.value("members").toStringList();
         for (const auto &asset : assets) {
             if (!members.removeAll(asset)) return QStringLiteral("成员已从资料库移除，请重新检查");
+            // Compare what this dialog showed, under the same catalogue lock that commits removal.
+            // This is a reference operation, not a disk-file deletion; never inspect or open its contents.
+            if (reviewedMember && libraryCatalogRevision() != reviewedMember->revision)
+                return QStringLiteral("资料库在确认期间已重新保存，未移出。请关闭后重新核对。");
+            if (reviewedMember &&
+                (state.assets.value(asset).toMap().value("path").toString() != reviewedMember->path ||
+                 row.value("memberTags").toMap().value(asset).toStringList() != reviewedMember->tags))
+                return QStringLiteral("这项引用的位置或标签已变化，未移出。请关闭后重新核对。");
             if (!checked.isEmpty()) {
                 const auto reference = state.assets.value(asset).toMap();
                 if (reference.value("path") != checked.value(asset) || referenceIssue(reference).isEmpty())
@@ -1636,9 +1658,32 @@ QVariantMap ProjectCatalog::selectedLibraryInputs(const QString &id, const QVari
     return resolveLibraryInputs(id, {}, filter, shown, false, &selection);
 }
 
+// All four Library -> workspace entry points must prove the same ordered view
+// and selected id/path pairs. A catalog is atomically replaced on each save:
+// observing both sides also covers remove/readd with the same deterministic id.
+// Conservatively invalidate a pending handoff after unrelated catalog saves.
+QVariantMap ProjectCatalog::libraryInputReceipt(const QString &id, const QVariantMap &filter,
+                                               const QStringList &shown, const QVariantMap &selection) const
+{
+    if (!validQueryFilter(filter) || shown.isEmpty() || shown.size() > 200 || selection.isEmpty() ||
+        selection.size() > shown.size() || QSet<QString>(shown.cbegin(), shown.cend()).size() != shown.size())
+        return {{"error", QStringLiteral("请选择当前列表中的 1–200 项资料")}};
+    const auto before = libraryCatalogRevision();
+    if (before.isEmpty())
+        return {{"error", QStringLiteral("无法核对本地资料库的文件身份，请刷新列表后重试。")}};
+    QStringList stamps;
+    auto result = resolveLibraryInputs(id, {}, filter, shown, false, &selection, false, &stamps);
+    if (result.contains("error")) return result;
+    if (before != libraryCatalogRevision())
+        return {{"error", QStringLiteral("核对期间资料库已重新保存，请刷新列表后重试。")}};
+    result["catalogStamp"] = before;
+    result["inputStamps"] = stamps;
+    return result;
+}
+
 QVariantMap ProjectCatalog::resolveLibraryInputs(const QString &id, const QString &asset, const QVariantMap &filter,
                                                 const std::optional<QStringList> &shown, bool skipUnavailable,
-                                                const QVariantMap *selection, bool localOnly) const
+                                                const QVariantMap *selection, bool localOnly, QStringList *inputStamps) const
 {
     State state;
     if (const auto error = readState(state); !error.isEmpty()) return {{"error", error}};
@@ -1695,10 +1740,20 @@ QVariantMap ProjectCatalog::resolveLibraryInputs(const QString &id, const QStrin
                 {"unsafe", QStringLiteral("所选路径经过链接或类型不受支持")},
                 {"remote", QStringLiteral("所选路径位于网络位置")}
             };
+            // Stamp before and after admission: a replaced reference cannot be
+            // admitted with one object's type/record and another object's ID.
+            if (inputStamps && !LibraryInputIdentity::localPath(path))
+                return {{"error", QStringLiteral("所选位置不支持本地身份核对，未载入。\n%1").arg(path)}};
+            const auto before = inputStamps ? LibraryInputIdentity::observe(path) : QString{};
             const auto issue = referenceIssue(ref);
             if (!issue.isEmpty())
                 return {{"error", QStringLiteral("%1，请重新勾选。\n%2")
                     .arg(reasons.value(issue, QStringLiteral("所选路径暂时无法读取")), path)}};
+            if (inputStamps) {
+                if (before.isEmpty() || before != LibraryInputIdentity::observe(path))
+                    return {{"error", QStringLiteral("文件身份无法核对或已变化，未载入。\n%1").arg(path)}};
+                inputStamps->append(before); // one per selected reference, even if paths overlap
+            }
         } else if (!usableReference(path) || (ref.value("kind") == "artifact" && !matchesOutput(path, ref))) {
             const auto reason = QStringLiteral("引用已失效或产物已变化");
             if (!skipUnavailable) return {{"error", reason + QStringLiteral("：") + path}};
@@ -1706,7 +1761,7 @@ QVariantMap ProjectCatalog::resolveLibraryInputs(const QString &id, const QStrin
             if (issues.size() < 8) issues.append(QVariantMap{{"path", path}, {"reason", reason}});
             continue;
         }
-        const auto location = pathKey(path);
+        const auto location = inputStamps ? path : pathKey(path);
         if (!seen.contains(location)) { seen.insert(location); paths.append(path); }
         if (skipUnavailable && ref.contains("searchOrigin")) origins.insert(location, ref.value("searchOrigin"));
     }

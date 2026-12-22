@@ -27,6 +27,9 @@ ScrollView {
     readonly property bool canStartIntakeBatch: !intakeBatchActive && !nonFileMode && filteringInputs &&
         queueRows.length === files.length && IntakeBatch.canActivate(files.length, visibleInputs.length)
     signal intakeBatchRequested()
+    readonly property bool manualBatchAvailable: !intakeBatchActive && !nonFileMode &&
+        queueRows.length === files.length && IntakeBatch.canActivate(files.length, 1)
+    signal manualBatchRequested()
     property double inputContext: 0
     readonly property bool inputOrderVisible: orderReview.visible
     signal orderRequested(var paths)
@@ -65,6 +68,9 @@ ScrollView {
     property var resultTask: null
     signal filesRequested()
     signal folderRequested()
+    signal folderContentsRequested(int index)
+    property bool canUndoFolderContents: false
+    signal undoFolderContentsRequested()
     signal clipboardRequested()
     signal imported(var urls)
     signal previewRequested(string path)
@@ -484,6 +490,21 @@ ScrollView {
                         onClicked: canvas.clearRequested()
                     }
                 }
+                RowLayout {
+                    visible: canvas.canUndoFolderContents
+                    Layout.fillWidth: true; spacing: 6
+                    GlowButton {
+                        objectName: "workspaceUndoFolderContents"
+                        text: qsTr("撤销选文件"); glyph: "back"; compact: true
+                        Accessible.description: qsTr("恢复刚才的文件夹和原队列顺序，不撤回任务，不改磁盘")
+                        onClicked: if (canvas.canUndoFolderContents) canvas.undoFolderContentsRequested()
+                    }
+                    Label {
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        text: qsTr("恢复原文件夹和输入顺序，不撤回任务。")
+                        textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.secondary; font.pixelSize: 12
+                    }
+                }
                 WorkspaceInputFilter {
                     id: queueFilter
                     Layout.fillWidth: true
@@ -494,6 +515,8 @@ ScrollView {
                     locationNote: canvas.inputLocationNotice
                     batchActive: canvas.intakeBatchActive
                     canStartBatch: canvas.canStartIntakeBatch
+                    manualAvailable: canvas.manualBatchAvailable
+                    onManualRequested: if (canvas.manualBatchAvailable) canvas.manualBatchRequested()
                     batchLimit: IntakeBatch.MAX_ORIGINAL_INPUTS
                     orderAvailable: orderReview.available
                     undoAvailable: orderReview.canUndo
@@ -591,8 +614,8 @@ ScrollView {
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: input.details.kind === "folder" ? qsTr("文件夹") :
-                                          input.details.kind === "file" ?
+                                    visible: input.details.kind !== "folder"
+                                    text: input.details.kind === "file" ?
                                               [input.details.suffix === null ? qsTr("后缀不可确认") :
                                                input.details.suffix ? "." + input.details.suffix : qsTr("无后缀"),
                                                canvas.sizeLabel(input.details.bytes)].filter(Boolean).join(" · ")
@@ -601,6 +624,24 @@ ScrollView {
                                     elide: Text.ElideRight
                                     color: Theme.muted
                                     font.pixelSize: 11
+                                }
+                                ToolButton {
+                                    id: folderContentsAction
+                                    objectName: "workspaceFolderContents"
+                                    visible: input.details.kind === "folder"
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1
+                                    Layout.preferredHeight: 20; padding: 0
+                                    text: qsTr("选文件")
+                                    Accessible.name: qsTr("从第 %1 项文件夹选入文件：%2").arg(input.sourceIndex + 1).arg(input.details.name)
+                                    ToolTip.text: Accessible.name; ToolTip.visible: hovered
+                                    contentItem: Label {
+                                        text: folderContentsAction.width < 94 ? qsTr("选文件 ›") : qsTr("文件夹 · 选文件 ›")
+                                        textFormat: Text.PlainText; elide: Text.ElideRight
+                                        font.pixelSize: 12; color: Theme.emphasis
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    onClicked: if (canvas.currentInput(input.details))
+                                        canvas.folderContentsRequested(input.sourceIndex)
                                 }
                             }
                             GlowButton {
@@ -719,7 +760,10 @@ ScrollView {
                     LineIcon { name: canvas.hasResult ? "file" : "tasks"; tint: canvas.hasResult ? Theme.emphasis : Theme.muted }
                     Label {
                         Layout.fillWidth: true
-                        text: canvas.hasResult ? canvas.task.title : "运行工具后，输出会显示在这里。"
+                        text: canvas.hasResult ? canvas.task.title : canvas.task ?
+                            (canvas.task.state === "失败" || canvas.task.state === "已中断" ? qsTr("这次任务没有可用输出。") :
+                             canvas.task.state === "已取消" ? qsTr("任务已取消，没有可用输出。") : qsTr("尚未生成输出。")) :
+                            "运行工具后，输出会显示在这里。"
                         color: canvas.hasResult ? Theme.ink : Theme.muted
                         font.weight: canvas.hasResult ? Font.DemiBold : Font.Normal
                         textFormat: Text.PlainText; elide: Text.ElideRight

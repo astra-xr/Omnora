@@ -306,6 +306,9 @@ def register_tools():
     from . import delivery_verify, delivery_review
     from . import csv_join, csv_unpivot, pdf_booklet, csv_group, pdf_split_spread
     from . import text_normalize_newlines, split_markdown, join_markdown
+    from .independent_batch import INDEPENDENT_TOOLS
+    for id in INDEPENDENT_TOOLS:
+        TOOLS[id][0]['independentBatch'] = True
 
 def execute(req,progress=emit):
     validate_request(req)
@@ -333,9 +336,10 @@ def execute(req,progress=emit):
                          for item in (steps if steps is not None else [req])):
         raise InvalidRequest('含密码的任务不能写入提交回执')
     if 'workflow' in req:
-        from .workflow import normalize_approval, normalize_workflow, run_workflow
+        from .workflow import normalize_approval, normalize_idle_nodes, normalize_workflow, run_workflow
         graph = normalize_workflow(req['workflow'])
         approval = normalize_approval(req.get('workflow_approval'), graph, commit_id)
+        idle_nodes = normalize_idle_nodes(req.get('reviewed_idle_nodes', []), graph)
     operations = graph[0] if 'workflow' in req else steps if steps is not None else [req]
     validate_path = checked_path
     tool_ids = tuple(node.get('tool') for node in operations)
@@ -367,7 +371,10 @@ def execute(req,progress=emit):
     elif 'image.privacy_clean' in tool_ids:
         from .image_privacy import local_path
         validate_path = local_path
-    inputs=[validate_path(x) for x in req['inputs']]
+    from . import independent_batch
+    independent = independent_batch.validate_request_shape(req, spec)
+    batch_params = independent_batch.validated_parameters(spec[0], req.get('params', {})) if independent else None
+    inputs=[] if independent else [validate_path(x) for x in req['inputs']]
     output=extended_path(validate_path(req.get('output'),allow_missing=True))
     job=commit_id or uuid.uuid4().hex[:12]; final=output/f'Omnora-{job}'
     if any(p.is_dir() and display_path(output).is_relative_to(display_path(p)) for p in inputs): raise ValueError('输出目录不能位于输入文件夹内部')
@@ -383,7 +390,7 @@ def execute(req,progress=emit):
             validate_sync_output(output, {'roots': [str(display_path(p)) for p in inputs]})
     output.mkdir(parents=True,exist_ok=True)
     if 'workflow' in req:
-        return run_workflow(graph, inputs, output, cancel, progress, commit_id or uuid.uuid4().hex, approval)
+        return run_workflow(graph, inputs, output, cancel, progress, commit_id or uuid.uuid4().hex, approval, idle_nodes)
     if req.get('tool') == 'folder.batch':
         from .studio_files import run_folder_batch
 
@@ -393,6 +400,7 @@ def execute(req,progress=emit):
     staging=Path(tempfile.mkdtemp(prefix='.formabox-',dir=output))
     try:
         auxiliary = {}
+        batch = None
         publication = nullcontext()
         if steps is not None:
             def step_progress(event, current, total, message):
@@ -414,7 +422,9 @@ def execute(req,progress=emit):
                     results = [path for path in results if ctx.result_details.get(path, {}).get('image_privacy_status') == 'success']
         else:
             ctx=Context(staging,cancel,progress)
-            if 'native_plugin' in req:
+            if independent:
+                results, batch = independent_batch.run(ctx, req['inputs'], batch_params, requested_tool, validate_path, invoke)
+            elif 'native_plugin' in req:
                 from .native_plugin import execute_task
                 results, publication = execute_task(ctx, req['native_plugin'], inputs)
             else:
@@ -429,7 +439,7 @@ def execute(req,progress=emit):
                 outputs.append(dict(path=path.relative_to(staging).as_posix(), folder=folder,
                                     bytes=-1 if folder else path.stat().st_size, details=detail))
             with (staging/'.omnora-commit.json').open('x', encoding='utf-8') as journal:
-                json.dump(dict(version=1, task_id=commit_id, outputs=outputs), journal, ensure_ascii=False)
+                json.dump(dict(version=1, task_id=commit_id, outputs=outputs, **({'batch': batch} if batch else {})), journal, ensure_ascii=False)
                 journal.flush()
                 os.fsync(journal.fileno())
         with publication:
@@ -437,8 +447,14 @@ def execute(req,progress=emit):
             if final.exists(): raise FileExistsError(str(final))
             staging.rename(final)
         result = dict(directory=output_path(final),files=[output_path(final/p) for p in relative])
+        if batch:
+            result['batch'] = batch
         if any(details):
             result['details'] = details
         return result
+    except Cancelled as error:
+        if independent and not hasattr(error, 'omnora_batch_rollback'):
+            error.omnora_batch_rollback = independent_batch.rolled_back(len(req['inputs']), batch['failures'] if batch else [])
+        raise
     finally:
         if staging.exists(): shutil.rmtree(staging,ignore_errors=True)

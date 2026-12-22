@@ -69,11 +69,6 @@ def pdf_passages(ctx, file, *, full_text=False):
 
 
 def read_passages(ctx, file, suffix, language, engine, *, full_text=False):
-    from tempfile import TemporaryDirectory
-
-    from .advanced_documents import body_paragraphs
-    from .imageops import load, recognize_png
-
     if file.stat().st_size > 64 * 1024**2:
         raise ValueError('文件超过全文读取上限 64 MiB')
     if suffix in PLAIN_TEXT_SUFFIXES:
@@ -88,11 +83,16 @@ def read_passages(ctx, file, suffix, language, engine, *, full_text=False):
             raise ValueError('文件正文超过 1200 万字符')
         return [(None, text)]
     if suffix == 'docx':
+        from .advanced_documents import body_paragraphs
+
         text = '\n'.join(body_paragraphs(file))
         return [(None, text if full_text else text[:60_000])]
     if suffix == 'pdf':
         return pdf_passages(ctx, file, full_text=full_text)[1]
     if language and suffix in ('jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff', 'bmp'):
+        from tempfile import TemporaryDirectory
+        from .imageops import load, recognize_png
+
         with TemporaryDirectory(dir=ctx.root) as scratch, load(file) as source:
             source.thumbnail((2800, 2800))
             png = Path(scratch) / 'ocr.png'
@@ -130,12 +130,26 @@ def project_excerpt(text, query):
     if offset < 0:
         return None
     if len(folded) != len(text):
-        at = 0
-        for index, char in enumerate(text):
-            at += len(char.casefold())
-            if at > offset:
-                offset = index
-                break
+        # Full Unicode folding can expand a character (ß -> ss), never
+        # delete one. Locate the source block first; only the block holding
+        # the match needs per-character mapping, even near the end of a book.
+        chunk = 4096
+        remaining = offset
+        for start in range(0, len(text), chunk):
+            block = text[start:start + chunk]
+            width = len(block.casefold())
+            if remaining >= width:
+                remaining -= width
+                continue
+            if width == len(block):
+                offset = start + remaining
+            else:
+                for index, char in enumerate(block, start):
+                    remaining -= len(char.casefold())
+                    if remaining < 0:
+                        offset = index
+                        break
+            break
     start = max(0, offset - 45)
     return text[start:start + 180]
 
@@ -284,6 +298,7 @@ def search_project_files(paths, query, cache, candidates=None, timed_paths=froze
     matches, issues = [], []
     scanned = text_size = skipped = reused = 0
     limited = False
+    overflow_hit = False
 
     def on_error(path, error):
         nonlocal skipped
@@ -303,8 +318,13 @@ def search_project_files(paths, query, cache, candidates=None, timed_paths=froze
             before = source.stat()
             key = os.path.normcase(str(display_path(source)))
             digest = document_digest(source, before.st_size) if cache else None
-            passages = cache.read(key, digest) if cache else None
-            from_cache = passages is not None
+            # A verified noncandidate (or any file after a confirmed 101st hit)
+            # still counts towards the exact Unicode character budget. Do not
+            # transfer its cached body into Python just to measure it.
+            skip_body = cache and (overflow_hit or (candidates is not None and key not in candidates))
+            cached_chars = cache.text_length(key, digest) if skip_body else None
+            passages = cache.read(key, digest) if cache and not skip_body else None
+            from_cache = cached_chars is not None or passages is not None
             if not from_cache:
                 raw = read_passages(ctx, source, suffix, '', None, full_text=True)
                 passages = [(page, scan_text(text.replace('\0', ''))) for page, text in raw]
@@ -318,6 +338,13 @@ def search_project_files(paths, query, cache, candidates=None, timed_paths=froze
             continue
         scanned += 1
         reused += int(from_cache)
+        if cached_chars is not None:
+            if cached_chars > MAX_TEXT - text_size:
+                limited = True
+                break
+            text_size += cached_chars
+            cache.keep(key, digest, (), True)
+            continue
         fits = sum(len(text) for _, text in passages) <= MAX_TEXT - text_size
         if cache and fits:
             cache.keep(key, digest, passages, from_cache)
@@ -327,10 +354,11 @@ def search_project_files(paths, query, cache, candidates=None, timed_paths=froze
                 limited = True
                 text = text[:remaining]
             text_size += len(text)
-            if not from_cache or candidates is None or page in candidates.get(key, ()):
+            if not overflow_hit and (not from_cache or candidates is None or page in candidates.get(key, ())):
                 for hit in matching_passage_hits(ctx, source, text, query, suffix == 'srt' and key in timed_paths):
                     if len(matches) == 100:
                         limited = True
+                        overflow_hit = True
                         break
                     matches.append({'path': str(display_path(source)), 'name': source.name, 'suffix': suffix,
                                     'page': page, 'bytes': before.st_size,

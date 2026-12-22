@@ -16,7 +16,10 @@ SurfaceDialog {
     helpId: "page.reader"
     required property string outputDirectory
     signal outputDirectorySelected(string directory)
+    property bool returnsToViewer: false
     property string sourcePath: ""
+    property string ocrTaskId: ""
+    onSourcePathChanged: ocrTaskId = ""
     property string signature: ""
     property string message: ""
     property var sizes: []
@@ -716,7 +719,8 @@ SurfaceDialog {
         const file = sourcePath.split(/[/\\]/).pop().replace(/[\u0000-\u001f\u007f]/g, " ")
         const suffix = "来源：" + file + "，第 " + (textPage + 1) + " 页"
         const truncated = !selected && textTruncated ? "\n（本页文字过长，摘录仅含前 50,000 字符）" : ""
-        message = controller.copyText(excerpt + "\n\n" + suffix + truncated) || "已复制带页码的摘录"
+        message = controller.copyText(excerpt + "\n\n" + suffix + truncated)
+                  || (selected ? "已复制选中文字和页码" : "已复制本页摘录和页码")
     }
 
     function snapshotDraft() {
@@ -1538,8 +1542,9 @@ SurfaceDialog {
         onAccepted: {
             if (pane.canOfferOcr && pane.ocrTool && !pane.ocrTool.missing_engines.length &&
                     !pane.controller.inspecting && language.text.trim()) {
-                pane.controller.submit("pdf.ocr", [pane.sourcePath],
-                                       {language: language.text.trim()}, pane.outputDirectory)
+                pane.ocrTaskId = pane.controller.submit("pdf.ocr", [pane.sourcePath],
+                                       {language: language.text.trim()}, pane.outputDirectory) || ""
+                if (!pane.ocrTaskId) pane.message = pane.controller.status || qsTr("OCR 未加入队列，请检查文档、语言和输出目录。")
             }
         }
         contentItem: ColumnLayout {
@@ -1687,6 +1692,12 @@ SurfaceDialog {
     }
 
     contentItem: ColumnLayout {
+        TaskFeedbackReceipt {
+            Layout.fillWidth: true
+            controller: pane.controller; taskId: pane.ocrTaskId
+            onRetryNotice: message => pane.message = message
+        }
+
         spacing: 8
         RowLayout {
             Layout.fillWidth: true
@@ -2173,7 +2184,7 @@ SurfaceDialog {
                         }
                         GlowButton {
                             objectName: "pdfCopyPageQuote"
-                            text: "复制带页码摘录"
+                            text: pageTextView.selectedText.length ? "复制选区和页码" : "复制本页和页码"
                             compact: true
                             enabled: pane.shownPageText && !pane.busy
                             Accessible.description: "有选中文字时复制选中部分，否则复制已提取的本页文字。附文件名和页码，不含路径。"
@@ -2193,6 +2204,11 @@ SurfaceDialog {
                             TextArea {
                                 id: pageTextView
                                 objectName: "pdfPageTextView"
+                                // Clicking or tabbing to Copy must not silently widen a selected
+                                // excerpt to the full page. A new page/document resets the text.
+                                persistentSelection: true
+                                selectByKeyboard: true
+                                textFormat: TextEdit.PlainText
                                 text: pane.textPage === pane.currentPage ? pane.pageText : ""
                                 readOnly: true
                                 selectByMouse: true
@@ -2558,7 +2574,15 @@ SurfaceDialog {
                 enabled: pane.canExportPdf
                 onClicked: pane.exportPdf()
             }
-            GlowButton { text: "关闭"; enabled: !pane.busy || pane.action === "pages" || pane.action === "page-labels"; onClicked: pane.leave() }
+            GlowButton {
+                objectName: "pdfReaderExit"
+                text: pane.returnsToViewer ? (pane.width < 780 ? qsTr("返回") : qsTr("返回查看器")) : qsTr("关闭")
+                Accessible.name: pane.returnsToViewer ? qsTr("返回万能文档查看器") : qsTr("关闭 PDF 阅读器")
+                ToolTip.text: Accessible.name
+                ToolTip.visible: hovered
+                enabled: !pane.busy || pane.action === "pages" || pane.action === "page-labels"
+                onClicked: pane.leave()
+            }
         }
     }
 }

@@ -2,7 +2,7 @@
 
 A free, open-source, privacy-first file processing and automation workspace for Windows.
 
-**3.1.0 · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download](https://github.com/astra-xr/Omnora/releases/tag/v3.1.0) | [Documentation (Chinese)](docs/README.md)
+**3.1.1 · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download](https://github.com/astra-xr/Omnora/releases/latest) | [Documentation (Chinese)](docs/README.md)
 
 [Quick start in English](docs/user/quickstart.en.md) · [184 tools](docs/features/README.md) · [Viewer formats](docs/user/viewer.md)
 
@@ -40,7 +40,7 @@ PDF pages are rendered visually. Office documents, ebooks and web pages mainly u
 
 ## Download and install
 
-[Full Windows x64 installer](https://github.com/astra-xr/Omnora/releases/download/v3.1.0/Omnora-3.1.0-Windows-x64-Full-Setup.exe) (approximately 432 MB) · [SHA-256](https://github.com/astra-xr/Omnora/releases/download/v3.1.0/Omnora-3.1.0-Windows-x64-Full-Setup.exe.sha256) · [Release notes](https://github.com/astra-xr/Omnora/releases/tag/v3.1.0) · [Installation guide](docs/INSTALL.md)
+[Full Windows x64 installer and SHA-256](https://github.com/astra-xr/Omnora/releases/latest) · [Installation guide](docs/INSTALL.md)
 
 Supports 64-bit Windows 10 (1809+) and Windows 11. The full installer bundles Qt, Python, FFmpeg, Tesseract, LibreOffice, whisper.cpp and OpenCV. Optional models and components have separate requirements. The installer is not Authenticode-signed; Windows may warn about an unknown publisher. A checksum verifies file consistency, not publisher identity.
 
@@ -49,6 +49,8 @@ Close Omnora and run the installer using the original installation account to up
 ## Getting started
 
 Drag files into the workspace or use Ctrl+K to find a tool. Set parameters and an output location, run the task, and inspect its outputs or diagnostics in the history. Save repeated operations as presets or workflows.
+
+Version 3.1.1 flags invalid PDF page ranges before queuing. For 47 tools that process files independently, you can fix and retry only the failed inputs. Successful outputs stay intact. [Details in Chinese](docs/maintenance/ERROR-FEEDBACK-R13.md).
 
 Version 3.1.0 increases the tool count from 172 to 184 and adds note reassembly, cross-document reading, study rounds, PDF and CSV tools, delivery verification and manual updates. [Changelog](CHANGELOG.md) · [Release verification and remaining checks](docs/maintenance/RELEASE-3.1.0.md).
 

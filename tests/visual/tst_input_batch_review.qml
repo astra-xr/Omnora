@@ -7,13 +7,18 @@ Item {
     id: stage
     width: 684
     height: 510
+    property bool slowEntry: false
     property string token: ""
     property var effects: []
     Loader {
         id: opener
         sourceComponent: C.InputBatchReview {
             revision: stage.token
+            enter: Transition {
+                NumberAnimation { property: "opacity"; from:0; to:1; duration:stage.slowEntry ? 700 : 0 }
+            }
             onConfirmed: revision => stage.effects = stage.effects.concat([["confirm", revision, visible]])
+            onEditRequested: revision => stage.effects = stage.effects.concat([["edit", revision, visible]])
             onCancelled: stage.effects = stage.effects.concat([["cancel", visible]])
         }
     }
@@ -40,6 +45,7 @@ Item {
             C.Theme.dark = true
         }
         function cleanup() {
+            stage.slowEntry = false
             if (review.visible) review.close()
             tryCompare(review, "visible", false)
             verify(!review.proposal.revision)
@@ -84,6 +90,29 @@ Item {
             keyClick(Qt.Key_Escape)
             tryCompare(review, "visible", false)
             compare(stage.effects, [["cancel", false]])
+        }
+        function test_editIsNotConfirmAndNeverOfferedForAutomatic() {
+            review.show(plan()); tryCompare(review,"opened",true)
+            verify(!part("editInputBatchSelection").visible); verify(!review.confirmReview(true))
+            mouseClick(part("cancelInputBatch")); tryCompare(review,"visible",false)
+            const model=plan(); model.manual=true; review.show(model); tryCompare(review,"opened",true)
+            verify(part("editInputBatchSelection").enabled); mouseClick(part("editInputBatchSelection"))
+            tryCompare(review,"visible",false); compare(stage.effects,[["cancel",false],["edit","fresh",false]])
+            review.show(model); tryCompare(review,"opened",true); stage.token="changed"
+            verify(!part("editInputBatchSelection").enabled); verify(!review.confirmReview(true))
+        }
+        function test_editFocusDuringEntrance() {
+            stage.slowEntry = true; const model=plan(); model.manual=true
+            review.show(model)
+            const cancel=part("cancelInputBatch"), back=part("editInputBatchSelection")
+            tryVerify(()=>cancel.activeFocus && back.width>20,250)
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            verify(review.visible && !review.opened)
+            verify(back.activeFocus, "Shift+Tab from cancel reaches edit during entrance")
+            tryCompare(review,"opened",true)
+            verify(back.activeFocus, "opening animation must not send focus back to cancel")
+            keyClick(Qt.Key_Space); tryCompare(review,"visible",false)
+            compare(stage.effects,[["edit","fresh",false]])
         }
         function test_keepEmptyRequiresConfirmation() {
             stage.token = "empty-kept"

@@ -74,14 +74,9 @@ def _plan(headers, ids, values, field_name, value_name):
     return output_headers, tuple(index[name] for name in ids), tuple((name, index[name]) for name in values)
 
 
-def _unpivot(ctx, rows, fixed, metrics, *, skip_empty, budget):
-    output = []
+def _unpivot(ctx, rows, fixed, metrics, *, skip_empty, budget, counts):
     candidates = 0
-    skipped = 0
-    if not skip_empty and len(rows) * len(metrics) > budget:
-        raise ValueError('宽表转长表输出超过 10 万数据行或 100 万数据格')
-    # The source-cell budget also bounds all examined candidates, even if
-    # most values are empty and none are emitted.
+    # Source-cell and output budgets cover both examined and emitted records.
     for row in rows:
         prefix = [row[i] for i in fixed]
         for name, index in metrics:
@@ -90,12 +85,12 @@ def _unpivot(ctx, rows, fixed, metrics, *, skip_empty, budget):
             candidates += 1
             value = row[index]
             if skip_empty and value == '':
-                skipped += 1
+                counts['skipped'] += 1
                 continue
-            if len(output) >= budget:
+            if counts['written'] >= budget:
                 raise ValueError('宽表转长表输出超过 10 万数据行或 100 万数据格')
-            output.append([*prefix, name, value])
-    return output, skipped
+            counts['written'] += 1
+            yield (*prefix, name, value)
 
 
 @tool('data.csv_unpivot', '文档', 'CSV 宽表转长表', [
@@ -129,8 +124,11 @@ def unpivot_csv(ctx, inputs, params):
     output_headers, fixed, metrics = _plan(headers, ids, values, field_name, value_name)
     ctx.tick(1, 3, '按记录和所选指标列展开')
     width = len(output_headers)
-    rows, skipped = _unpivot(ctx, records, fixed, metrics, skip_empty=skip_empty,
-                             budget=min(MAX_ROWS, MAX_CELLS // width))
+    budget = min(MAX_ROWS, MAX_CELLS // width)
+    if not skip_empty and len(records) * len(metrics) > budget:
+        raise ValueError('宽表转长表输出超过 10 万数据行或 100 万数据格')
+    counts = dict(written=0, skipped=0)
+    rows = _unpivot(ctx, records, fixed, metrics, skip_empty=skip_empty, budget=budget, counts=counts)
     check_sources([source], [stamp], action='转长表')
 
     ctx.tick(2, 3, '写入长表 CSV')
@@ -138,8 +136,8 @@ def unpivot_csv(ctx, inputs, params):
     protected = write_csv(ctx, target, output_headers, [(output_headers, rows)])
     ctx.result_details[target] = {'csv_unpivot': dict(
         schema_version=1, input_rows=len(records), input_columns=len(headers),
-        fixed_columns=len(fixed), metric_columns=len(metrics), output_rows=len(rows), output_columns=width,
-        skipped_empty_values=skipped, protected_header_cells=protected['protected_header_cells'],
+        fixed_columns=len(fixed), metric_columns=len(metrics), output_rows=counts['written'], output_columns=width,
+        skipped_empty_values=counts['skipped'], protected_header_cells=protected['protected_header_cells'],
         protected_data_cells=protected['protected_data_cells'])}
     check_sources([source], [stamp], action='转长表')
     ctx.tick(3, 3, 'CSV 宽表转长表完成')

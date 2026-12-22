@@ -1,5 +1,6 @@
 #include "taskresultoutputs.h"
 #include "committedoutput.h"
+#include "batchfeedback.h"
 #include "documentformatmatch.h"
 #include "outputpath.h"
 #include <QHash>
@@ -170,9 +171,15 @@ bool isDocumentName(const QString &fileName, const QStringList &formatFilters)
 QVariantList readableDocuments(const QVariantMap &job, const QString &taskId, const QVariantList &paths,
                                const QStringList &formatFilters)
 {
+    const auto state = job.value("state").toString();
     if (taskId.isEmpty() || taskId != job.value("taskId").toString() ||
-            job.value("state") != QStringLiteral("完成") || paths.isEmpty() || paths.size() > 32)
-        return {};
+            !BatchFeedback::terminalWithOutputs(state) || paths.isEmpty() || paths.size() > 32) return {};
+    if (state == QStringLiteral("部分成功")) {
+        const auto batch = BatchFeedback::checked(QJsonObject::fromVariantMap(job.value("batch").toMap()),
+                                                  job.value("inputCount", -1).toInt());
+        if (batch.value("failed").toInt() < 1 || !BatchFeedback::matchesOutputs(batch,
+                job.value("directory").toString(), job.value("outputs").toList())) return {};
+    }
     const auto root = exactDiskSpelling(localSpelling(job.value("directory").toString()));
     if (root.isEmpty()) return {};
     auto scope = root;
@@ -275,8 +282,13 @@ QVariantMap validate(const QString &outputPath, const QJsonObject &reply, const 
             break;
         }
     }
-    const QVariantMap result{{"state", "完成"}, {"progress", 1.0}, {"directory", directory.absoluteFilePath()},
+    QVariantMap result{{"state", "完成"}, {"progress", 1.0}, {"directory", directory.absoluteFilePath()},
                              {"message", message}, {"outputs", outputs}};
+    if (reply.contains("batch")) {
+        const auto batch = BatchFeedback::checked(reply.value("batch"));
+        if (!BatchFeedback::matchesOutputs(batch, directory.absoluteFilePath(), outputs)) return {};
+        BatchFeedback::apply(result, batch);
+    }
     if (!commitId.isEmpty()) {
         const auto receipt = CommittedOutput::read({{"taskId", commitId}, {"commitRoot", requestedOutput.absoluteFilePath()}});
         if (!receipt.matches(result)) return {};

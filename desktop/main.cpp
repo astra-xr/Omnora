@@ -58,6 +58,7 @@ int main(int argc, char **argv)
     const bool verifyNativeMode = options.contains("--verify-native-plugins");
     const bool verifyImagePrivacyMode = options.contains("--verify-image-privacy");
     const bool verifyVisualUiMode = options.contains("--verify-visual-ui");
+    const bool verifyFolderIntakeMode = options.contains("--verify-folder-intake");
     const bool verifyUiMode = options.contains("--verify-ui");
     const bool verifyHelpMode = options.contains("--verify-help");
     const bool verifyReviewWorkflowMode = options.contains("--verify-review-workflow");
@@ -74,7 +75,7 @@ int main(int argc, char **argv)
     const bool showPresets = options.contains("--quick-presets");
     const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime ||
                         verifyNativeMode || verifyImagePrivacyMode || verifyUiMode || verifyHelpMode || verifyReviewWorkflowMode || verifyVisualUiMode || verifyLibraryWorkflowMode ||
-                        verifyTaskQueue || verifyStudyArchiveMode || verifyReadingSoak || verifyTray || verifyRecovery || benchmarkPdf;
+                        verifyTaskQueue || verifyStudyArchiveMode || verifyFolderIntakeMode || verifyReadingSoak || verifyTray || verifyRecovery || benchmarkPdf;
     const QString quickTool = options.contains("--quick-office") ? "doc.pdf" :
                               options.contains("--quick-photo") ? "image.compress" :
                               options.contains("--quick-pdf") ? "pdf.merge" :
@@ -262,6 +263,10 @@ int main(int argc, char **argv)
             }
             if (verifyReviewWorkflowMode) {
                 app.exit(SelfTest::verifyReviewWorkflow(engine, root, controller) ? 0 : 20);
+                return;
+            }
+            if (verifyFolderIntakeMode) {
+                app.exit(SelfTest::verifyFolderIntake(engine, root, controller) ? 0 : 21);
                 return;
             }
             if (verifyUiMode) {

@@ -221,6 +221,18 @@ SurfaceDialog {
                                        doc.stream?.offset, doc.sections]))
     }
 
+    function matchesVisit(doc, visit) {
+        if (!visit || !doc.sections?.[visit.part] || viewIdentity(doc) !== visit.identity) return false
+        if (!(visit.streamByteMatch >= 0)) return true
+        // The same displayed page can contain several identical literals.
+        // Verify both coordinate systems after replaying the original byte cursor.
+        const stream = doc.stream
+        return stream?.mode === "text" && stream.hitOffset === visit.streamByteMatch &&
+            stream.hit === visit.streamMatch && !!visit.query &&
+            Tools.normalizedText(doc.sections[visit.part].text)
+                .slice(stream.hit, stream.hit + visit.query.length) === visit.query
+    }
+
     function markPosition() {
         const kind = isTable ? "table" : structured ? "semantic" :
                      stream?.mode === "hex" ? "hex" : stream ? "text-stream" : "text"
@@ -355,6 +367,14 @@ SurfaceDialog {
             streamMatch = hit.start
             streamByteMatch = hit.byteOffset
             streamStatus = qsTr("已定位")
+        } else {
+            // The handoff already selected a verified hit. Continue from that
+            // occurrence (or cell), rather than showing the first result twice.
+            const result = previewSearch()
+            const index = result.hits.findIndex(row => row.part === hit.part &&
+                (hit.kind === "table" ? row.row === hit.row && row.column === hit.column :
+                                        row.offset === hit.start))
+            if (index >= 0) setPreviewCursor(result, index)
         }
         viewNotice = qsTr("已重新读取文档并核对匹配位置。")
         const serial = generation
@@ -373,7 +393,7 @@ SurfaceDialog {
         if (!previewIdentity) previewIdentity = viewIdentity(preview)
         return {key: file.key, identity: previewIdentity, params: Session.viewParams(preview, encoding),
                 part, textSize, outlineOpen, outlineOffset, structureMode, wholeSearch, encoding,
-                query: query.text, resultIndex, streamMatch, streamByteMatch,
+                query: query.text, searched, resultIndex, streamMatch, streamByteMatch,
                 location: isTable ? table.savePosition() :
                           structured ? semantic.savePosition() : body.savePosition(true)}
     }
@@ -416,9 +436,7 @@ SurfaceDialog {
         const {visit, direction, path} = operation
         const target = files.findIndex(row => row.key === visit.key && row.path === path)
         if (target < 0 || visit !== History.top(trail, direction)) return
-        if (error || !document.sections?.[visit.part] || viewIdentity(document) !== visit.identity ||
-                (visit.streamByteMatch >= 0 && (document.stream?.hitOffset !== visit.streamByteMatch ||
-                                               document.stream.hit !== visit.streamMatch))) {
+        if (error || !matchesVisit(document, visit)) {
             trail = History.move(trail, direction, null)
             errorText = qsTr("原位置已变化或无法核对，已移除这条跳转记录。仍停留在当前文档。")
             return
@@ -429,7 +447,7 @@ SurfaceDialog {
         requested = path
         preview = document
         previewIdentity = visit.identity
-        restoreVisit(visit, true)
+        restoreVisit(visit)
     }
 
     function begin(path, visit, note, from = null) {
@@ -437,7 +455,10 @@ SurfaceDialog {
         requested = path
         errorText = ""
         pending = {type: "new", path, visit, note, from}
-        if (visit?.params) service.openView(path, visit.params)
+        // A cross-boundary hit may extend beyond a normal raw page. Rebuild
+        // that slice, not merely its first block, before comparing the view.
+        const params = visit ? History.readOptions(visit) : null
+        if (params) service.openView(path, params)
         else service.open(path)
     }
 
@@ -513,7 +534,7 @@ SurfaceDialog {
         return true
     }
 
-    function restoreVisit(visit, navigating = false) {
+    function restoreVisit(visit) {
         encoding = visit.encoding
         textSize = visit.textSize
         structureMode = visit.structureMode
@@ -522,21 +543,17 @@ SurfaceDialog {
         outlineOpen = visit.outlineOpen
         part = Math.max(0, Math.min(sections.length - 1, visit.part))
         outlineOffset = visit.outlineOffset
-        if (navigating && visit.query) {
-            if (visit.streamByteMatch >= 0) {
-                streamMatch = visit.streamMatch
-                streamByteMatch = visit.streamByteMatch
-                streamStatus = qsTr("已定位")
-            } else if (visit.resultIndex >= 0) {
-                // Recompute validated hits instead of retaining a second copy.
-                const result = Tools.searchDocument(sections, preview.kind, part, wholeSearch && !stream, visit.query)
-                if (result.hits[visit.resultIndex]) {
-                    matches = result.hits
-                    resultIndex = visit.resultIndex
-                    excessHits = result.extra
-                    searched = true
-                }
-            }
+        if (visit.query && visit.streamByteMatch >= 0) {
+            streamMatch = visit.streamMatch
+            streamByteMatch = visit.streamByteMatch
+            streamStatus = qsTr("已定位")
+        } else if (visit.query && visit.searched) {
+            // Rebuild only a previously executed search from the verified
+            // preview. An unsubmitted query stays unsubmitted. Never cache hits
+            // or bodies on inactive tabs, in history, or across viewer sessions.
+            const result = previewSearch()
+            if (!result.hits.length || result.hits[visit.resultIndex])
+                setPreviewCursor(result, visit.resultIndex)
         }
         const serial = generation, path = requested
         Qt.callLater(() => {
@@ -566,6 +583,17 @@ SurfaceDialog {
         requestView("format", mode, 0, codec, "", 1)
     }
 
+    function previewSearch() {
+        return Tools.searchDocument(sections, preview.kind, part, wholeSearch && !stream, query.text)
+    }
+
+    function setPreviewCursor(result, index) {
+        matches = result.hits
+        excessHits = result.extra
+        searched = true
+        resultIndex = matches.length ? index : -1
+    }
+
     function find(step) {
         if (!canSearch) return
         if (canScan && wholeSearch) {
@@ -576,12 +604,8 @@ SurfaceDialog {
         }
         const from = captureVisit()
         if (!searched) {
-            const result = Tools.searchDocument(sections, preview.kind, part,
-                                                wholeSearch && !stream, query.text)
-            matches = result.hits
-            excessHits = result.extra
-            searched = true
-            resultIndex = step < 0 ? matches.length - 1 : 0
+            const result = previewSearch()
+            setPreviewCursor(result, step < 0 ? result.hits.length - 1 : 0)
         } else if (matches.length) {
             resultIndex = (resultIndex + step + matches.length) % matches.length
         }
@@ -671,7 +695,7 @@ SurfaceDialog {
                 viewer.errorText = "没有可预览的内容，请检查文档格式。"
                 return
             }
-            const exact = !!visit && visit.identity === viewer.viewIdentity(document)
+            const exact = viewer.matchesVisit(document, visit)
             if (visit?.markId) viewer.setMarkStale(visit.markId, !exact)
             if (visit?.params && !exact) {
                 viewer.begin(operation.path, null, visit.markId ?

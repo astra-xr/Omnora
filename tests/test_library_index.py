@@ -1,7 +1,10 @@
 from contextlib import closing
+import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 
 from formabox import local_index
 
@@ -109,3 +112,97 @@ def test_han_search_cached_direct_timed_and_same_stamp_rewrite(tmp_path):
     assert changed['matches'] == [cue] and changed['reused'] == 1
     request['query'] = '导'
     assert [hit['name'] for hit in local_index.search_project(request, library_index_path=cache)['matches']] == [text.name]
+
+
+def test_sparse_warm_query_keeps_exact_unicode_budget(tmp_path, monkeypatch):
+    from formabox.library_index import LibraryIndex
+
+    files = [tmp_path / f'{n}.txt' for n in range(3)]
+    for file, text in zip(files, ('', '😀ß中\x00', 'needle at the end')):
+        file.write_text(text, encoding='utf-8')
+    cache = tmp_path / 'library.sqlite'
+    request = {'paths': list(map(str, files)), 'query': 'needle'}
+    assert local_index.search_project(request, library_index_path=cache)['scanned'] == 3
+    fetched = []
+    original = LibraryIndex.read
+
+    def bodies(self, key, digest):
+        fetched.append(Path(key).name)
+        return original(self, key, digest)
+
+    monkeypatch.setattr(LibraryIndex, 'read', bodies)
+    monkeypatch.setattr(local_index, 'MAX_TEXT', 9)
+    warm = local_index.search_project(request, library_index_path=cache)
+    assert warm['limited'] and warm['scanned'] == warm['reused'] == 3
+    assert [hit['excerpt'] for hit in warm['matches']] == ['needle']
+    assert fetched == [files[-1].name]
+    # The third (partially counted) document must be evicted. With a smaller
+    # budget even the second, FTS-excluded document must not be retained.
+    with closing(sqlite3.connect(cache)) as db:
+        assert db.execute('SELECT count(*) FROM documents').fetchone() == (2,)
+    monkeypatch.setattr(local_index, 'MAX_TEXT', 2)
+    fetched.clear()
+    limited = local_index.search_project(request, library_index_path=cache)
+    assert limited['limited'] and limited['scanned'] == limited['reused'] == 2
+    assert not limited['matches'] and not fetched
+    with closing(sqlite3.connect(cache)) as db:
+        assert db.execute('SELECT path FROM documents').fetchall() == [(os.path.normcase(str(files[0])),)]
+
+
+def test_warm_result_overflow_still_hashes_and_refreshes_later_files(tmp_path):
+    captions, tail = tmp_path / '讲座.srt', tmp_path / '补充.txt'
+    cache = tmp_path / 'project.sqlite'
+    request = {'paths': [str(captions), str(tail)], 'timedPaths': [str(captions)], 'query': 'note'}
+
+    def cues(count):
+        return ''.join(f'{i + 1}\n00:00:00,000 --> 00:00:01,000\nNote {i}\n\n' for i in range(count))
+
+    captions.write_text(cues(100), encoding='utf-8')
+    tail.write_bytes(b'past')
+    before = tail.stat()
+    exactly = local_index.search_project(request, index_path=cache)
+    assert len(exactly['matches']) == 100 and not exactly['limited']
+    captions.write_text(cues(101), encoding='utf-8')
+    overflow = local_index.search_project(request, index_path=cache)
+    assert overflow['limited'] and len(overflow['matches']) == 100
+    tail.write_bytes(b'next')
+    os.utime(tail, ns=(before.st_atime_ns, before.st_mtime_ns))
+    changed = local_index.search_project(request, index_path=cache)
+    assert changed['scanned'] == 2 and changed['reused'] == 1 and changed['limited']
+    assert changed['matches'] == overflow['matches']
+    refreshed = local_index.search_project(dict(request, query='next'), index_path=cache)
+    assert refreshed['reused'] == 2 and [hit['name'] for hit in refreshed['matches']] == [tail.name]
+
+
+def test_casefold_excerpt_around_and_inside_expansions_across_blocks():
+    for padding in (0, 1, 4094, 4095, 4096, 8193):
+        prefix = 'ß' * (padding // 2) + 'a' * (padding - padding // 2)
+        # "i" is the final character in the fold of the single ligature.
+        text = prefix + 'ﬃTARGET' + '后' * 200
+        expected = max(0, len(prefix) - 45)
+        assert local_index.project_excerpt(text, 'itarget') == text[expected:expected + 180]
+        expected = max(0, len(prefix) + 1 - 45)
+        assert local_index.project_excerpt(text, 'target') == text[expected:expected + 180]
+
+
+def test_real_plain_search_worker_needs_no_image_or_office_modules(tmp_path):
+    worker = Path(local_index.__file__).resolve().parents[1]
+    note = tmp_path / '笔记.txt'
+    note.write_text('第 一 章：Straße', encoding='utf-16')
+    payload = json.dumps({'paths': [str(note)], 'query': 'strasse', 'libraryId': 'test'}).encode()
+    env = {**os.environ, 'PYTHONPATH': str(worker)}
+    env.pop('FORMABOX_PROJECT_INDEX', None)
+    env.pop('FORMABOX_LIBRARY_INDEX', None)
+
+    def query():
+        # -S also prevents installed image/Office site packages being found.
+        completed = subprocess.run([sys.executable, '-S', '-B', '-X', 'utf8', '-m', 'formabox', 'search-project'],
+                                   cwd=tmp_path, env=env, input=payload, capture_output=True, timeout=30, check=True)
+        return json.loads(completed.stdout)['result']
+
+    direct = query()
+    env['FORMABOX_LIBRARY_INDEX'] = str(tmp_path / '索引.sqlite')
+    first, warm = query(), query()
+    assert not direct['indexed'] and first['indexed'] and first['reused'] == 0 and warm['reused'] == 1
+    assert direct['matches'] == first['matches'] == warm['matches']
+    assert [hit['excerpt'] for hit in warm['matches']] == ['第一章：Straße']

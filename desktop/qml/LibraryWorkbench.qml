@@ -9,7 +9,14 @@ SurfaceDialog {
     required property var controller
     helpProvider: controller
     helpId: "page.library"
-    signal inputsChosen(var paths)
+    required property var workspaceInputs
+    required property string workspaceRevision
+    required property bool temporaryBatch
+    property double sourceRevision: 0
+    readonly property bool inputReviewVisible: workspaceReview.visible
+    signal inputsChosen(string mode, var paths)
+    onShownMembersChanged: ++sourceRevision
+    onSelectedMemberPathsChanged: ++sourceRevision
     signal workflowRequested(var scope, url workflowFile)
     signal previewRequested(string path)
     signal pdfPageRequested(string path, int page)
@@ -37,7 +44,9 @@ SurfaceDialog {
         return Array.from(labels).sort((a, b) => a.localeCompare(b))
     }
     onSelectedIdChanged: {
+        ++sourceRevision
         if (studyArchive) studyArchive.leaveLibrary()
+        if (memberRemoval?.visible) memberRemoval.close()
         if (dynamicCollection && dynamicCollection.visible) dynamicCollection.close()
         selectedMemberPaths = ({})
         resetFilters()
@@ -47,12 +56,15 @@ SurfaceDialog {
         if (relocatePicker && relocatePicker.libraryId.length) relocatePicker.cancelRequest()
     }
     onCriteriaChanged: {
+        ++sourceRevision
         selectedMemberPaths = ({})
         if (searchDialog && searchDialog.visible && !searchDialog.restoringScope) searchDialog.close()
     }
     onClosed: {
+        if (workspaceReview.visible) workspaceReview.close()
         if (searchDialog.visible) searchDialog.close()
         if (tagEditor.visible) tagEditor.close()
+        if (memberRemoval.visible) memberRemoval.close()
         if (referenceCheck.visible) referenceCheck.close()
         studyArchive.leaveLibrary()
         if (intakePreview.visible) intakePreview.close()
@@ -172,7 +184,7 @@ SurfaceDialog {
         const selection = Object.assign({}, selectedMemberPaths)
         if (checked) {
             const member = shownMembers.find(row => row.assetId === asset)
-            if (!member || selection[asset] !== undefined) return
+            if (!member || selection[asset] === member.path) return
             selection[asset] = member.path
         } else {
             delete selection[asset]
@@ -201,11 +213,51 @@ SurfaceDialog {
         return Array.from(result.paths, path => String(path))
     }
     function useSelectedMembers() {
-        const paths = resolveSelectedMembers(selectedScope())
-        if (!paths.length) return false
-        close()
-        inputsChosen(paths)
-        return true
+        return offerWorkspaceInputs("selected", "")
+    }
+
+    function workspaceScope(mode, asset) {
+        if (!visible || !selected ||
+                (mode !== "selected" && mode !== "single" && mode !== "visible")) return null
+        const source = selectedScope()
+        const selection = Object.create(null)
+        if (mode === "selected") {
+            for (const id of Object.keys(source.selection)) selection[id] = String(source.selection[id])
+        } else {
+            for (const member of shownMembers)
+                if (mode === "visible" || member.assetId === asset) selection[member.assetId] = String(member.path)
+        }
+        return {mode, asset, id: selectedId, filter: Object.assign({}, criteria),
+            shown: source.shown.slice(), selection}
+    }
+
+    function offerWorkspaceInputs(mode, asset) {
+        if (workspaceReview.visible) return false
+        const scope = workspaceScope(mode, asset)
+        if (!scope) return false
+        const error = workspaceReview.offer(scope)
+        if (!error) return true
+        // On initial failure make changes discoverable, without silently
+        // consenting to a relocated checked item's new path.
+        refresh(true)
+        message = error
+        return false
+    }
+
+    LibraryInputReview {
+        id: workspaceReview
+        controller: pane.controller
+        workspaceInputs: pane.workspaceInputs
+        workspaceRevision: pane.workspaceRevision
+        temporaryBatch: pane.temporaryBatch
+        sourceRevision: pane.sourceRevision
+        sourceOpen: pane.visible
+        currentSource: (mode, asset) => pane.workspaceScope(mode, asset)
+        onRefreshRequested: {
+            if (pane.refresh(true))
+                pane.message = qsTr("已刷新列表。位置变化的成员请取消勾选后重新选择。")
+        }
+        onTransferred: (mode, paths) => { pane.close(); pane.inputsChosen(mode, paths) }
     }
     function previewSavedWorkflow(url, scope) {
         if (!resolveSelectedMembers(scope).length) return false
@@ -256,9 +308,8 @@ SurfaceDialog {
         return refresh() && !error
     }
     function removeMember(asset) {
-        const error = controller.removeLibraryMember(selectedId, asset)
-        message = error || ""
-        return refresh() && !error
+        const row = shownMembers.find(member => member.assetId === asset)
+        return !!selected && !!row && memberRemoval.offer(selectedId, selected.name, row)
     }
     function removeLibrary(id) {
         const error = controller.removeLibrary(id)
@@ -266,6 +317,7 @@ SurfaceDialog {
         return refresh() && !error
     }
     function useMembers(asset, preview) {
+        if (!preview) return offerWorkspaceInputs(asset ? "single" : "visible", asset)
         const result = !asset && filtering ?
             controller.filteredLibraryInputs(selectedId, criteria, Array.from(shownMembers, member => member.assetId)) :
             controller.libraryInputs(selectedId, asset)
@@ -275,8 +327,7 @@ SurfaceDialog {
             return false
         }
         close()
-        if (preview) previewRequested(result.paths[0])
-        else inputsChosen(result.paths)
+        previewRequested(result.paths[0])
         return true
     }
 
@@ -1622,6 +1673,15 @@ SurfaceDialog {
         controller: pane.controller
         onReferencesChanged: pane.refresh()
     }
+    LibraryMemberRemoval {
+        id: memberRemoval
+        controller: pane.controller
+        libraryId: pane.selectedId
+        onRefreshRequested: (result) => {
+            pane.message = result
+            pane.refresh()
+        }
+    }
     Dialog {
         id: confirm
         property string libraryId: ""
@@ -1635,33 +1695,71 @@ SurfaceDialog {
         onDiscarded: pane.removeLibrary(libraryId)
     }
     contentItem: ColumnLayout {
+        id: body
+        readonly property bool compactCatalog: width < 740
+        spacing: 6
+
         RowLayout {
+            Layout.fillWidth: true
+            visible: !body.compactCatalog || manage.checked || !pane.selected
             TextField {
                 id: nameField
+                objectName: "libraryNewName"
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 placeholderText: "新资料库名称"
+                Accessible.name: placeholderText
                 maximumLength: 60
                 onAccepted: if (text.trim()) pane.create(text)
             }
-            GlowButton { text: "新建资料库"; enabled: !!nameField.text.trim(); onClicked: pane.create(nameField.text) }
+            GlowButton { objectName: "createLibrary"; text: "新建资料库"; enabled: !!nameField.text.trim(); onClicked: pane.create(nameField.text) }
+            GlowButton {
+                visible: body.compactCatalog && !!pane.selected
+                text: "移除资料库"
+                onClicked: { confirm.libraryId = pane.selectedId; confirm.open() }
+            }
         }
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            spacing: 10
             ColumnLayout {
-                Layout.preferredWidth: 200
+                visible: !body.compactCatalog
+                Layout.preferredWidth: 170
+                Layout.maximumWidth: 170
                 Layout.fillHeight: true
+                Label { text: "资料库"; color: Theme.secondary }
                 ListView {
                     id: libraryList
+                    objectName: "libraryCatalogList"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     model: pane.libraries
                     clip: true
+                    keyNavigationEnabled: false
+                    function focusLibrary(index) {
+                        if (index < 0 || index >= count) return
+                        positionViewAtIndex(index, ListView.Contain)
+                        forceLayout()
+                        itemAtIndex(index)?.forceActiveFocus(Qt.TabFocusReason)
+                    }
                     ScrollBar.vertical: ScrollBar {}
                     delegate: ItemDelegate {
+                        id: catalogRow
                         required property var modelData
-                        width: libraryList.width
+                        required property int index
+                        onActiveFocusChanged: if (activeFocus) libraryList.positionViewAtIndex(index, ListView.Contain)
+                        Keys.onUpPressed: libraryList.focusLibrary(index - 1)
+                        Keys.onDownPressed: libraryList.focusLibrary(index + 1)
+                        objectName: "chooseLibrary_" + modelData.id
+                        width: libraryList.width - 10
                         text: modelData.name
+                        contentItem: Label {
+                            text: catalogRow.text
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
                         highlighted: modelData.id === pane.selectedId
                         onClicked: { pane.selectedId = modelData.id; pane.message = "" }
                     }
@@ -1675,13 +1773,48 @@ SurfaceDialog {
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.minimumWidth: 0
                 RowLayout {
-                    Label {
+                    Layout.fillWidth: true
+                    ComboBox {
+                        id: compactPicker
+                        objectName: "libraryCompactPicker"
+                        visible: body.compactCatalog
                         Layout.fillWidth: true
-                        text: pane.selected ? pane.selected.name + " · " +
-                            (pane.filtering ? pane.shownMembers.length + " / " : "") + pane.selected.members.length + " 项" : "请先新建资料库"
+                        Layout.minimumWidth: 0
+                        Accessible.name: "选择资料库"
+                        model: pane.libraries
+                        textRole: "name"
+                        currentIndex: pane.libraries.findIndex(row => row.id === pane.selectedId)
+                        displayText: pane.selected?.name || "请先新建资料库"
+                        onActivated: index => {
+                            pane.selectedId = pane.libraries[index].id
+                            pane.message = ""
+                        }
+                    }
+                    Label {
+                        visible: !body.compactCatalog
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: pane.selected?.name || "请先新建资料库"
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        objectName: "libraryMemberCount"
+                        visible: !!pane.selected
+                        text: pane.selected ? (pane.filtering ? pane.shownMembers.length + " / " : "") +
+                                              pane.selected.members.length + " 项" : ""
+                        color: Theme.secondary
+                    }
+                    GlowButton {
+                        id: manage
+                        objectName: "libraryManageCatalog"
+                        visible: body.compactCatalog && !!pane.selected
+                        text: "管理库"
+                        compact: true; checkable: true; selected: checked
+                        Accessible.description: "展开或收起新建和移除资料库"
                     }
                     GlowButton { text: "添加文件"; compact: true; enabled: !!pane.selected; onClicked: picker.open() }
                     GlowButton {
@@ -1693,8 +1826,9 @@ SurfaceDialog {
                     }
                 }
                 RowLayout {
+                    Layout.fillWidth: true
                     visible: !!pane.sourcePath
-                    Label { Layout.fillWidth: true; text: pane.sourcePath; textFormat: Text.PlainText; elide: Text.ElideMiddle }
+                    Label { Layout.fillWidth: true; Layout.minimumWidth: 0; text: pane.sourcePath; textFormat: Text.PlainText; elide: Text.ElideMiddle }
                     GlowButton {
                         objectName: "addSelectedLibrarySource"
                         text: "加入所选资料库"
@@ -1704,6 +1838,7 @@ SurfaceDialog {
                     }
                 }
                 RowLayout {
+                    Layout.fillWidth: true
                     visible: !!pane.resultTask
                     Label {
                         Layout.fillWidth: true
@@ -1719,12 +1854,16 @@ SurfaceDialog {
                     }
                 }
                 RowLayout {
+                    Layout.fillWidth: true
                     visible: !!pane.selected
                     Label { text: "来源" }
                     ComboBox {
                         id: sources
                         objectName: "librarySourceFilter"
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: 120
+                        Accessible.name: "筛选成员来源"
                         model: pane.sourceNames
                         currentIndex: pane.sourceKeys.indexOf(pane.sourceFilter)
                         onActivated: index => pane.sourceFilter = pane.sourceKeys[index]
@@ -1733,6 +1872,9 @@ SurfaceDialog {
                     ComboBox {
                         objectName: "libraryTagFilter"
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: 155
+                        Accessible.name: "筛选成员标签"
                         model: ["全部标签", "未标记"].concat(pane.tagOptions.map(tag => "标签 · " + tag))
                         currentIndex: pane.tagFilter === null ? 0 : pane.tagFilter === "" ? 1 : pane.tagOptions.indexOf(pane.tagFilter) + 2
                         onActivated: index => pane.tagFilter = index === 0 ? null : index === 1 ? "" : pane.tagOptions[index - 2]
@@ -1759,15 +1901,19 @@ SurfaceDialog {
                     color: Theme.secondary
                 }
                 RowLayout {
+                    Layout.fillWidth: true
                     visible: pane.shownMembers.length > 0
                     GlowButton {
+                        objectName: "toggleVisibleLibrarySelection"
                         text: pane.selectedMembers.length === pane.shownMembers.length ? "清空选择" : "选中当前列表"
                         compact: true
                         onClicked: pane.toggleVisibleSelection()
                     }
                     Label {
+                        objectName: "librarySelectionSummary"
                         Layout.fillWidth: true
-                        text: pane.selectedMembers.length ? "已选 " + pane.selectedMembers.length + " 项" : ""
+                        text: "已选 " + pane.selectedMembers.length + " 项"
+                        color: pane.selectedMembers.length ? Theme.ink : Theme.secondary
                     }
                     GlowButton {
                         objectName: "loadSelectedLibraryMembers"
@@ -1793,87 +1939,86 @@ SurfaceDialog {
                         onClicked: pane.editTags("")
                     }
                 }
-                ListView {
-                    id: memberList
+                LibraryMemberList {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    clip: true
-                    spacing: 8
-                    ScrollBar.vertical: ScrollBar {}
+                    libraryId: pane.selectedId
+                    libraryOpen: pane.visible
+                    inspectionBusy: pane.controller.inspecting
                     model: pane.shownMembers
-                    delegate: RowLayout {
-                        id: member
-                        required property var modelData
-                        width: memberList.width - 10
-                        CheckBox {
-                            checked: pane.selectedMembers.includes(member.modelData.assetId)
-                            onToggled: pane.selectMember(member.modelData.assetId, checked)
-                            Accessible.name: "选择 " + member.modelData.path
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Label {
-                                text: member.modelData.kind === "projectInput" ? "项目输入" :
-                                      member.modelData.kind === "artifact" ? "任务产物" : "本地文件"
-                                color: Theme.secondary
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: member.modelData.path
-                                textFormat: Text.PlainText
-                                wrapMode: Text.WrapAnywhere
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                visible: member.modelData.tags.length > 0
-                                text: Array.from(member.modelData.tags).join(" · ")
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                visible: member.modelData.originalPath !== member.modelData.path
-                                Layout.fillWidth: true
-                                text: "加入时 · " + member.modelData.originalPath
-                                textFormat: Text.PlainText
-                                elide: Text.ElideMiddle
-                                color: Theme.secondary
-                            }
-                        }
-                        GlowButton { text: "预览"; compact: true; enabled: !pane.controller.inspecting; onClicked: pane.useMembers(member.modelData.assetId, true) }
-                        GlowButton { text: "标签"; compact: true; onClicked: pane.editTags(member.modelData.assetId) }
-                        GlowButton { text: "移出"; compact: true; onClicked: pane.removeMember(member.modelData.assetId) }
-                    }
+                    checkedIds: pane.selectedMembers
+                    onCheckRequested: (asset, checked) => pane.selectMember(asset, checked)
+                    onPreviewRequested: asset => pane.useMembers(asset, true)
+                    onLoadRequested: asset => pane.useMembers(asset, false)
+                    onTagRequested: asset => pane.editTags(asset)
+                    onRemovalRequested: asset => pane.removeMember(asset)
                 }
             }
         }
-        Label { Layout.fillWidth: true; text: pane.message; visible: !!text; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
-        RowLayout {
-            Item { Layout.fillWidth: true }
+        ScrollView {
+            id: statusBox
+            objectName: "libraryStatus"
+            visible: !!pane.message
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(statusMessage.implicitHeight, 56)
+            contentWidth: availableWidth
+            contentHeight: statusMessage.implicitHeight
+            clip: true
+            activeFocusOnTab: contentHeight > height
+            Accessible.name: "资料库消息"
+            Label {
+                id: statusMessage
+                width: Math.max(0, statusBox.availableWidth - 12)
+                text: pane.message
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+            }
+        }
+        GridLayout {
+            Layout.alignment: Qt.AlignRight
+            // Use intrinsic control widths, not the number of characters: a
+            // translated or enlarged caption must not collide with its neighbor.
+            readonly property real singleRowWidth: dynamicButton.implicitWidth + compareButton.implicitWidth +
+                searchFile.implicitWidth + searchBody.implicitWidth + loadVisible.implicitWidth + closeButton.implicitWidth + 5 * columnSpacing
+            columns: body.width >= singleRowWidth ? 6 : 3
+            columnSpacing: 6
+            rowSpacing: 4
             GlowButton {
+                id: dynamicButton
                 objectName: "openLibraryDynamicCollection"
                 text: "动态集合"
                 enabled: pane.savedQueries.length > 0 && !pane.controller.inspecting
                 onClicked: dynamicCollection.show()
             }
             GlowButton {
+                id: compareButton
                 text: "对比 / 备份"
                 objectName: "openLibraryComparison"
                 onClicked: comparison.open()
             }
             GlowButton {
+                id: searchFile
                 text: "查找文件"
                 objectName: "openLibraryFileSearch"
                 enabled: (pane.shownMembers.length > 0 || pane.savedQueries.length > 0) && !pane.controller.inspecting
                 onClicked: pane.openSearch(true)
             }
             GlowButton {
+                id: searchBody
                 text: "搜索正文"
                 objectName: "openLibraryBodySearch"
                 enabled: pane.shownMembers.length > 0 && !pane.controller.inspecting
                 onClicked: pane.openBodySearch()
             }
-            GlowButton { text: pane.filtering ? "载入筛选结果" : "载入本库输入"; primary: true; enabled: pane.shownMembers.length > 0; onClicked: pane.useMembers("", false) }
-            GlowButton { text: "关闭"; onClicked: pane.close() }
+            GlowButton {
+                id: loadVisible
+                objectName: "loadVisibleLibraryMembers"
+                text: pane.filtering ? "载入筛选结果" : "载入本库输入"
+                primary: true
+                enabled: pane.shownMembers.length > 0
+                onClicked: pane.useMembers("", false)
+            }
+            GlowButton { id: closeButton; objectName: "closeLibraryWorkbench"; text: "关闭"; onClicked: pane.close() }
         }
     }
 }

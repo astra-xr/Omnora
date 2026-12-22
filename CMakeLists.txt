@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 3.1.0 LANGUAGES CXX)
+project(Omnora VERSION 3.1.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -69,12 +69,14 @@ qt_add_executable(Omnora WIN32
     desktop/engineregistry.cpp desktop/engineregistry.h
     desktop/documentviewerservice.cpp desktop/documentviewerservice.h desktop/documentformatmatch.h
     desktop/inputassistservice.cpp desktop/inputassistservice.h
+    desktop/folderintakeservice.cpp desktop/folderintakeservice.h
     desktop/viewersearchreport.cpp desktop/viewersearchreport.h
     desktop/inspectionrunner.cpp desktop/inspectionrunner.h
     desktop/appupdate.cpp desktop/appupdate.h
     desktop/previewservice.cpp desktop/previewservice.h desktop/outputpath.h
     desktop/taskstore.cpp desktop/taskstore.h
-    desktop/desktopselftest_drafts.cpp desktop/desktopselftest_viewer.cpp desktop/desktopselftest_inputassist.cpp desktop/desktopselftest_reading.cpp desktop/desktopselftest_help.cpp
+    desktop/desktopselftest_folderintake.cpp
+    desktop/desktopselftest_rename.cpp desktop/desktopselftest_drafts.cpp desktop/desktopselftest_viewer.cpp desktop/desktopselftest_inputassist.cpp desktop/desktopselftest_reading.cpp desktop/desktopselftest_help.cpp
     desktop/taskdrafts.cpp desktop/taskdrafts.h
     desktop/toolregistry.cpp desktop/toolregistry.h
     desktop/toolhelpregistry.cpp desktop/toolhelpregistry.h
@@ -120,17 +122,17 @@ qt_add_resources(Omnora "viewer_formats" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE
 file(GLOB OMNORA_HELP_CONTENT CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox/help/*/*.json")
 qt_add_resources(Omnora "tool_help" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox"
     FILES ${OMNORA_HELP_CONTENT})
-set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml CommandPalette.qml ToolSearch.js ToolNavigation.js AllToolsState.js AllToolsCatalogPane.qml AllToolsCanvas.qml TaskList.qml AppearanceSettings.qml UpdateSettings.qml FileDrop.qml
+set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml CommandPalette.qml ToolSearch.js ToolNavigation.js AllToolsState.js AllToolsCatalogPane.qml AllToolsCanvas.qml TaskList.qml TaskRowsModel.qml ErrorFeedback.qml TaskFeedbackReceipt.qml FlowNodeIssuePager.qml TaskFeedback.js AppearanceSettings.qml UpdateSettings.qml FileDrop.qml
     TaskDraftDialog.qml ToolHelp.qml ToolHelpButton.qml ToolHelpTip.qml ToolParameterEditor.qml ToolHelpData.js
-    HelpCenter.qml HelpCenterResults.qml HelpCenterArticle.qml WorkspaceInputFilter.qml WorkspaceInputFilter.js InputBatchReview.qml WorkspaceIntakeBatch.js
-    InputOrderReview.qml WorkspaceInputOrder.js
-    GlowButton.qml PdfWorkbench.qml EngineSettings.qml TaskResults.qml TaskComparison.qml TaskHistory.qml RenamePreview.qml StudioPreview.qml
+    HelpCenter.qml HelpCenterResults.qml HelpCenterArticle.qml WorkspaceInputFilter.qml WorkspaceInputFilter.js InputBatchReview.qml ManualInputPicker.qml WorkspaceIntakeBatch.js
+    InputOrderReview.qml WorkspaceInputOrder.js FolderContentsReview.qml FolderContentsPlan.js
+    GlowButton.qml PdfWorkbench.qml EngineSettings.qml TaskResults.qml ResultInputReview.qml LibraryInputReview.qml TaskComparison.qml TaskHistory.qml RenamePreview.qml RenameReviewList.qml StudioPreview.qml
     Favorites.qml ImageWorkbench.qml ImageComparePane.qml PdfReader.qml PdfReaderPageJump.qml PdfReaderNavigation.js PdfDraftSnapshot.js PdfSearchScopeDialog.qml PdfPageSubsetDialog.qml PdfPageSelection.js PdfReadingPage.qml ToolWorkspace.qml MediaStudio.qml
     DocumentViewer.qml ViewerText.qml ViewerTable.qml ViewerTools.js ViewerSession.qml ViewerSession.js ViewerHistory.js ViewerMarks.qml ViewerMarks.js
     ViewerCollectionSearch.qml ViewerCollection.js ViewerCollectionSummary.qml ViewerTextCompare.qml ViewerCompare.js
     InputAssistance.qml InputAssistRules.js CsvColumnGuide.qml CsvColumnChoices.js PdfSpreadGuide.qml
     ViewerChoice.qml ViewerEmptyState.qml ViewerOutline.qml ViewerReadOptions.qml ViewerSearchBar.qml ViewerSemantic.qml
-    DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml StudyArchive.qml StudyArchiveHistory.js StudyReview.qml LibraryReferenceCheck.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowPreview.qml FlowPreviewReview.js FlowRules.qml
+    DocumentStudio.qml ProjectWorkbench.qml LibraryWorkbench.qml LibraryMemberList.qml StudyArchive.qml StudyArchiveHistory.js StudyReview.qml LibraryReferenceCheck.qml LibraryMemberRemoval.qml SearchHitList.qml CollectionStudio.qml FlowEditor.qml FlowPreview.qml FlowPreviewReview.js FlowRules.qml
     ExtensionManager.qml NativeExtensionManager.qml NativePluginCatalog.qml ImagePrivacy.qml
     visual/LabMaterial.qml visual/ProductionVisuals.qml visual/ProductionSurface.qml
     visual/ElasticLens.qml visual/GlassSurface.qml GlassDialogButtons.qml visual/ProductionTabTray.qml)

@@ -7,6 +7,7 @@ struct Receipt {
     QString path;
     QString directory;
     QVariantList files;
+    QVariantMap batch;
 
     explicit operator bool() const { return !path.isEmpty(); }
     QVariantMap recoveredState() const;

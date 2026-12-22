@@ -108,6 +108,12 @@ def _cut(source, page, codec, offset):
         return 0
     if offset >= page.end:
         return len(page.text)
+    # A complete one-byte page (or all-BMP UTF-16 page) needs no second read.
+    width = page.end - page.start
+    if width == len(page.text):
+        return offset - page.start
+    if codec in ('utf-16-le', 'utf-16-be') and width == 2 * len(page.text):
+        return (offset - page.start + 1) // 2
     decoder = codecs.getincrementaldecoder(codec)()
     text = decoder.decode(_read(source, page.start, offset), final=False)
     return len(text) + int(bool(decoder.getstate()[0]))
@@ -117,46 +123,116 @@ def _match(page, combined, start, length, codec):
     prefix = combined[:start]
     # QML TextArea indices refer to normalized UTF-16, not Python code points.
     index = len(prefix.replace('\r\n', '\n').encode('utf-16-le')) // 2
-    visible = combined[:max(len(page.text), start + length)]
-    return _Page(page.grid, page.start, page.start + len(visible.encode(codec)), visible,
+    extra = combined[len(page.text):start + length]
+    visible = page.text + extra if extra else page.text
+    return _Page(page.grid, page.start, page.end + len(extra.encode(codec)), visible,
                  index, page.start + len(prefix.encode(codec)))
 
 
-def _search(source, size, enc, query, offset, direction):
-    """Single bounded scan. Match starts belong to one page, even across edges."""
-    if size > MAX_SEARCH:
-        raise ValueError('超过 128 MiB，仅支持在当前分段查找。')
-    deadline = time.monotonic() + SEARCH_SECONDS
-    start = enc.bom_length
-    best = wrapped = None
-    for grid in range(0, size, TEXT_PAGE):
+def _search_pages(source, size, enc, query, grids, deadline):
+    next_grid, next_start = 0, enc.bom_length
+    for grid in grids:
         if time.monotonic() > deadline:
             raise ValueError('全文查找超时，尚未查完，请改在当前分段中查找。')
+        start = next_start if grid == next_grid else _boundary(source, grid, enc)
         page = _page(source, size, enc, grid, start)
-        start = page.end
-        # At most four bytes per code point for every supported encoding.
-        overlap = min(size, start + 4 * (len(query) - 1))
-        tail = _prefix(_read(source, start, overlap), enc.codec, final=overlap == size)[0]
-        text = page.text + tail[:len(query) - 1]
+        next_grid, next_start = grid + TEXT_PAGE, page.end
+        text = page.text
+        if (len(query) > 1 and page.end < size and
+                text.find(query[0], max(0, len(text) - len(query) + 1)) >= 0):
+            # Only a possible query prefix at the edge needs lookahead.
+            # Complete matches that *start* on this page, up to four bytes per
+            # additional code point. Never search the next page's own starts.
+            end = min(size, page.end + 4 * (len(query) - 1))
+            tail = _prefix(_read(source, page.end, end), enc.codec, final=end == size)[0]
+            tail = tail[:len(query) - 1]
+            validate_text(tail)
+            text += tail
+        yield page, text
+
+
+def _locate(text, query, lo, hi, direction):
+    """Search exclusive start bounds [lo, hi); the match may extend beyond hi."""
+    if lo >= hi:
+        return -1
+    method = text.find if direction > 0 else text.rfind
+    return method(query, lo, hi + len(query) - 1)
+
+
+def _sequential_search(source, size, enc, query, offset, direction, deadline):
+    """Big5 and GB18030 aren't self-synchronizing: decode once, from the BOM."""
+    best = wrapped = None
+    for page, text in _search_pages(source, size, enc, query, range(0, size, TEXT_PAGE), deadline):
+        count = len(page.text)
         cut = _cut(source, page, enc.codec, offset)
         if direction > 0:
-            hit = text.find(query, cut)
+            hit = _locate(text, query, cut, count, direction)
             if hit >= 0:
-                return _match(page, text, hit, len(query), enc.codec)
-            if wrapped is None and cut:
-                hit = text.find(query)
+                return page, text, hit
+            if wrapped is None:
+                hit = _locate(text, query, 0, cut, direction)
                 if hit >= 0:
-                    wrapped = _match(page, text, hit, len(query), enc.codec)
+                    wrapped = page, text, hit
         else:
-            hit = text.rfind(query, 0, cut + len(query) - 1)
+            hit = _locate(text, query, 0, cut, direction)
             if hit >= 0:
-                best = _match(page, text, hit, len(query), enc.codec)
-            if best and offset <= page.end:
+                best = page, text, hit
+            if best is not None and offset <= page.end:
                 return best
-            hit = text.rfind(query)
+            hit = _locate(text, query, cut, count, direction)
             if hit >= 0:
-                wrapped = _match(page, text, hit, len(query), enc.codec)
+                wrapped = page, text, hit
     return best or wrapped
+
+
+def _circular_search(source, size, enc, query, offset, direction, deadline):
+    pages = (size + TEXT_PAGE - 1) // TEXT_PAGE
+    pivot = min(offset, size - 1) // TEXT_PAGE
+    edge = (pivot + 1) * TEXT_PAGE
+    # A page may defer a CR and an incomplete UTF character. Up to four
+    # bytes just before the byte grid can therefore belong to its next page.
+    if edge < size and edge - offset <= 4 and offset >= _boundary(source, edge, enc):
+        pivot += 1
+    grids = (((pivot + direction * i) % pages) * TEXT_PAGE for i in range(pages))
+    wrapped = None
+    for i, (page, text) in enumerate(_search_pages(source, size, enc, query, grids, deadline)):
+        count = len(page.text)
+        lo, hi = 0, count
+        if i == 0:
+            cut = _cut(source, page, enc.codec, offset)
+            lo, hi = (cut, count) if direction > 0 else (0, cut)
+        hit = _locate(text, query, lo, hi, direction)
+        if hit >= 0:
+            return page, text, hit
+        if i == 0:
+            # Reuse the other half of the pivot only after a full wrap.
+            lo, hi = (0, lo) if direction > 0 else (hi, count)
+            hit = _locate(text, query, lo, hi, direction)
+            if hit >= 0:
+                wrapped = page, text, hit
+    return wrapped
+
+
+def _search(source, size, enc, query, offset, direction):
+    """A hit validates visited text, not the entire file. A miss requires
+    visiting and validating every page under the same deadline.
+    """
+    if size > MAX_SEARCH:
+        raise ValueError('超过 128 MiB，仅支持在当前分段查找。')
+    if not size:
+        return None
+    # At either endpoint navigation wraps before inspecting a candidate.
+    if direction > 0 and offset == size:
+        offset = enc.bom_length
+    elif direction < 0 and offset <= enc.bom_length:
+        offset = size
+    seekable = enc.codec in ('utf-8', 'utf-16-le', 'utf-16-be', 'windows-1252')
+    search = _circular_search if seekable else _sequential_search
+    result = search(source, size, enc, query, offset, direction, time.monotonic() + SEARCH_SECONDS)
+    if result is not None:
+        page, text, hit = result
+        return _match(page, text, hit, len(query), enc.codec)
+    return None
 
 
 def _result(page, size, revision, enc, *, searched=False):

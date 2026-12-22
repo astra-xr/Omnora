@@ -79,6 +79,48 @@ int main(int argc, char **argv)
     CHECK(QFile::link(third, first));
     CHECK(TaskDrafts::capture(request, spec).tool.isEmpty());
 #endif
+    // Failure recovery is an opt-in alternative for a changed current file, never
+    // a relaxation of the original-file checks (or the successful-task policy).
+    drafts.remember("failed", "A", sample, true);
+    const auto row = [](const QVariantMap &preview, const char *source, int index) {
+        return preview.value(source).toList().value(index).toMap();
+    };
+    const auto current = drafts.review("failed", "A", {second, third, first});
+    CHECK(current.value("fromFailure").toBool() && current.value("workspaceValid").toBool());
+    CHECK(row(current, "originals", 1).contains("issue") && !row(current, "originals", 1).contains("revisedInput"));
+    const auto correction = row(current, "workspace", 0);
+    CHECK(correction.value("path") == second && correction.value("bytes").toLongLong() == 10 &&
+          correction.value("revisedInput").toBool() && !correction.contains("issue"));
+    CHECK(row(current, "workspace", 1).value("path") == third && !row(current, "workspace", 1).contains("revisedInput"));
+    // first is either missing or (on Unix) a symlink; neither is a current revision.
+    CHECK(row(current, "workspace", 2).contains("issue") && !row(current, "workspace", 2).contains("revisedInput"));
+    CHECK(drafts.review("failed", "B", {second}).isEmpty());
+    CHECK(row(drafts.review("failed", "A", {alias}), "workspace", 0).contains("issue"));
+    CHECK(!drafts.review("failed", "A", {second, second}).value("workspaceValid").toBool());
+    CHECK(!after.value("fromFailure").toBool() && !row(after, "workspace", 0).contains("revisedInput"));
+
+    CHECK(changed.open(QIODevice::Append) && changed.write("!") == 1);
+    changed.close();
+    const auto newer = drafts.review("failed", "A", {second, third, first});
+    CHECK(row(newer, "workspace", 0).value("bytes").toLongLong() == 11 &&
+          row(newer, "workspace", 0) != correction && row(newer, "workspace", 0).value("revisedInput").toBool());
+    CHECK(row(newer, "originals", 1) == row(current, "originals", 1));
+    CHECK(QFile::rename(second, second + ".moved"));
+    const auto missing = row(drafts.review("failed", "A", {second}), "workspace", 0);
+    CHECK(missing.contains("issue") && !missing.contains("revisedInput"));
+
+    // Local retry evicts the old attempt. Repeated completions for the same ID
+    // replace rather than multiply the entry; another successful draft survives.
+    CHECK(drafts.forget("failed") && !drafts.forget("failed"));
+    CHECK(drafts.review("failed", "A", {third}).isEmpty() && drafts.ids("A") == QStringList{"id"});
+    auto replacement = sample;
+    replacement.values["quality"] = "42";
+    drafts.remember("failed", "A", sample, true);
+    drafts.remember("failed", "A", replacement);
+    CHECK(drafts.ids("A") == (QStringList{"failed", "id"}));
+    const auto completed = drafts.review("failed", "A", {third});
+    CHECK(!completed.value("fromFailure").toBool() && completed.value("params").toMap().value("quality") == "42");
+    CHECK(drafts.review("id", "A", {}).value("params").toMap().value("quality") == "71");
     for (int i = 0; i < 20; ++i) drafts.remember(QString::number(i), "A", sample);
     CHECK(drafts.ids("A").size() == 20 && drafts.ids("A").first() == "19" && drafts.review("id", "A", {}).isEmpty());
     drafts.clear();

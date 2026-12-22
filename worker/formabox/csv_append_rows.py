@@ -3,7 +3,7 @@
 from codecs import BOM_UTF8
 import csv
 from dataclasses import dataclass
-from io import StringIO
+from io import BytesIO, TextIOWrapper
 import os
 import re
 
@@ -56,36 +56,38 @@ def read_csv(ctx, path, ordinal, encoding, delimiter, *, remaining_bytes, remain
                 raise ValueError(changed)
     except OSError:
         raise ValueError(f'无法读取{label}') from None
-    try:
-        if encoding == 'gb18030' and raw.startswith(BOM_UTF8):
-            raise UnicodeError
-        text = raw.decode(encoding)
-    except UnicodeError:
-        raise ValueError(f'{label}无法按所选编码读取') from None
-    if '\0' in text:
+    # Both accepted encodings map NUL to a single zero byte. Keep the bounded
+    # input snapshot; do not retain a second complete Unicode copy/StringIO
+    # allocation while collecting records. newline='' preserves quoted CR/LF.
+    if encoding == 'gb18030' and raw.startswith(BOM_UTF8):
+        raise ValueError(f'{label}无法按所选编码读取')
+    if b'\0' in raw:
         raise ValueError(f'{label}包含空字符')
-    reader = csv.reader(StringIO(text, newline=''), delimiter=delimiter, strict=True)
-    data = []
-    try:
-        headers = tuple(next(reader, ()))
-        if not 1 <= len(headers) <= MAX_COLUMNS:
-            raise ValueError(f'{label}需要 1–512 列表头')
-        if any(not value.strip() or len(value) > MAX_HEADER_CHARS for value in headers):
-            raise ValueError(f'{label}出现空表头或超出 256 字符的列名')
-        if len(set(headers)) != len(headers):
-            raise ValueError(f'{label}出现重复表头')
-        width = len(headers)
-        row_budget = min(remaining_rows, remaining_cells // width)
-        for index, row in enumerate(reader, 1):
-            if index % 128 == 0:
-                ctx.check()
-            if index > row_budget:
-                raise ValueError(f'{action}限 100000 条数据行及 100 万原始或输出数据单元格')
-            if len(row) != width:
-                raise ValueError(f'{label}第 {index + 1} 条逻辑记录的列数与表头不符')
-            data.append(row)
-    except csv.Error:
-        raise ValueError(f'{label}的 CSV 格式或字段大小无效（第 {reader.line_num} 个物理行）') from None
+    with TextIOWrapper(BytesIO(raw), encoding=encoding, newline='') as decoded:
+        reader = csv.reader(decoded, delimiter=delimiter, strict=True)
+        try:
+            headers = tuple(next(reader, ()))
+            if not 1 <= len(headers) <= MAX_COLUMNS:
+                raise ValueError(f'{label}需要 1–512 列表头')
+            if any(not value.strip() or len(value) > MAX_HEADER_CHARS for value in headers):
+                raise ValueError(f'{label}出现空表头或超出 256 字符的列名')
+            if len(set(headers)) != len(headers):
+                raise ValueError(f'{label}出现重复表头')
+            width = len(headers)
+            row_budget = min(remaining_rows, remaining_cells // width)
+            data = []
+            for index, row in enumerate(reader, 1):
+                if index % 128 == 0:
+                    ctx.check()
+                if index > row_budget:
+                    raise ValueError(f'{action}限 100000 条数据行及 100 万原始或输出数据单元格')
+                if len(row) != width:
+                    raise ValueError(f'{label}第 {index + 1} 条逻辑记录的列数与表头不符')
+                data.append(row)
+        except UnicodeError:
+            raise ValueError(f'{label}无法按所选编码读取') from None
+        except csv.Error:
+            raise ValueError(f'{label}的 CSV 格式或字段大小无效（第 {reader.line_num} 个物理行）') from None
     ctx.check()
     return headers, data, len(raw), stamp
 
@@ -100,40 +102,40 @@ def check_sources(paths, stamps, *, action='合并'):
         raise ValueError(f'第 {ordinal} 份输入在{action}期间发生变化或无法读取，请重试')
 
 
+class _CappedUTF8:
+    """Text sink for csv.writer, with an exact on-disk byte budget (including BOM)."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.written = len(BOM_UTF8)
+        stream.write(BOM_UTF8)
+
+    def write(self, text):
+        data = text.encode('utf-8')
+        if self.written + len(data) > OUTPUT_BYTES:
+            raise ValueError('合并结果超过 64 MiB 上限')
+        self.stream.write(data)
+        self.written += len(data)
+        return len(text)
+
+
 def write_csv(ctx, target, headers, groups):
+    # Materialize column names only. Each group may supply a single-pass row
+    # iterator: joins/unpivots do not have to hold a second complete table.
+    headers = tuple(headers)
     safe_headers = [csv_field(value) for value in headers]
     if len(set(safe_headers)) != len(headers):
         raise ValueError('启用公式保护后表头冲突，请先修改源表列名')
     protected_headers = sum(left != right for left, right in zip(headers, safe_headers))
-    protected_values = 0
-    blanks_added = 0
-    # Every field is quoted, so delimiters inside data remain literal even
-    # when the CSV is opened in a spreadsheet with a different separator.
-    buffer = StringIO(newline='')
-    writer = csv.writer(buffer, quoting=csv.QUOTE_ALL)
-    width = len(headers)
-    written = len(BOM_UTF8)
-
+    protected_values = blanks_added = 0
     with extended_path(target).open('xb') as stream:
-        stream.write(BOM_UTF8)
-
-        def write_row(row):
-            nonlocal written
-            buffer.seek(0)
-            buffer.truncate(0)
-            writer.writerow(row)
-            encoded = buffer.getvalue().encode('utf-8')
-            written += len(encoded)
-            if written > OUTPUT_BYTES:
-                raise ValueError('合并结果超过 64 MiB 上限')
-            stream.write(encoded)
-
-        write_row(safe_headers)
+        writer = csv.writer(_CappedUTF8(stream), quoting=csv.QUOTE_ALL)
+        writer.writerow(safe_headers)
         for source_headers, rows in groups:
             ctx.check()
             positions = {column: index for index, column in enumerate(source_headers)}
-            projection = [positions.get(column) for column in headers]
-            blanks_added += (width - len(source_headers)) * len(rows)
+            projection = None if tuple(source_headers) == headers else [positions.get(column) for column in headers]
+            missing = len(headers) - len(source_headers)
             for index, row in enumerate(rows):
                 if index % 128 == 0:
                     ctx.check()
@@ -145,7 +147,9 @@ def write_csv(ctx, target, headers, groups):
                         safe = csv_field(value)
                         protected_values += value != safe
                         protected.append(safe)
-                write_row('' if slot is None else protected[slot] for slot in projection)
+                writer.writerow(protected if projection is None else
+                                ('' if slot is None else protected[slot] for slot in projection))
+                blanks_added += missing
     return dict(protected_header_cells=protected_headers, protected_data_cells=protected_values,
                 missing_cells_filled=blanks_added)
 

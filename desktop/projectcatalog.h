@@ -29,6 +29,9 @@ public:
     QVariantMap previewLibraryImport(const QString &id, const QStringList &paths, const QVariantMap &task) const;
     QString confirmLibraryImport(const QString &id, const QVariantList &selection, const QVariantMap &task) const;
     QString removeLibraryMember(const QString &id, const QString &asset) const;
+    QString libraryCatalogRevision() const;
+    QString removeReviewedLibraryMember(const QString &id, const QString &asset, const QString &path,
+                                        const QStringList &tags, const QString &revision) const;
     QVariantMap libraryReferenceIssues(const QString &id) const;
     QString relinkLibraryReference(const QString &id, const QString &asset, const QString &previous,
                                    QString replacement, QVariantList &projects) const;
@@ -55,6 +58,8 @@ public:
                               const std::optional<QStringList> &shown = std::nullopt) const;
     QVariantMap selectedLibraryInputs(const QString &id, const QVariantMap &filter, const QStringList &shown,
                                      const QVariantMap &selection) const;
+    QVariantMap libraryInputReceipt(const QString &id, const QVariantMap &filter, const QStringList &shown,
+                                    const QVariantMap &selection) const;
     QVariantMap librarySearchScope(const QString &id, const QVariantMap &filter, const QStringList &shown) const;
     QString libraryIndexPath(const QString &id) const;
     std::unique_ptr<QLockFile> lockLibraryIndex(const QString &id) const;
@@ -66,7 +71,8 @@ private:
     std::unique_ptr<QLockFile> lockCache(const QString &path) const;
     QVariantMap resolveLibraryInputs(const QString &id, const QString &asset, const QVariantMap &filter,
                                      const std::optional<QStringList> &shown, bool skipUnavailable,
-                                     const QVariantMap *selection = nullptr, bool localOnly = false) const;
+                                     const QVariantMap *selection = nullptr, bool localOnly = false,
+                                     QStringList *inputStamps = nullptr) const;
     struct State {
         QVariantList projects, libraries;
         QVariantMap assets;
@@ -79,7 +85,9 @@ private:
     static QString relinkLibraryAsset(State &state, const QString &asset, const QString &replacement, bool apply);
     static QVariantMap relocationCandidate(State &state, const QString &asset, const QString &oldRoot,
                                            const QString &newRoot);
-    QString removeLibraryReferences(const QString &id, const QStringList &assets, const QVariantMap &checked = {}) const;
+    struct MemberReview { QString path; QStringList tags; QString revision; };
+    QString removeLibraryReferences(const QString &id, const QStringList &assets, const QVariantMap &checked = {},
+                                    const std::optional<MemberReview> &reviewedMember = std::nullopt) const;
     QString readState(State &state) const;
     QString edit(const std::function<QString(State &)> &change, QVariantList *projects = nullptr) const;
     QString update(QVariantList &projects, const std::function<QString(QVariantList &)> &change) const;

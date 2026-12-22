@@ -234,9 +234,14 @@ ColumnLayout {
             text: "导出章节 " + panel.chapterMarks.length; compact: true
             enabled: panel.studio.ready && !panel.studio.controller.inspecting &&
                      panel.chapterMarks.length > 0 && panel.chapterMarks[0].time === 0
-            onClicked: panel.studio.controller.submit("audio.podcast_chapters", panel.studio.paths,
-                {markers: panel.chapterMarks.map(mark => mark.time.toFixed(3) + " " + mark.title).join("\n")},
-                panel.studio.outputDirectory)
+            onClicked: {
+                const id = panel.studio.controller.submit("audio.podcast_chapters", panel.studio.paths,
+                    {markers: panel.chapterMarks.map(mark => mark.time.toFixed(3) + " " + mark.title).join("\n")},
+                    panel.studio.outputDirectory)
+                panel.studio.auxiliaryId = id || ""
+                panel.studio.note = id ? qsTr("章节导出已提交。") :
+                    (panel.studio.controller.status || qsTr("章节导出未加入队列，请检查标记与目标目录。"))
+            }
         }
     }
 

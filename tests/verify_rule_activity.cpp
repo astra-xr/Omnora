@@ -61,6 +61,7 @@ int main(int argc, char **argv)
     if (before.value("pausedUntil").toLongLong() != now + 20000 ||
         before.value("nextCheckAt").toLongLong() != now + 20000 || activities.size() != 2 ||
         activities[0].toMap().value("kind") != "failed" ||
+        activities[0].toMap().value("feedback").toMap().value("reason") != "queue busy" ||
         activities[1].toMap().value("kind") != "submitted" ||
         !s.poll(submit, now + 19000).isEmpty() || !s.poll(submit, now + 20000).isEmpty() || replay ||
         !s.poll(submit, now + 23000).isEmpty() || replay != 1 ||

@@ -9,6 +9,7 @@ SurfaceDialog {
     required property var controller
     helpProvider: controller
     helpId: "page.pages"
+    signal taskSubmitted(string taskId)
     required property string outputDirectory
     property var pages: []
     property int activeIndex: -1
@@ -117,7 +118,9 @@ SurfaceDialog {
             previewCompression(targetSize.value)
             return
         }
-        controller.submit("pdf.compose", sources, {pages: pageOrder()}, outputDirectory)
+        const id = controller.submit("pdf.compose", sources, {pages: pageOrder()}, outputDirectory)
+        if (!id) { notice = controller.status || qsTr("PDF 未加入队列，请检查页序和输出目录。"); return }
+        taskSubmitted(id)
         close()
     }
 

@@ -156,10 +156,9 @@ SurfaceDialog {
             notice = "请输入产物文件名规则"
             return false
         }
-        const before = controller.jobs.length
-        controller.submit("image.privacy_clean", Array.from(images, item => item.path), options(), outputDirectory)
-        if (controller.jobs.length === before) {
-            notice = "任务未能提交"
+        const id = controller.submit("image.privacy_clean", Array.from(images, item => item.path), options(), outputDirectory)
+        if (!id) {
+            notice = controller.status || qsTr("隐私清理未加入队列，请检查输入和输出目录。")
             return false
         }
         close()

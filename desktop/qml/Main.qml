@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Dialogs
 import QtQuick.Shapes
 import QtCore
+import "TaskFeedback.js" as Feedback
 import "ToolSearch.js" as ToolSearch
 import "ToolNavigation.js" as ToolNavigation
 import "ToolHelpData.js" as HelpData
@@ -44,10 +45,41 @@ ApplicationWindow {
     property var parameterDrafts: ({})
     property string workspaceMarkdownDraft: ""
     property string workspaceJobId: ""
+    // Bind only to the task explicitly started from this workspace, never the
+    // newest job in the queue. An unrelated automation must not steal the alert.
+    property string dismissedWorkspaceIssue: ""
+    onWorkspaceJobIdChanged: dismissedWorkspaceIssue = ""
+    readonly property var workspaceRunIssue: dismissedWorkspaceIssue === workspaceJobId ? null
+                                            : Feedback.forJob(workspaceTask?.task)
+    function dismissObsoleteIssue() {
+        if (workspaceRunIssue && workspaceTask?.task?.state !== "部分成功")
+            dismissedWorkspaceIssue = workspaceJobId
+    }
+    function showIssueParameter(field) {
+        if (!field || !selected) return
+        inspectorHidden = false
+        if (field === "output") { output.forceActiveFocus(); return }
+        if (advancedParameters.some(p => p.key === field)) advancedExpanded = true
+        Qt.callLater(function() {
+            const editors = basicEditors.count + advancedEditors.count
+            for (let i = 0; i < editors; ++i) {
+                const editor = i < basicEditors.count ? basicEditors.itemAt(i)
+                                                      : advancedEditors.itemAt(i - basicEditors.count)
+                if (editor?.parameter?.key !== field || !editor.control) continue
+                editor.control.forceActiveFocus()
+                const y = editor.mapToItem(details.contentItem.contentItem, 0, 0).y
+                details.contentItem.contentY = Math.max(0, Math.min(y, details.contentItem.contentHeight - details.availableHeight))
+                return
+            }
+        })
+    }
     // Source context for one explicit trip from the task result dialog.
     // This is not a persistent session or a new task/input selection.
     property double documentRouteSerial: 0
     property var resultDocumentOrigin: null
+    // Only an explicit transfer from this viewer owns the return trip. A
+    // direct menu launch has no surfaceRoute, but still owns its tab set.
+    property var viewerPdfReturn: null
     readonly property var workspaceTask: {
         const list = backend.jobs
         const index = workspaceJobId ? list.findIndex(row => row.taskId === workspaceJobId) : -1
@@ -62,7 +94,7 @@ ApplicationWindow {
             result[tool.id] = AllToolsState.compatibility(tool, workspaceSelection)
         return result
     }
-    readonly property var currentCompatibility: selected && workspaceCompatibility[selected.id] || null
+    readonly property var currentCompatibility: selected && AllToolsState.directCompatibility(selected, workspaceSelection, workspaceCompatibility[selected.id]) || null
     readonly property bool incompatibleSelection: currentCompatibility?.state === "conflict"
     readonly property var workspacePresentation: selected ? AllToolsState.presentation(selected, inputs.length) : null
     readonly property bool sourceFreeEditor: page === "tool" && !inputs.length && workspacePresentation?.mode === "non-file"
@@ -119,15 +151,25 @@ ApplicationWindow {
     readonly property string intakeProject: backend.activeProject
     readonly property string intakeRevision: String(intakeEpoch) + ":" +
         String(workspaceCanvasLoader.item?.inputFilterRevision ?? 0)
-    onInputsChanged: ++intakeEpoch
+    onInputsChanged: { ++intakeEpoch; dismissObsoleteIssue() }
     onCategoryChanged: ++intakeEpoch
     onSelectedChanged: ++intakeEpoch
     onIntakeProjectChanged: {
         ++intakeEpoch
+        workspaceJobId = ""
         if (resultDocumentOrigin && resultDocumentOrigin.project !== intakeProject) {
             const origin = resultDocumentOrigin
             resultDocumentOrigin = null
             root.releaseDocumentOrigin(origin)
+        }
+        if (viewerPdfReturn && viewerPdfReturn.project !== intakeProject) {
+            viewerPdfReturn = null
+            if (documentViewer.suspended) {
+                // Do not carry an old project's hidden tabs into the next one.
+                // Leave any live PDF annotations to the reader's normal exit guard.
+                documentViewer.surfaceRoute = ""
+                documentViewer.newSession()
+            }
         }
         if (intakeBatch && intakeBatch.project !== intakeProject) {
             // Never carry the prior project's temporary inputs or original
@@ -356,7 +398,7 @@ ApplicationWindow {
             if (item === Overlay.overlay) return false
             item = item.parent
         }
-        return !helpCenterLoader.item?.visible && !commandPalette.visible && !inputBatchReview.visible &&
+        return !helpCenterLoader.item?.visible && !commandPalette.visible && !localLibrary.inputReviewVisible && !inputBatchReview.visible && !manualPickerLoader.item?.visible && !folderContentsLoader.item?.visible &&
             !workspaceCanvasLoader.item?.inputOrderVisible && !toolInputGuide.popupVisible
     }
 
@@ -431,21 +473,37 @@ ApplicationWindow {
         inputs = Array.from(paths)
     }
 
-    function beginInputBatchReview() {
+    function beginInputBatchReview(manualIndices, pickStamp, pickView) {
+        const manual = manualIndices !== undefined
         const canvas = workspaceCanvasLoader.item
         if (intakeBatch || !canvas || !fileWorkspaceVisible || inputBatchReview.visible)
             return false
         // Values crossing the Qt/C++ bridge may be sequence wrappers;
         // snapshot into plain arrays for the exact membership checks.
-        const proposal = IntakeBatch.prepareActivation(Array.from(inputs), Array.from(workspaceSelection.displayRows),
-                                                      canvas.currentFilteredSourceIndices())
+        if (manual && (pickStamp !== intakeRevision || !canvas.manualBatchAvailable))
+            return false
+        const indices = manual ? manualIndices : canvas.currentFilteredSourceIndices()
+        const proposal = IntakeBatch.prepareActivation(Array.from(inputs), Array.from(workspaceSelection.displayRows), indices)
         if (!proposal)
             return false
-        intakeReview = {mode: "start", proposal, token: intakeRevision, project: intakeProject}
+        intakeReview = {mode: manual ? "pick" : "start", proposal, token: intakeRevision,
+                        project: intakeProject, pickView: manual ? pickView : null}
         inputBatchReview.show(Object.assign({}, proposal.summary, {
-            revision: intakeReview.token, toolTitle: page === "tool" ? selected?.label || "" : ""
+            revision: intakeReview.token, manual: manual, toolTitle: page === "tool" ? selected?.label || "" : ""
         }))
         return true
+    }
+
+    function editReviewedInputBatch(stamp) {
+        const draft = intakeReview, canvas = workspaceCanvasLoader.item
+        intakeReview = null
+        if (draft?.mode !== "pick" || draft.token !== stamp || stamp !== intakeRevision ||
+            draft.project !== intakeProject || !fileWorkspaceVisible || !canvas?.manualBatchAvailable ||
+            !IntakeBatch.matchesActivation(draft.proposal, Array.from(inputs), draft.proposal.indices))
+            return false
+        manualPickerLoader.active = true
+        return manualPickerLoader.item.offer(canvas.inputIndex, {stamp, original: draft.proposal.original,
+                    indices: draft.proposal.indices, view: draft.pickView})
     }
 
     function beginInputBatchExit(kind) {
@@ -468,10 +526,12 @@ ApplicationWindow {
             return false
         }
         const proposal = pendingReview.proposal
-        if (pendingReview.mode === "start") {
+        if (pendingReview.mode === "start" || pendingReview.mode === "pick") {
             const canvas = workspaceCanvasLoader.item
-            if (intakeBatch || !canvas || !fileWorkspaceVisible ||
-                !IntakeBatch.matchesActivation(proposal, Array.from(inputs), canvas.currentFilteredSourceIndices()))
+            const manual = pendingReview.mode === "pick"
+            if (intakeBatch || !canvas || !fileWorkspaceVisible || (manual && !canvas.manualBatchAvailable) ||
+                !IntakeBatch.matchesActivation(proposal, Array.from(inputs),
+                    manual ? proposal.indices : canvas.currentFilteredSourceIndices()))
                 return false
             intakeBatch = {project: intakeProject, original: proposal.original.slice()}
             inputs = proposal.paths.slice()
@@ -583,21 +643,77 @@ ApplicationWindow {
 
     property var jobPreflightResult: null
     property string jobPreflightFingerprint: ""
-    readonly property string jobPreflightKey: JSON.stringify([selected ? selected.id : "", inputs, output.text])
+    property double admissionSerial: 0
+    property double optionsRevision: 0
+    property double outputRevision: 0
+    property double stepsRevision: 0
+    property var admissionPending: null
+    // Revisions, not serialized parameter values: passwords never enter a cache key.
+    // A→B→A edits still invalidate a pending admission and require a fresh click.
+    onParamsChanged: ++optionsRevision
+    onWorkspaceMarkdownDraftChanged: ++optionsRevision
+    onStepsChanged: ++stepsRevision
+    readonly property string jobPreflightKey: intakeEpoch + ":" + optionsRevision + ":" + outputRevision + ":" + stepsRevision
     readonly property var currentJobPreflight: jobPreflightKey === jobPreflightFingerprint ? jobPreflightResult : null
-
-    function inspectSubmission(toolIds) {
-        return backend.jobPreflight(toolIds, inputs, output.text)
+    onJobPreflightKeyChanged: abandonChangedCheck()
+    function abandonChangedCheck() {
+        if (admissionPending && !admissionPending.current()) {
+            admissionPending = null
+            backend.cancelToolPreflight()
+        }
     }
-
-    function checkSelectedJob() {
-        if (!selected)
-            return null
-        jobPreflightFingerprint = jobPreflightKey
-        jobPreflightResult = inspectSubmission([selected.id])
-        return jobPreflightResult
+    function beginAdmission(operations, paths, destination, independent, current, done) {
+        if (admissionPending && admissionPending.current()) return
+        const token = String(++admissionSerial)
+        admissionPending = {token, current, done}
+        backend.startToolPreflight(token, operations, paths, destination, independent)
     }
-
+    function finishAdmission(token, result) {
+        const request = admissionPending
+        if (!request || request.token !== token) return
+        admissionPending = null
+        if (request.current()) request.done(result)
+    }
+    Connections {
+        target: backend
+        function onToolPreflightReady(ticket, result) { root.finishAdmission(ticket, result) }
+    }
+    Connections {
+        target: toolWorkspace
+        function onAdmissionRevisionChanged() { root.abandonChangedCheck() }
+    }
+    function checkSelectedJob(execute = false) {
+        if (!selected) return
+        const key = jobPreflightKey, tool = selected
+        const paths = Array.from(inputs), destination = output.text
+        const values = inlineMarkdown ? Object.assign({}, params, {draft: workspaceMarkdownDraft}) : Object.assign({}, params)
+        jobPreflightFingerprint = ""
+        beginAdmission([{tool:tool.id, params:values}], paths, destination, !!tool.independentBatch && paths.length > 1,
+            () => jobPreflightKey === key, result => {
+                jobPreflightResult = result
+                jobPreflightFingerprint = key
+                if (!execute || result.error) return
+                const id = backend.submit(tool.id, paths, values, destination)
+                if (!id) { workflowNotice = backend.status || qsTr("未能创建任务，请核对工具和输入。"); return }
+                workspaceJobId = id
+                for (const parameter of tool.params)
+                    if (parameter.kind === "password") setParam(parameter.key, "")
+            })
+    }
+    function submitLinearSteps() {
+        if (!workflowReady || !steps.length) return
+        const key = jobPreflightKey, operations = steps.slice(), paths = inputs.slice(), destination = output.text
+        beginAdmission(operations, paths, destination, false, () => jobPreflightKey === key, result => {
+            jobPreflightResult = result
+            jobPreflightFingerprint = key
+            if (result.error) { workflowNotice = result.error; return }
+            const before = backend.jobs.length
+            backend.submitWorkflow(operations, paths, destination)
+            const rows = backend.jobs
+            if (rows.length > before) workspaceJobId = rows[rows.length - 1].taskId
+            else workflowNotice = backend.status || qsTr("未能创建工作流任务，请核对步骤。")
+        })
+    }
     function jobPreflightText(result) {
         if (!result)
             return ""
@@ -616,6 +732,7 @@ ApplicationWindow {
             checks.push("无法估算输入总大小")
         if (result.warning)
             checks.push(result.warning)
+        checks.push("预检不锁定文件；实际读取、编码和写出仍须在执行时复核")
         return checks.join("；")
     }
 
@@ -632,16 +749,7 @@ ApplicationWindow {
                 workflowNotice = "请先在中央编辑区输入 Markdown 正文"
                 return
             }
-            const preflight = checkSelectedJob()
-            if (preflight && preflight.error)
-                return
-            const values = inlineMarkdown ? Object.assign({}, params, {draft: workspaceMarkdownDraft}) : params
-            const id = backend.submit(selected.id, inputs, values, output.text)
-            if (!id) return
-            workspaceJobId = id
-            for (const parameter of selected.params)
-                if (parameter.kind === "password")
-                    setParam(parameter.key, "")
+            checkSelectedJob(true)
         }
     }
 
@@ -671,6 +779,7 @@ ApplicationWindow {
     }
 
     function compatibilityMessage(result) {
+        if (result?.reason === "partial-input") return qsTr("部分输入可能不兼容。将逐项处理并列出失败原因，不会丢弃文件。")
         return result?.state === "unknown" && inputs.length
              ? "格式或依赖暂无法确认，实际以处理引擎校验为准。" : AllToolsState.conflictMessage(result)
     }
@@ -782,34 +891,29 @@ ApplicationWindow {
             presetFailure(AllToolsState.conflictMessage(AllToolsState.sequenceCompatibility(tools, workspaceSelection, preset)))
             return
         }
-        const preflight = inspectSubmission(tools.map(tool => tool.id))
-        if (preflight && preflight.error) {
-            presetFailure(preflight.error)
-            return
-        }
-        const identity = presetIdentity(preset)
-        if (preset.steps) {
-            if (!backend.submitPreset(identity, "", preset.steps, inputs, {}, output.text)) {
-                presetFailure("未能启动所选工作流预设")
-                return
-            }
-            presetManager.close()
-            return
-        }
-        const tool = tools[0]
-        useSuggestion(tool)
+        const identity = presetIdentity(preset), key = jobPreflightKey, manager = presetManager.visible
+        const destination = output.text, paths = Array.from(inputs), tool = tools[0]
         const values = {}
-        for (const parameter of tool.params)
-            values[parameter.key] = preset.params[parameter.key] ?? parameter.default
-        params = values
-        if (tool.id === "file.rename") {
-            presetManager.close()
-            openRenamePreview(identity)
-        } else if (backend.submitPreset(identity, tool.id, [], inputs, values, output.text)) {
-            presetManager.close()
-        } else {
-            presetFailure("未能启动所选预设")
-        }
+        if (!preset.steps)
+            for (const parameter of tool.params)
+                values[parameter.key] = (preset.params || {})[parameter.key] ?? parameter.default
+        const operations = preset.steps || [{tool: tool.id, params: values}]
+        beginAdmission(operations, paths, destination, !preset.steps && !!tool.independentBatch && paths.length > 1,
+            () => key === jobPreflightKey && manager === presetManager.visible, result => {
+                if (result.error) { presetFailure(result.error); return }
+                if (!preset.steps) { useSuggestion(tool); params = values }
+                if (!preset.steps && tool.id === "file.rename") {
+                    presetManager.close(); openRenamePreview(identity); return
+                }
+                const before = backend.jobs.length
+                if (!backend.submitPreset(identity, preset.steps ? "" : tool.id, preset.steps || [], paths,
+                                          preset.steps ? {} : values, destination)) {
+                    presetFailure(backend.status || "未能启动所选预设"); return
+                }
+                const rows = backend.jobs
+                if (rows.length > before) workspaceJobId = rows[rows.length - 1].taskId
+                presetManager.close()
+            })
     }
 
     function chooseTool(tool) {
@@ -870,12 +974,11 @@ ApplicationWindow {
             taskResults.notice = "有结果不可用或已变化，当前输入未替换。请检查后勾选要继续处理的项目。"
             return
         }
-        closeTool()
-        replaceWorkspaceInputs(valid)
-        workflowNotice = "已把 " + valid.length + " 项结果设为下一步输入"
+        if (!resultInputReview.offer(index, valid, false))
+            workflowNotice = qsTr("无法核实来源任务，当前输入未替换。请重新打开任务结果。")
     }
 
-    function setParam(k,v){let p=Object.assign({},params);p[k]=v;params=p}
+    function setParam(k,v){if(params[k] !== v) dismissObsoleteIssue(); let p=Object.assign({},params);p[k]=v;params=p}
     function addStep() {
         if (!canAddStep) return
         steps = steps.concat([{tool: selected.id, params: Object.assign({}, params)}])
@@ -942,6 +1045,7 @@ ApplicationWindow {
         controller: backend
         outputDirectory: output.text
         onOutputDirectorySelected: function(directory) { output.text = directory }
+        onTaskSubmitted: id => root.workspaceJobId = id
     }
     ImageWorkbench {
         id: imageWorkbench
@@ -955,6 +1059,7 @@ ApplicationWindow {
         controller: backend
         service: backend.documentViewer
         onPdfRequested: path => {
+            root.viewerPdfReturn = {project: root.intakeProject, route: documentViewer.surfaceRoute}
             pdfReader.open()
             pdfReader.openDocument(path)
         }
@@ -963,10 +1068,13 @@ ApplicationWindow {
     Connections {
         target: pdfReader
         function onClosed() {
-            const route = documentViewer.surfaceRoute
-            if (!route) return
+            const trip = root.viewerPdfReturn
+            if (!trip) return
             Qt.callLater(() => {
-                if (!pdfReader.visible && documentViewer.suspended && documentViewer.surfaceRoute === route)
+                if (root.viewerPdfReturn !== trip) return
+                root.viewerPdfReturn = null
+                if (!pdfReader.visible && documentViewer.suspended &&
+                        root.intakeProject === trip.project && documentViewer.surfaceRoute === trip.route)
                     documentViewer.show([])
             })
         }
@@ -974,6 +1082,7 @@ ApplicationWindow {
     PdfReader {
         id: pdfReader
         objectName: "pdfReader"
+        returnsToViewer: root.viewerPdfReturn !== null
         controller: backend
         outputDirectory: output.text
         onOutputDirectorySelected: directory => output.text = directory
@@ -1025,16 +1134,22 @@ ApplicationWindow {
         outputDirectory: output.text
         onOutputDirectorySelected: directory => output.text = directory
         onOperationRequested: (spec, paths, parameters) => {
-            close()
             const route = ToolNavigation.toolOperation(spec.id, parameters)
-            if (route === "imagePrivacy")
-                imagePrivacy.show(paths, output.text)
-            else if (route === "rename")
-                renamePreview.showPreview(paths, parameters, output.text)
-            else if (route === "studio")
-                studioPreview.show(spec, paths, parameters, output.text)
-            else
-                backend.submit(spec.id, paths, parameters, output.text)
+            if (route === "imagePrivacy") { close(); imagePrivacy.show(paths, output.text) }
+            else if (route === "rename") { close(); renamePreview.showPreview(paths, parameters, output.text) }
+            else if (route === "studio") { close(); studioPreview.show(spec, paths, parameters, output.text) }
+            else {
+                const revision = admissionRevision, project = root.intakeProject, destination = output.text
+                root.beginAdmission([{tool:spec.id, params:parameters}], paths, destination,
+                    !!spec.independentBatch && paths.length > 1,
+                    () => toolWorkspace.visible && toolWorkspace.admissionRevision === revision && root.intakeProject === project,
+                    result => {
+                        toolWorkspace.admissionFeedback = result.error ? result : null
+                        if (result.error) return
+                        const id = backend.submit(spec.id, paths, parameters, destination)
+                        if (id) { toolWorkspace.submittedJobId = id; root.workspaceJobId = id }
+                    })
+            }
         }
     }
     ProjectWorkbench {
@@ -1061,7 +1176,20 @@ ApplicationWindow {
         objectName: "libraryWorkbench"
         controller: backend
         archiveDestination: output.text
-        onInputsChosen: paths => { projectWorkbench.close(); projectWorkbench.inputsActivated(paths) }
+        workspaceInputs: root.inputs
+        workspaceRevision: JSON.stringify([root.intakeProject, root.intakeRevision])
+        temporaryBatch: !!root.intakeBatch
+        onInputsChosen: (mode, paths) => {
+            // Preserve the active tool and parameters, manual duplicates, and
+            // an identical temporary batch (including its original order).
+            if (!IntakeBatch.equal(Array.from(root.inputs), Array.from(paths))) {
+                if (mode === "replace") root.replaceWorkspaceInputs(paths)
+                else root.inputs = paths
+                root.jobPreflightFingerprint = ""
+            }
+            projectWorkbench.close()
+            root.workflowNotice = qsTr("当前输入 %1 项，未运行任务。").arg(paths.length)
+        }
         onWorkflowRequested: (scope, workflowFile) => libraryFlowPreview.showLibraryPlan(scope, workflowFile, output.text)
         onPreviewRequested: path => projectWorkbench.previewRequested(path)
         onPdfPageRequested: (path, page) => { projectWorkbench.close(); projectWorkbench.pdfPageRequested(path, page) }
@@ -1079,7 +1207,10 @@ ApplicationWindow {
         documentPreviewAvailable: documentViewer.canOpenFromSurface && !pdfReader.visible
         onDocumentsRequested: (paths, taskId, directory) => root.readTaskDocuments(paths, taskId, directory)
         onPairedDocumentsRequested: (paths, oldId, newId, relative) => root.readTaskPair(paths, oldId, newId, relative)
-        onResultFilesChosen: function(paths) { root.replaceWorkspaceInputs(paths); root.showCategory("常用") }
+        onResultFilesChosen: paths => {
+            if (!resultInputReview.offer(taskResults.jobIndex, paths, true))
+                taskResults.notice = qsTr("来源任务或所选结果不可核实，未更改输入。请重新检查或手动选择文件。")
+        }
         onLibraryRequested: (taskId, paths) => localLibrary.showTaskResults(taskId, paths)
         onScanSearchRequested: path => studioPreview.show({id: "file.index_search", label: "搜索扫描资料"},
             [path], {query: "", scope: "content", suffix: "pdf", limit: 100}, output.text)
@@ -1087,6 +1218,27 @@ ApplicationWindow {
         onScanQualityPageRequested: (path, page) => {
             pdfReader.open()
             pdfReader.openDocumentAt(path, page)
+        }
+    }
+    ResultInputReview {
+        id: resultInputReview
+        controller: backend
+        workspaceInputs: root.inputs
+        projectKey: root.intakeProject
+        revision: root.intakeRevision
+        temporaryBatch: !!root.intakeBatch
+        selectionRevision: taskResults.visible ? taskResults.resultRevision : -1
+        visibleSelection: taskResults.ready ? taskResults.matchedSelection : []
+        onProjectAbandoned: fromResults => { if (fromResults) taskResults.close() }
+        onTransferred: (mode, paths, fromResults) => {
+            if (fromResults) taskResults.close()
+            if (mode === "replace") root.replaceWorkspaceInputs(paths)
+            else root.inputs = paths   // preserve the temporary batch's return point
+            root.closeTool()
+            root.showCategory("全部工具")
+            workspaceCanvasLoader.item?.clearInputFilters()
+            root.jobPreflightFingerprint = ""
+            root.workflowNotice = qsTr("当前有 %1 项输入，请选择下一步工具。未启动任务。").arg(paths.length)
         }
     }
     ImagePrivacy {
@@ -1100,9 +1252,14 @@ ApplicationWindow {
         objectName: "taskDraftDialog"
         controller: backend
         workspaceInputs: root.inputs
+        temporaryBatch: !!root.intakeBatch
+        contextToken: JSON.stringify([root.intakeProject, root.intakeEpoch, !!root.intakeBatch])
         onDraftChosen: (tool, paths, values) => {
+            // Choosing the existing list is a parameter handoff, not an
+            // unrelated new batch. Keep its return-to-original-queue state.
+            const unchanged = paths.length === root.inputs.length && paths.every((path, i) => path === root.inputs[i])
             root.chooseTool(tool)
-            root.replaceWorkspaceInputs(paths)
+            if (!unchanged) root.replaceWorkspaceInputs(paths)
             root.params = values
             root.workspaceJobId = ""
             root.jobPreflightFingerprint = ""
@@ -1223,7 +1380,7 @@ ApplicationWindow {
         }
     }
 
-    FlowEditor { id: flowEditor; controller: backend }
+    FlowEditor { id: flowEditor; controller: backend; onTaskSubmitted: id => root.workspaceJobId = id }
     FlowPreview {
         id: libraryFlowPreview
         objectName: "libraryFlowPreview"
@@ -1265,10 +1422,49 @@ ApplicationWindow {
             onToolRequested: id => root.openHelpTool(id)
         }
     }
+    // No scanning or review controls until a folder row is explicitly opened.
+    Loader {
+        id: folderContentsLoader
+        active: false
+        sourceComponent: FolderContentsReview {
+            service: backend.folderIntake
+            inputs: root.inputs
+            revision: root.intakeRevision
+            temporaryBatch: !!root.intakeBatch
+            // A display-only search does not edit the queue or expire Undo.
+            undoContext: JSON.stringify([root.intakeEpoch, root.intakeProject, !!root.intakeBatch])
+            onRestorationRequested: (paths, stamp) => {
+                if (stamp !== undoContext || !root.fileWorkspaceVisible) return
+                root.inputs = paths
+                root.jobPreflightFingerprint = ""
+                root.workflowNotice = qsTr("已恢复原文件夹和原输入顺序；任务与磁盘文件未变。")
+            }
+            onReplacementRequested: (paths, stamp, count) => {
+                if (stamp !== root.intakeRevision || !root.fileWorkspaceVisible) return
+                // Edit this queue, not the saved original in a temporary batch.
+                const previous = root.inputs.slice()
+                root.inputs = paths
+                rememberUndo(previous, paths)
+                root.jobPreflightFingerprint = ""
+                root.workflowNotice = qsTr("本行文件夹已替换为 %1 个文件，未开始处理。").arg(count)
+            }
+        }
+    }
+    Loader {
+        id: manualPickerLoader
+        active: false
+        sourceComponent: ManualInputPicker {
+            queue: root.inputs
+            revision: root.intakeRevision
+            available: !!workspaceCanvasLoader.item?.manualBatchAvailable && root.fileWorkspaceVisible
+            onReviewed: (indices, stamp, view) => root.beginInputBatchReview(indices, stamp, view)
+        }
+    }
     InputBatchReview {
         id: inputBatchReview
         revision: root.intakeRevision
         onConfirmed: stamp => root.applyReviewedInputBatch(stamp)
+        onEditRequested: stamp => root.editReviewedInputBatch(stamp)
         onCancelled: root.intakeReview = null
     }
     CommandPalette {
@@ -1286,8 +1482,8 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+K"
-        enabled: !commandPalette.visible && !documentViewer.visible && !helpCenterLoader.item?.visible &&
-                 !inputBatchReview.visible && !workspaceCanvasLoader.item?.inputOrderVisible && !toolInputGuide.popupVisible
+        enabled: !commandPalette.visible && !localLibrary.inputReviewVisible && !documentViewer.visible && !helpCenterLoader.item?.visible &&
+                 !inputBatchReview.visible && !manualPickerLoader.item?.visible && !folderContentsLoader.item?.visible && !workspaceCanvasLoader.item?.inputOrderVisible && !toolInputGuide.popupVisible
         onActivated: commandPalette.show(search.text)
     }
     Shortcut {
@@ -1438,6 +1634,7 @@ ApplicationWindow {
                                 root.inspectorHidden = false
                             }
                         }
+                        Keys.enabled: !search.inputMethodComposing
                         Keys.onDownPressed: commandPalette.show(text)
                         Keys.onEscapePressed: clear()
                         Keys.onReturnPressed: root.activateSearch(text)
@@ -1453,6 +1650,7 @@ ApplicationWindow {
                 }
             }
             GlowButton {
+                objectName: "workspaceMenuButton"
                 text: "工作台"
                 glyph: "grid"
                 centered: false
@@ -1460,6 +1658,7 @@ ApplicationWindow {
                 onClicked: workbenchMenu.open()
                 SurfaceMenu {
                     id: workbenchMenu
+                    objectName: "workspaceMenu"
                     y: parent.height + 3
                     Repeater {
                         model: root.workspaceCommands
@@ -1702,6 +1901,7 @@ ApplicationWindow {
                                 placeholderText: "搜索工具、格式或处理需求"
                                 Accessible.name: placeholderText
                                 onTextEdited: search.text = text
+                                Keys.enabled: !homeSearch.inputMethodComposing
                                 Keys.onDownPressed: commandPalette.show(text)
                                 Keys.onReturnPressed: root.activateSearch(text)
                                 Keys.onEnterPressed: root.activateSearch(text)
@@ -1865,7 +2065,7 @@ ApplicationWindow {
                     }
                     TaskList {
                         visible: root.page === "home" && !root.searchQuery
-                        Layout.fillWidth: true; Layout.preferredHeight: Math.max(32, Math.min(3, backend.jobs.length) * 46)
+                        Layout.fillWidth: true; Layout.preferredHeight: Math.max(32, Math.min(280, compactContentHeight + 1))
                         controller: backend
                         compact: true
                         onToolRequested: id => root.reopenTool(id)
@@ -1925,6 +2125,30 @@ ApplicationWindow {
                         }
                     }
                 }
+                ErrorFeedback {
+                    id: workspaceError
+                    objectName: "workspaceErrorFeedback"
+                    Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 8
+                    controller: backend
+                    readonly property bool beforeRun: !!root.currentJobPreflight?.error && root.page === "tool"
+                    readonly property var row: root.workspaceTask?.task
+                    readonly property string fixField: feedback?.field || ""
+                    readonly property bool canFix: root.selected && (beforeRun || row?.toolId === root.selected?.id)
+                        && !!fixField && (fixField === "output" || (root.selected?.params || []).some(p => p.key === fixField))
+                    feedback: beforeRun ? root.currentJobPreflight : root.workspaceRunIssue
+                    batch: !beforeRun && row?.batch ? row.batch : null
+                    heading: beforeRun ? qsTr("尚未提交") : (row ? row.title + " · " + row.state : "")
+                    identity: beforeRun ? "preflight:" + root.jobPreflightFingerprint : root.workspaceJobId
+                    fixLabel: canFix ? qsTr("定位参数") : (!beforeRun && row?.feedback && !row?.batch ? qsTr("执行记录") : "")
+                    onFixRequested: if (canFix) root.showIssueParameter(fixField)
+                        else if (row) taskHistory.showTask(row.taskId, row.title)
+                    retryFailed: !beforeRun && !!row?.canRetryFailed
+                    retryStarted: !beforeRun && !!row?.batchRetriedAs
+                    onRetryRequested: {
+                        const error = backend.retryTask(row.taskId)
+                        if (error) root.workflowNotice = error
+                    }
+                }
                 Loader {
                     id: workspaceCanvasLoader
                     Layout.fillWidth: true; Layout.fillHeight: true
@@ -1936,6 +2160,11 @@ ApplicationWindow {
                         inputProfile: root.workspaceSelection
                         intakeBatchActive: !!root.intakeBatch
                         onIntakeBatchRequested: root.beginInputBatchReview()
+                        onManualBatchRequested: {
+                            if (!manualBatchAvailable || inputBatchReview.visible) return
+                            manualPickerLoader.active = true
+                            manualPickerLoader.item?.offer(inputIndex)
+                        }
                         inputContext: root.intakeEpoch
                         onOrderRequested: paths => {
                             root.inputs = paths
@@ -1959,6 +2188,14 @@ ApplicationWindow {
                         onFolderRequested: folder.open()
                         onClipboardRequested: root.pasteClipboardInput()
                         onImported: urls => root.addUrls(urls)
+                        canUndoFolderContents: folderContentsLoader.item?.canUndo ?? false
+                        onUndoFolderContentsRequested: folderContentsLoader.item?.undoSelection()
+                        onFolderContentsRequested: index => {
+                            if (root.fileWorkspaceVisible && root.workspaceSelection.displayRows[index]?.kind === "folder") {
+                                folderContentsLoader.active = true
+                                folderContentsLoader.item?.show(index)
+                            }
+                        }
                         onPreviewRequested: path => root.previewInput(path)
                         onRemoveRequested: index => root.removeInput(index)
                         onMoveRequested: (from, to) => root.moveInput(from, to)
@@ -2022,7 +2259,7 @@ ApplicationWindow {
                         GlowButton { text: "查看全部"; quiet: true; compact: true; onClicked: { root.showTasks(); root.historyScope = "automation" } }
                     }
                     TaskList {
-                        Layout.fillWidth: true; Layout.preferredHeight: Math.max(49, entries.length * 46)
+                        Layout.fillWidth: true; Layout.preferredHeight: Math.max(49, Math.min(280, compactContentHeight + 1))
                         controller: backend; compact: true; scope: "automation"
                         onToolRequested: id => root.reopenTool(id)
                         onRecordsRequested: task => taskHistory.showTask(task.taskId, task.title)
@@ -2193,7 +2430,7 @@ ApplicationWindow {
                             visible: root.basicParameters.length > 0
                             text: "基础选项"; color: Theme.secondary; font.weight: Font.DemiBold
                         }
-                        Repeater { model: root.basicParameters; delegate: ParameterEditor {} }
+                        Repeater { id: basicEditors; model: root.basicParameters; delegate: ParameterEditor {} }
                         GlowButton {
                             objectName: "advancedOptions"
                             visible: root.advancedParameters.length > 0
@@ -2201,7 +2438,7 @@ ApplicationWindow {
                             quiet: true; compact: true; centered: false; Layout.fillWidth: true
                             onClicked: root.advancedExpanded = !root.advancedExpanded
                         }
-                        Repeater { model: root.advancedExpanded ? root.advancedParameters : []; delegate: ParameterEditor {} }
+                        Repeater { id: advancedEditors; model: root.advancedExpanded ? root.advancedParameters : []; delegate: ParameterEditor {} }
                         GlowButton {
                             text: "添加到工作流"; Layout.fillWidth: true
                             enabled: root.canAddStep; quiet: true; centered: false; onClicked: root.addStep()
@@ -2229,7 +2466,7 @@ ApplicationWindow {
                             textFormat: Text.PlainText
                             color: root.muted; wrapMode: Text.Wrap; Layout.fillWidth: true
                         }
-                        GlowButton { text:"执行工作流"; Layout.fillWidth: true; enabled: root.workflowReady && output.text.trim().length > 0; onClicked: backend.submitWorkflow(root.steps,root.inputs,output.text) }
+                        GlowButton { objectName: "runLinearSteps"; text:"执行工作流"; Layout.fillWidth: true; enabled: !root.admissionPending && root.workflowReady && output.text.trim().length > 0; onClicked: root.submitLinearSteps() }
                         TextArea { id:workflowText; Layout.fillWidth:true; Layout.preferredHeight:75; placeholderText:"工作流 JSON（可复制保存）"; wrapMode:TextEdit.Wrap }
                         RowLayout { GlowButton { text:"查看 JSON"; enabled: root.steps.length > 0; onClicked:workflowText.text=JSON.stringify(root.steps,null,2) } GlowButton { text:"载入文本"; enabled: workflowText.text.trim().length > 0; onClicked:root.loadWorkflow(workflowText.text) } }
                         RowLayout { GlowButton { text:"保存文件"; enabled: root.steps.length > 0; onClicked:saveWorkflowFile.open() } GlowButton { text:"打开文件"; onClicked:openWorkflowFile.open() } }
@@ -2243,9 +2480,11 @@ ApplicationWindow {
                     TextField {
                         id: output
                         objectName: "outputDirectory"
+                        onTextChanged: ++root.outputRevision
                         text: root.preferredOutput || backend.outputDefault
                         Layout.fillWidth: true
                         Accessible.name: "输出目录"
+                        onTextEdited: root.dismissObsoleteIssue()
                     }
                     GlowButton { compact: true; glyph: "folder"; Accessible.name: "选择输出目录"; onClicked: outputFolder.open() }
                 }
@@ -2260,14 +2499,14 @@ ApplicationWindow {
                 }
                 GlowButton {
                     objectName: "jobPreflightButton"
-                    text: "提交前检查"
+                    text: root.admissionPending ? "正在检查…" : "提交前检查"
                     quiet: true; compact: true; Layout.fillWidth: true
-                    enabled: !!root.selected && root.inputCountValid && output.text.trim().length > 0
+                    enabled: !root.admissionPending && !!root.selected && root.inputCountValid && output.text.trim().length > 0
                     onClicked: root.checkSelectedJob()
                 }
                 Label {
                     objectName: "jobPreflightSummary"
-                    visible: !!root.currentJobPreflight
+                    visible: !!root.currentJobPreflight && !root.currentJobPreflight.error
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
@@ -2282,7 +2521,7 @@ ApplicationWindow {
                 }
                 Label {
                     Layout.fillWidth: true
-                    visible: !!root.workspaceTask
+                    visible: !!root.workspaceTask && !Feedback.isIssue(root.workspaceTask.task.state)
                     text: root.workspaceTask ? root.workspaceTask.task.state + " · " + root.workspaceTask.task.title : ""
                     color: Theme.muted; elide: Text.ElideRight; textFormat: Text.PlainText
                 }
@@ -2296,7 +2535,7 @@ ApplicationWindow {
                     objectName: "runSelectedTool"
                     text: root.actionLabel(root.selected)
                     primary: true; Layout.fillWidth: true
-                    enabled: root.selectedReady && root.inputCountValid && !root.incompatibleSelection &&
+                    enabled: !root.admissionPending && root.selectedReady && root.inputCountValid && !root.incompatibleSelection &&
                              (!root.inlineMarkdown || !!root.workspaceMarkdownDraft.trim()) && output.text.trim().length > 0
                     onClicked: root.submitSelected()
                 }

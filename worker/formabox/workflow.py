@@ -17,6 +17,9 @@ from . import __version__
 from .core import (Cancelled, Context, TOOLS, checked_path, digest, invoke, output_path,
                    path_is_link, regular_files, safe_name, truth)
 from .protocol import InvalidRequest, error_code
+from .task_feedback import safe_failure
+from .workflow_issues import NodeIssues
+from .independent_batch import row_name
 from .flow_preview import matches, normalize_conditions
 
 
@@ -129,6 +132,17 @@ def normalize_workflow(graph):
 
 def encode(data):
     return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+
+
+def normalize_idle_nodes(raw, graph):
+    # Fail-closed guards, not optional work to omit. The worker still computes
+    # real routing and must fail the node if any guarded input turns up.
+    tools = {node['id'] for node in graph[0] if node['kind'] == 'tool'}
+    if (not isinstance(raw, list) or len(raw) > MAX_NODES
+            or any(not isinstance(name, str) or name not in tools for name in raw)
+            or len(set(raw)) != len(raw)):
+        raise InvalidRequest('预演的空分支记录无效，请重新预演')
+    return frozenset(raw)
 
 
 def normalize_approval(approval, graph, task_id):
@@ -382,7 +396,7 @@ def resource_group(node):
     return 'files'
 
 
-def run_workflow(graph, inputs, output, cancel, progress, run_id, approval=None):
+def run_workflow(graph, inputs, output, cancel, progress, run_id, approval=None, idle_nodes=frozenset()):
     ordered, leaves = graph
     root = output / f'.omnora-flow-{run_id}'
     final = output / f'Omnora-{run_id}'
@@ -399,6 +413,8 @@ def run_workflow(graph, inputs, output, cancel, progress, run_id, approval=None)
         raise InvalidRequest('工作流没有可读的输入文件')
     plan = dict(version=FLOW_VERSION, nodes=ordered,
                 inputs=[dict(path=output_path(path), **stamp) for path, stamp in fingerprints.items()])
+    if idle_nodes:  # Absent on ordinary graphs and older recoverable jobs.
+        plan['reviewed_idle_nodes'] = sorted(idle_nodes)
     parameters = {node['id']: {field['key']: node['params'].get(field['key'], field['default'])
                               for field in TOOLS[node['tool']][0]['params']}
                   for node in ordered if node['kind'] == 'tool'}
@@ -434,7 +450,7 @@ def run_workflow(graph, inputs, output, cancel, progress, run_id, approval=None)
             finally:
                 if staging.exists():
                     shutil.rmtree(staging, ignore_errors=True)
-        return run_nodes(context, root, final, ordered, leaves, fingerprints, run_id, approval)
+        return run_nodes(context, root, final, ordered, leaves, fingerprints, run_id, approval, idle_nodes)
 
 
 def confirm_outputs(ctx, root, node, sources, decision, row):
@@ -461,7 +477,7 @@ def confirm_outputs(ctx, root, node, sources, decision, row):
                    review_prompt=node['prompt'], files=relative[:32])
 
 
-def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=None):
+def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=None, idle_nodes=frozenset()):
     produced = {'input': list(known)}
     failures, details = {}, {}
     updates = Lock()
@@ -476,6 +492,7 @@ def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=Non
     def run_node(index, node, sources):
         row = dict(report[index], state='running', total=len(sources), completed=0, reused=0, errors=[], files=[])
         paths, outputs = list(sources), {}
+        issues = NodeIssues(root, node['id'], row, write_json)
         started = time.monotonic()
 
         def snapshot():
@@ -485,6 +502,8 @@ def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=Non
 
         snapshot()
         try:
+            if paths and node['id'] in idle_nodes:
+                raise InvalidRequest('本次预演未启用此分支，但执行时出现了输入；未运行此工具，请重新预演')
             if node['kind'] == 'approval':
                 if paths:
                     confirm_outputs(context, root, node, sources, approval, row)
@@ -519,8 +538,13 @@ def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=Non
                     except Cancelled:
                         raise
                     except Exception as error:
-                        if len(row['errors']) < 20:
-                            row['errors'].append(f'第 {unit} 项（{group[0].name}，{error_code(error)}）：{error}'[:280])
+                        issue = safe_failure(error, {'params': node.get('params', {}), 'inputs': list(map(str, group))})
+                        # Only the local per-node view contains basenames. Shared
+                        # diagnostics use the reason/ordinal, never an absolute path or filename.
+                        summary = f"第 {unit} 项（{issue['code']}）：{issue['reason']}"
+                        row.setdefault('first_error', summary[:320])
+                        filename = row_name(group[0].name) if len(group) == 1 else ''
+                        if issues.append((f'{filename} · ' if filename else '') + summary):
                             snapshot()
                         continue
                     row['completed'] += 1
@@ -539,9 +563,13 @@ def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=Non
             row['state'] = 'cancelled'
             raise
         except Exception as error:
-            row.update(state='failed', errors=[str(error)[:280]])
+            row['state'] = 'failed'
+            reason = safe_failure(error, node)['reason']
+            row.setdefault('first_error', reason[:320])
+            issues.append(reason)
             return [], {}
         finally:
+            issues.flush()
             row['elapsed_ms'] = round(1000 * (time.monotonic() - started))
             snapshot()
             with updates:
@@ -595,7 +623,7 @@ def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=Non
                 paths, outputs = future.result()
                 finished.add(name)
                 if report[index]['state'] == 'failed':
-                    failures[name] = report[index]['errors'][0]
+                    failures[name] = report[index].get('first_error') or report[index]['errors'][0]
                 elif report[index]['state'] == 'approval_required':
                     needs_approval.add(name)
                 produced[name] = paths
@@ -603,8 +631,11 @@ def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=Non
                               for path, record in outputs.items()})
                 details.update(outputs)
     if failures:
-        message = '\n'.join(f'{name} · {reason}' for name, reason in failures.items())
-        raise WorkflowFailed(f'工作流 {run_id} 尚有未完成节点，已保留成功步骤。\n{message}'[:8000])
+        failed_nodes = [r for r in report if r['state'] == 'failed']
+        good_units = sum(r.get('completed', 0) for r, node in zip(report, ordered) if node['kind'] == 'tool')
+        retained = '已保留成功步骤' if good_units else '没有成功的工具产物'
+        message = '\n'.join(f"{r['id']} · {failures[r['id']]}" for r in failed_nodes)
+        raise WorkflowFailed(f'工作流有 {len(failed_nodes)} 个节点失败，{retained}；未发布最终结果。\n{message}'[:8000])
     if needs_approval:
         raise ApprovalRequired('请检查待确认节点的产物，再批准继续')
     final_paths = dict.fromkeys(path for step in leaves for path in produced[step])

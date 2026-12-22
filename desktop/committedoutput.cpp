@@ -1,5 +1,6 @@
 #include "committedoutput.h"
 #include "outputpath.h"
+#include "batchfeedback.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -11,14 +12,16 @@
 namespace CommittedOutput {
 QVariantMap Receipt::recoveredState() const
 {
-    return {{"state", QStringLiteral("完成")}, {"directory", directory}, {"outputs", files},
+    QVariantMap result{{"state", QStringLiteral("完成")}, {"directory", directory}, {"outputs", files},
             {"progress", 1.0}, {"message", QStringLiteral("已恢复 %1 项已提交的输出").arg(files.size())}};
+    if (!batch.isEmpty()) BatchFeedback::apply(result, batch);
+    return result;
 }
 
 bool Receipt::matches(const QVariantMap &result) const
 {
     const auto outputs = result.value("outputs").toList();
-    if (!*this || files.size() != outputs.size() ||
+    if (!*this || files.size() != outputs.size() || batch != result.value("batch").toMap() ||
         normalizedTaskPathKey(directory) != normalizedTaskPathKey(result.value("directory").toString()))
         return false;
     for (qsizetype index = 0; index < files.size(); ++index) {
@@ -79,12 +82,17 @@ Receipt read(const QVariantMap &task)
         seen.insert(canonical);
         files.append(taskOutputRow(file, entry.value("details").toObject().toVariantMap()));
     }
-    return {marker.absoluteFilePath(), directory.absoluteFilePath(), files};
+    QVariantMap batch;
+    if (document.contains("batch")) {
+        batch = BatchFeedback::checked(document.value("batch"), task.value("inputCount",-1).toInt());
+        if (!BatchFeedback::matchesOutputs(batch, directory.absoluteFilePath(), files)) return {};
+    }
+    return {marker.absoluteFilePath(), directory.absoluteFilePath(), files, batch};
 }
 
 void acknowledge(const QVariantMap &task)
 {
-    if (task.value("state").toString() != QStringLiteral("完成"))
+    if (!BatchFeedback::terminalWithOutputs(task.value("state").toString()))
         return;
     const auto receipt = read(task);
     if (receipt.matches(task))

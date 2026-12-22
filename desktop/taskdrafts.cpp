@@ -109,10 +109,16 @@ TaskDrafts::Entry TaskDrafts::capture(const QJsonObject &request, const QVariant
     return entry;
 }
 
-void TaskDrafts::remember(const QString &id, const QString &project, Entry entry)
+bool TaskDrafts::forget(const QString &id)
+{
+    return m_items.removeIf([&](const Stored &item) { return item.id == id; }) != 0;
+}
+
+void TaskDrafts::remember(const QString &id, const QString &project, Entry entry, bool failed)
 {
     if (id.isEmpty() || entry.tool.isEmpty()) return;
-    m_items.prepend({id, project, std::move(entry)});
+    forget(id);
+    m_items.prepend({id, project, std::move(entry), failed});
     if (m_items.size() > maxTasks) m_items.removeLast();
 }
 
@@ -148,12 +154,21 @@ QVariantMap TaskDrafts::review(const QString &id, const QString &project, const 
                 // A folded path is a collision key, not evidence of identity.
                 // Never substitute an original for ../ aliases or case variants.
                 if (row.isEmpty()) row = inspect(path);
+                else if (item.failed && row.value("path").toString() == path && row.contains("issue")) {
+                    // An original stays blocked as an original. Recovery can separately
+                    // accept the *current* regular file, with an explicit review in QML.
+                    auto replacement = inspect(path);
+                    if (!replacement.isEmpty()) {
+                        replacement.insert("revisedInput", true);
+                        row = std::move(replacement);
+                    }
+                }
                 if (row.isEmpty() || row.value("path").toString() != path)
                     row = {{"path", path}, {"issue", QStringLiteral("文件不可用或路径有歧义，请重新添加")}};
                 workspace.append(row);
             }
         }
-        return {{"taskId", id}, {"toolId", item.entry.tool}, {"params", item.entry.values},
+        return {{"taskId", id}, {"fromFailure", item.failed}, {"toolId", item.entry.tool}, {"params", item.entry.values},
                 {"originals", originals}, {"workspace", workspace}, {"workspaceValid", valid}};
     }
     return {};

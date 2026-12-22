@@ -1,6 +1,7 @@
 // Real worker + SQLite. The producer exits without unwinding its TaskStore:
 // this exercises stale session ownership as well as the receipt protocol.
 #include "committedoutput.h"
+#include "batchfeedback.h"
 #include "taskstore.h"
 #include "taskworkerlifecycle.h"
 #include "workerprocess.h"
@@ -19,12 +20,18 @@
 static const QByteArray original("source should not change");
 static const auto input = QStringLiteral("原件 file.txt");
 
-static int produce(const QDir &root, const QString &id)
+static int produce(const QDir &root, const QString &id, bool batch)
 {
     TaskStore store(root.path());
     QJsonObject request{{"tool", "file.split"}, {"output", root.path()}, {"output_commit_id", id},
                         {"inputs", QJsonArray{root.filePath(input)}}};
     QVariantMap row{{"taskId", id}, {"commitRoot", root.path()}, {"state", QStringLiteral("等待")}};
+    if (batch) {
+        request["tool"] = "data.json"; request["independent_batch"] = true;
+        request["params"] = QJsonObject{{"compact",true}};
+        request["inputs"] = QJsonArray{root.filePath("first.json"),root.filePath("missing.json"),root.filePath("last.json")};
+        row["inputCount"] = 3;
+    }
     CHECK(store.save({row, request}, true));
     row["state"] = QStringLiteral("运行中");
     CHECK(store.save({row, request}, true));
@@ -70,8 +77,8 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     const auto args = app.arguments();
-    if (args.size() == 4 && args.at(1) == "--produce")
-        return produce(QDir(args.at(2)), args.at(3));
+    if (args.size() == 4 && (args.at(1) == "--produce" || args.at(1) == "--produce-batch"))
+        return produce(QDir(args.at(2)), args.at(3), args.at(1) == "--produce-batch");
 
     QTemporaryDir temp;
     CHECK(temp.isValid());
@@ -147,5 +154,47 @@ int main(int argc, char **argv)
     QFile part(output.filePath("part-000001.bin"));
     CHECK(source.open(QIODevice::ReadOnly) && source.readAll() == original);
     CHECK(part.open(QIODevice::ReadOnly) && part.readAll() == original);
-    std::puts("Real file.split commit gap, active owner, SQLite rollback and three reopens passed.");
+    // A partial receipt must not silently become completed if the worker has
+    // renamed the transaction but the desktop dies before SQLite records it.
+    QTemporaryDir batchDir;
+    CHECK(batchDir.isValid());
+    QDir br(batchDir.path());
+    for (const auto &n : {"first.json","last.json"}) {
+        QFile f(br.filePath(n));
+        CHECK(f.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        CHECK(f.write(QByteArray(n[0]=='f' ? "{\"first\": 1}" : "{\"last\": 3}"))>0);
+    }
+    auto batchId = TaskStore::newId();
+    QProcess batchProducer; batchProducer.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    batchProducer.start(app.applicationFilePath(), {"--produce-batch",br.path(),batchId});
+    CHECK(batchProducer.waitForStarted(5000) && (batchProducer.canReadLine() || batchProducer.waitForReadyRead(40000)));
+    CHECK(batchProducer.readLine().trimmed()=="published" && batchProducer.write("x",1)==1 &&
+          batchProducer.waitForFinished(5000) && batchProducer.exitCode()==73);
+    const auto batchMarker=br.filePath("Omnora-"+batchId+"/.omnora-commit.json");
+    const auto batchConnection=TaskStore::newId();
+    {
+        auto db=QSqlDatabase::addDatabase("QSQLITE", batchConnection);
+        db.setDatabaseName(br.filePath("tasks.sqlite"));
+        CHECK(db.open() && checkDatabase(db,false));
+        QSqlQuery update(db);
+        CHECK(update.exec("CREATE TRIGGER fail_batch BEFORE INSERT ON task_artifacts WHEN NEW.position=1 "
+                          "BEGIN SELECT RAISE(ABORT,'fixture-batch-artifact-abort'); END"));
+        TaskStore blocked(br.path());
+        CHECK(blocked.available() && blocked.load().isEmpty() && blocked.error().contains("fixture-batch-artifact-abort"));
+        CHECK(checkDatabase(db,false) && QFileInfo::exists(batchMarker));
+        CHECK(update.exec("DROP TRIGGER fail_batch"));
+    }
+    QSqlDatabase::removeDatabase(batchConnection);
+    for (int opened=0; opened<2; ++opened) {
+        TaskStore recovered(br.path());
+        const auto all=recovered.load();
+        CHECK(all.size()==1 && all[0].view.value("state")==QStringLiteral("部分成功"));
+        CHECK(all[0].view.value("outputs").toList().size()==2 && all[0].view.value("errorCode")=="batch_partial");
+        const auto retry=BatchFeedback::retry(all[0].request,all[0].view);
+        CHECK(retry.value("inputs").toArray()==QJsonArray{br.filePath("missing.json")} &&
+              retry.value("params").toObject().value("compact").toBool());
+        CHECK(recovered.events(batchId).size()==3 && recovered.events(batchId).first().toMap().value("state")==QStringLiteral("部分成功"));
+        CHECK(!QFileInfo::exists(batchMarker));
+    }
+    std::puts("Real split + partial JSON batch commit gap, active owner, SQLite rollback and reopens passed.");
 }

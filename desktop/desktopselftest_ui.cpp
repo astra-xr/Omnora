@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QIcon>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJSValue>
@@ -42,6 +43,7 @@
 #include "workerprotocol.h"
 #include "desktopselftest.h"
 #include "desktopselftest_helpers.h"
+#include "selftestclipboard.h"
 #ifdef Q_OS_WIN
 #include "powerresumefilter_win.h"
 #include "windowframe_win.h"
@@ -70,15 +72,12 @@ static QFileInfo lastOutput(const Controller &controller, const QString &name)
 bool runTask(Controller &controller, const std::function<bool()> &start, int timeout)
 {
     const auto count = controller.jobs().size();
-    QEventLoop wait;
-    QObject::connect(&controller, &Controller::jobsChanged, &wait, [&] {
-        if (!controller.busy()) wait.quit();
-    });
-    QTimer::singleShot(timeout, &wait, &QEventLoop::quit);
     if (!start())
         return false;
-    if (controller.busy())
-        wait.exec();
+    // Read-only admission precedes job insertion. Do not mistake its first
+    // idle event-loop turn for the end of the real user operation.
+    if (!waitForVerification([&] { return controller.jobs().size() > count && !controller.busy(); }, timeout))
+        return false;
     return !controller.busy() && controller.jobs().size() == count + 1 &&
            controller.jobs().constLast().toMap().value("state") == QStringLiteral("完成");
 }
@@ -175,12 +174,16 @@ static bool verifyFileTools(QQmlApplicationEngine &engine, QObject *root, Contro
         return false;
     }
 
+    const QVariantList originalQueue{source};
+    window.setProperty("inputs", engine.toScriptValue(originalQueue));
     auto results = engine.newQObject(root->findChild<QObject *>("taskResults"));
-    if (!invokeQml(results, "showJob", {QJSValue(int(jobIndex)), QJSValue(job.value("directory").toString())}) ||
-        !invokeQml(results, "choose", {QJSValue(path), QJSValue(true)}) ||
-        !invokeQml(results, "useSelected") ||
+    auto *replace = root->findChild<QObject *>("replaceWithResultInputs");
+    if (!replace || !invokeQml(results, "showJob", {QJSValue(int(jobIndex)), QJSValue(job.value("directory").toString())}) ||
+        !invokeQml(results, "choose", {QJSValue(path), QJSValue(true)}) || !invokeQml(results, "useSelected") ||
+        window.property("inputs").toVariant().toList() != originalQueue || !replace->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(replace, "clicked") || window.property("page").toString() != "catalog" ||
         window.property("inputs").toVariant().toList() != QVariantList{path}) {
-        qWarning("Task results could not be reused as input.");
+        qWarning("Explicit reuse of the verified task result failed or changed inputs before confirmation.");
         return false;
     }
 
@@ -381,15 +384,8 @@ static bool verifyWorkbench(QQmlApplicationEngine &engine, QObject *root, Contro
         controller.savePreset("password", "pdf.encrypt", {{"password", "dummy"}}, {pdfPath}).isEmpty() ||
         !controller.removePreset(presetName).isEmpty() || !QSettings().value("tools/presets").toList().isEmpty())
         return false;
-    QEventLoop presetWait;
-    QObject::connect(&controller, &Controller::jobsChanged, &presetWait, [&] {
-        if (!controller.busy()) presetWait.quit();
-    });
-    QTimer::singleShot(7000, &presetWait, &QEventLoop::quit);
-    if (!invokeQml(window, "runPreset", {photo}))
+    if (!runTask(controller, [&] { return invokeQml(window, "runPreset", {photo}); }, 12000))
         return false;
-    if (controller.busy())
-        presetWait.exec();
     const auto outputs = QDir(controller.jobs().constLast().toMap().value("directory").toString())
                              .entryInfoList({"*.jpg"}, QDir::Files);
     return outputs.size() == 1 && outputs.first().size() > 0 && outputs.first().size() <= 100000 &&
@@ -580,7 +576,32 @@ static bool verifyCommandPalette(QQmlApplicationEngine &engine, QObject *root)
         QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
         QCoreApplication::sendEvent(window, &press);
     };
-    if (!invokeQml(panel, "show", {QJSValue("pdf.ocr")}))
+    const auto rootObject = engine.newQObject(root);
+    // These are Qt preedit events, not a claim about a particular OS input
+    // method. Candidate navigation must not open another tool behind it.
+    const auto preedit = [](QQuickItem *edit, const QString &text) {
+        QInputMethodEvent event(text, {});
+        QCoreApplication::sendEvent(edit, &event);
+        return edit->property("inputMethodComposing").toBool() == !text.isEmpty();
+    };
+    for (const auto &[section, field] : {qMakePair(QStringLiteral("常用"), "homeToolSearch"),
+                                         qMakePair(QStringLiteral("全部工具"), "toolSearch")}) {
+        auto *edit = root->findChild<QQuickItem *>(field);
+        if (!invokeQml(rootObject, "showCategory", {section}) || !edit || !edit->isVisible())
+            return false;
+        edit->forceActiveFocus();
+        for (const auto key : {Qt::Key_Down, Qt::Key_Return}) {
+            if (!preedit(edit, QStringLiteral("wen"))) return false;
+            sendKey(key);
+            if (palette->property("visible").toBool() || !preedit(edit, {})) return false;
+        }
+        // The same key, outside composition, is still a real entry point.
+        sendKey(Qt::Key_Down);
+        if (!waitForVerification([&] { return palette->property("opened").toBool(); }, 1800) ||
+            !invokeQml(panel, "close") || !waitForVerification([&] { return !palette->property("visible").toBool(); }, 1800))
+            return false;
+    }
+    if (!invokeQml(panel, "show", {QJSValue("")}))
         return false;
     QEventLoop opening;
     QObject::connect(palette, SIGNAL(opened()), &opening, SLOT(quit()));
@@ -588,13 +609,25 @@ static bool verifyCommandPalette(QQmlApplicationEngine &engine, QObject *root)
     if (!palette->property("opened").toBool())
         opening.exec();
     auto *results = palette->findChild<QObject *>("commandResults");
-    if (!palette->property("opened").toBool() || !results || results->property("count").toInt() != 2)
+    if (!palette->property("opened").toBool() || !results || results->property("count").toInt() < 2)
+        return false;
+    auto *input = palette->findChild<QQuickItem *>("commandInput");
+    if (!input || !input->hasActiveFocus()) return false;
+    for (const auto key : {Qt::Key_Down, Qt::Key_Return}) {
+        if (!preedit(input, QStringLiteral("pin"))) return false;
+        sendKey(key);
+        if (results->property("currentIndex").toInt() != 0 || !palette->property("visible").toBool() ||
+            !preedit(input, {})) return false;
+    }
+    QInputMethodEvent commit;
+    commit.setCommitString(QStringLiteral("pdf.ocr"));
+    QCoreApplication::sendEvent(input, &commit);
+    if (input->property("text").toString() != "pdf.ocr" || results->property("count").toInt() != 2)
         return false;
     sendKey(Qt::Key_Down);
     if (results->property("currentIndex").toInt() != 1)
         return false;
     sendKey(Qt::Key_Return);
-    const auto rootObject = engine.newQObject(root);
     return rootObject.property("selected").property("id").toString() == "pdf.ocr_layout" &&
            rootObject.property("inspectorVisible").toBool();
 }
@@ -1071,7 +1104,6 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     auto *readText = readerDialog->findChild<QObject *>("pdfReadPageText");
     auto *copyQuote = readerDialog->findChild<QObject *>("pdfCopyPageQuote");
     auto *textView = readerDialog->findChild<QObject *>("pdfPageTextView");
-    auto *clipboard = QGuiApplication::clipboard();
     qInfo() << "PDF clipboard check: Qt platform" << QGuiApplication::platformName();
 #ifdef Q_OS_WIN
     // A hidden Qt window is not necessarily a non-interactive window station.
@@ -1089,41 +1121,48 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
             << "desktop-receiving-input" << (!desktopKnown ? "unknown" : inputDesktop ? "yes" : "no");
 #endif
     const auto copyAndCheck = [&](QObject *button, const char *stage, const auto &matches) {
-        if (!clipboard || !button || !button->property("enabled").toBool()) {
-            qWarning() << "PDF clipboard unavailable or action disabled:" << stage;
+        if (!button || !button->property("enabled").toBool()) {
+            qWarning() << "PDF clipboard action unavailable:" << stage;
             return false;
         }
-        reader.setProperty("message", QString{});
-        if (!QMetaObject::invokeMethod(button, "clicked") ||
-            !reader.property("message").toString().startsWith(QStringLiteral("已复制"))) {
-            qWarning() << "PDF clipboard action/write not confirmed:" << stage;
-            return false;
-        }
-        // Verify the real clipboard, not the Qt status message or a cached copy.
-        // One snapshot per click; don't log the contents, even on mismatch.
-        const auto actual = clipboard->text(QClipboard::Clipboard);
-        if (!matches(actual)) {
-            qWarning() << (actual.isEmpty() ? "PDF clipboard unreadable or empty:"
-                                            : "PDF clipboard content mismatch:") << stage;
-            return false;
-        }
-#ifdef Q_OS_WIN
-        // These two simulated user clicks otherwise run back to back in one
-        // call stack. Let Windows clipboard listeners finish after the first
-        // read. Never retry a failed write or skip the exact readback.
-        if (QLatin1StringView(stage) == QLatin1StringView("full-page")) {
-            QElapsedTimer betweenClicks;
-            betweenClicks.start();
-            if (!waitUntil([&] {
-                    return betweenClicks.elapsed() >= 300 && !reader.property("busy").toBool()
-                           && button->property("enabled").toBool();
-                })) {
-                qWarning() << "PDF excerpt action did not become ready after full-page copy";
+        return ExcerptClipboard::verify(stage, [&] {
+            auto *clipboard = QGuiApplication::clipboard();
+            if (!clipboard) {
+                qWarning() << "PDF clipboard unavailable or action disabled:" << stage;
                 return false;
             }
-        }
+            reader.setProperty("message", QString{});
+            if (!QMetaObject::invokeMethod(button, "clicked") ||
+                !reader.property("message").toString().startsWith(QStringLiteral("已复制"))) {
+                qWarning() << "PDF clipboard action/write not confirmed:" << stage;
+                return false;
+            }
+            // Verify the real clipboard, not the Qt status message or a cached copy.
+            // One snapshot per click; don't log the contents, even on mismatch.
+            const auto actual = clipboard->text(QClipboard::Clipboard);
+            if (!matches(actual)) {
+                qWarning() << (actual.isEmpty() ? "PDF clipboard unreadable or empty:"
+                                                : "PDF clipboard content mismatch:") << stage;
+                return false;
+            }
+#ifdef Q_OS_WIN
+            // These two simulated user clicks otherwise run back to back in one
+            // call stack. Let Windows clipboard listeners finish after the first
+            // read. Never retry a failed write or skip the exact readback.
+            if (QLatin1StringView(stage) == QLatin1StringView("full-page")) {
+                QElapsedTimer betweenClicks;
+                betweenClicks.start();
+                if (!waitUntil([&] {
+                        return betweenClicks.elapsed() >= 300 && !reader.property("busy").toBool()
+                               && button->property("enabled").toBool();
+                    })) {
+                    qWarning() << "PDF excerpt action did not become ready after full-page copy";
+                    return false;
+                }
+            }
 #endif
-        return true;
+            return true;
+        });
     };
     const auto textAt = [&](int page) {
         return waitUntil([&] {
@@ -1152,7 +1191,7 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         qWarning("PDF excerpt failed real page-text, citation, selection, blank-page or source checks.");
         return false;
     }
-    qInfo("PDF excerpt passed: page-verified text, full/selected clipboard citations, no local directory, blank page and source preservation.");
+    qInfo("PDF excerpt passed: page-verified text, blank page and source preservation; clipboard checks reported separately.");
     auto *offerOcr = readerDialog->findChild<QObject *>("pdfOfferOcr");
     if (!offerOcr || !offerOcr->property("visible").toBool()) {
         qWarning("PDF textless page did not offer the existing OCR engine.");
@@ -1261,7 +1300,6 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
         qWarning("PDF search context copy omitted the real excerpt or exposed source identity.");
         return false;
     }
-    qInfo("PDF search hit context passed: native excerpt and page copied, source name/path omitted.");
 
 
     QString error;
@@ -1548,7 +1586,7 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
                    << reader.property("message").toString();
         return false;
     }
-    qInfo("PDF matched pages passed: scoped clipboard=6-8, no output before confirmation, actual PDF saved, stale results disabled.");
+    qInfo("PDF matched pages passed: no output before confirmation, actual PDF saved, stale results disabled; clipboard check reported separately.");
 
     const bool passed = triesPreflight("annotations_added", countAll) &&
         !lastOutput(controller, "annotated.pdf").isFile() &&
@@ -2565,7 +2603,13 @@ static bool verifyWorkerFailure(Controller &controller)
         return false;
     if (job.value("state") != QStringLiteral("失败") || job.value("errorCode") != "file_not_found" ||
         !job.value("canRetry").toBool() || QFileInfo(fixture.filePath("out")).exists() ||
-        !job.value("message").toString().contains(privateName) || safeReport.contains(privateName) ||
+        // R13 preserves the concrete cause, not the previous raw private input path.
+        !(job.value("message").toString().contains(QStringLiteral("找不到")) ||
+          job.value("message").toString().contains(QStringLiteral("不存在"))) ||
+        job.value("message").toString().contains(privateName) ||
+        job.value("feedback").toMap().value("reason") != job.value("message") ||
+        !job.value("feedback").toMap().value("copyText").toString().contains("file_not_found") ||
+        safeReport.contains(privateName) ||
         safeReport.contains(fixture.path()) || report.value("application_version").toString() != QCoreApplication::applicationVersion() ||
         !report.value("catalogue_engine_availability_at_export").toObject().contains("ffmpeg") ||
         task.value("error_code") != "file_not_found" || task.value("phase") != "failed" || events.size() != 3 ||
@@ -3417,6 +3461,52 @@ static bool verifyPageAndTableOutputs(QQmlApplicationEngine &engine, QObject *ro
     return true;
 }
 
+static bool verifyHeaderWorkspaceMenu(QQmlApplicationEngine &engine, QObject *root)
+{
+    auto *button = root->findChild<QQuickItem *>("workspaceMenuButton");
+    auto *popup = root->findChild<QObject *>("workspaceMenu");
+    auto *viewer = root->findChild<QObject *>("documentViewer");
+    if (!button || !popup || !viewer)
+        return false;
+    const auto click = [](QQuickItem *item) {
+        auto *win = item ? item->window() : nullptr;
+        if (!win || !item->isVisible() || !item->isEnabled() || item->width() < 1 || item->height() < 1)
+            return false;
+        const auto pos = item->mapToScene(item->boundingRect().center());
+        if (!QRectF(0, 0, win->width(), win->height()).contains(pos))
+            return false;
+        for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent event(type, pos, win->mapToGlobal(pos), Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(win, &event);
+        }
+        return true;
+    };
+    if (!click(button) || !waitForVerification([&] { return popup->property("opened").toBool(); }))
+        return false;
+    const auto commands = engine.newQObject(root).property("workspaceCommands");
+    auto menu = engine.newQObject(popup);
+    const int count = menu.property("count").toInt();
+    if (count != commands.property("length").toInt() || count <= 0)
+        return false;
+    QQuickItem *viewerRow = nullptr;
+    for (int i = 0; i < count; ++i) {
+        const auto spec = commands.property(i);
+        auto *row = qobject_cast<QQuickItem *>(menu.property("itemAt").callWithInstance(menu, {i}).toQObject());
+        if (!row || row->property("text").toString() != spec.property("label").toString() ||
+            !row->isVisible() || !row->isEnabled() || row->width() < row->implicitWidth() - 1 || row->width() < 1)
+            return false;
+        if (spec.property("id").toString() == "viewer")
+            viewerRow = row;
+    }
+    if (!click(viewerRow) || !waitForVerification([&] {
+            return viewer->property("opened").toBool() && !popup->property("visible").toBool();
+        }))
+        return false;
+    return invokeQml(engine.newQObject(viewer), "close") &&
+           waitForVerification([&] { return !viewer->property("visible").toBool(); });
+}
+
 bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
     auto *view = qobject_cast<QQuickWindow *>(root);
@@ -3446,6 +3536,8 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
     QDir().mkpath(captureFolder.isEmpty() ? files.path() : captureFolder);
     write("motionMode", "reduce");
     write("themeMode", "light");
+    if (!verifyHeaderWorkspaceMenu(engine, root))
+        return reportFailure("open visible header workspace menu and select the document viewer by mouse");
     if (!verifyDocumentViewer(engine, root, controller, capture))
         return reportFailure("document viewer");
     if (!verifyInputAssistance(engine, root, controller, capture))
@@ -3581,8 +3673,10 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
     output->setProperty("text", first); // Existing file, not an output directory.
     if (!preflight || !preflightSummary || !preflight->property("enabled").toBool() ||
         !QMetaObject::invokeMethod(preflight, "clicked") ||
-        window.property("currentJobPreflight").property("error").toVariant().toString().isEmpty() ||
-        !QMetaObject::invokeMethod(run, "clicked") || controller.jobs().size() != beforePreflight)
+        !waitForVerification([&] { return !window.property("currentJobPreflight").property("error").toVariant().toString().isEmpty(); }) ||
+        !QMetaObject::invokeMethod(run, "clicked") ||
+        !waitForVerification([&] { return window.property("admissionPending").isNull(); }) ||
+        controller.jobs().size() != beforePreflight)
         return reportFailure("job preflight rejects a file as destination without creating a job");
     const auto expectedPreflightError = window.property("currentJobPreflight").property("error").toString();
     const QVariantMap preset{{"name", "preflight fixture"}, {"tool", "image.convert"},
@@ -3591,7 +3685,7 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
     if (!presetManager || !invokeQml(window, "openPresets") ||
         !invokeQml(window, "runPreset", {engine.toScriptValue(preset)}) ||
         controller.jobs().size() != beforePreflight ||
-        presetManager->property("notice").toString() != expectedPreflightError ||
+        !waitForVerification([&] { return presetManager->property("notice").toString() == expectedPreflightError; }) ||
         !presetManager->property("visible").toBool() ||
         !invokeQml(engine.newQObject(presetManager), "close"))
         return reportFailure("presets use the same preflight and keep an invalid submission in the dialog");
@@ -3600,7 +3694,7 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
     if (preflightSummary->property("visible").toBool() ||
         !QMetaObject::invokeMethod(preflight, "clicked") ||
         !window.property("currentJobPreflight").property("error").toVariant().toString().isEmpty() ||
-        !window.property("currentJobPreflight").property("estimateKnown").toBool() ||
+        !waitForVerification([&] { return window.property("currentJobPreflight").property("estimateKnown").toBool(); }) ||
         QFileInfo::exists(destination) || controller.jobs().size() != beforePreflight)
         return reportFailure("job preflight refresh is read-only and sums known inputs");
     if (!invokeQml(window, "setParam", {QJSValue("format"), QJSValue("jpg")}) ||
@@ -3664,11 +3758,22 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
         return reportFailure("workspace result handoff reviews a file replaced by a folder and refreshes without auto-selecting");
     qInfo("Result handoff passed: moved second JPEG and wrong type both preserve inputs; restored result rechecked.");
 
-    if (!invokeQml(results, "showJob", {QJSValue(int(resultIndex)), QJSValue(task.value("directory").toString())}) ||
+    auto handoff = engine.newQObject(root->findChild<QObject *>("resultInputReview"));
+    auto *cancelHandoff = root->findChild<QObject *>("cancelResultInputs");
+    auto *replaceHandoff = root->findChild<QObject *>("replaceWithResultInputs");
+    if (!cancelHandoff || !replaceHandoff || !handoff.isObject() ||
+        !invokeQml(results, "showJob", {QJSValue(int(resultIndex)), QJSValue(task.value("directory").toString())}) ||
         !invokeQml(results, "choose", {QJSValue(firstResult), QJSValue(true)}) ||
-        !invokeQml(results, "useSelected") || window.property("page").toString() != "home" ||
-        window.property("inputs").property("length").toInt() != 1)
-        return reportFailure("reuse verified output as input");
+        !invokeQml(results, "useSelected") || !handoff.property("visible").toBool() ||
+        window.property("inputs").toVariant().toList() != beforeReuse ||
+        !QMetaObject::invokeMethod(cancelHandoff, "clicked") ||
+        !waitForVerification([&] { return !handoff.property("visible").toBool(); }) ||
+        !results.property("visible").toBool() || window.property("inputs").toVariant().toList() != beforeReuse ||
+        results.property("selected").toVariant().toList() != QVariantList{firstResult} ||
+        !invokeQml(results, "useSelected") || !handoff.property("actionable").toBool() ||
+        !QMetaObject::invokeMethod(replaceHandoff, "clicked") || window.property("page").toString() != "catalog" ||
+        window.property("inputs").toVariant().toList() != QVariantList{firstResult})
+        return reportFailure("review/cancel/preserve selection, then explicitly replace input in the file workspace");
 
     if (!go("showCategory", QStringLiteral("图片")) || !capture("06-catalogue-grid"))
         return reportFailure("show image category");
@@ -3896,6 +4001,8 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
 
 
     if (!verifyTaskDrafts(engine, root, controller, capture)) return reportFailure("task drafts");
+    if (!verifyRenameRecheck(engine, root, controller)) return reportFailure("reviewed rename and fresh confirmation");
+    if (!verifyFolderIntake(engine, root, controller)) return reportFailure("folder content selection");
     qInfo() << "Workspace UI passed: categories, file drop, image conversion, history, favourites, workflow and settings at device scale"
             << view->devicePixelRatio();
     return true;
@@ -3971,11 +4078,10 @@ bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controller &con
 
     window.setProperty("inputs", engine.toScriptValue(
         QVariantList{QStringLiteral("one.txt"), QStringLiteral("two.txt")}));
-    const bool ready = window.property("workflowReady").toBool() &&
-                       verifyWorkbench(engine, root, controller) && verifySubtitles(engine, root, controller) &&
-                       verifyWorkerFailure(controller);
-    if (!ready)
-        return false;
+    if (!window.property("workflowReady").toBool()) { qWarning("Two-input workflow did not become eligible."); return false; }
+    if (!verifyWorkbench(engine, root, controller)) { qWarning("Workbench self-test failed."); return false; }
+    if (!verifySubtitles(engine, root, controller)) { qWarning("Subtitle pipeline self-test failed."); return false; }
+    if (!verifyWorkerFailure(controller)) { qWarning("Missing-input worker diagnostics self-test failed."); return false; }
     auto history = engine.newQObject(root->findChild<QObject *>("taskHistory"));
     const auto job = controller.jobs().constLast().toMap();
     auto diagnosticReview = engine.newQObject(root->findChild<QObject *>("taskDiagnosticReview"));

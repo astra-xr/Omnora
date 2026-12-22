@@ -195,6 +195,15 @@ function compatibility(tool, inputs) {
     return result("confirmed", "ready")
 }
 
+// Missing/unsupported *individual* inputs do not veto an explicitly independent batch.
+function directCompatibility(tool, inputs, known = null) {
+    const result = known || compatibility(tool, inputs)
+    if (!tool?.independentBatch || !inputs || inputs.length < 2 || inputs.length > 2048 ||
+            result.state !== "conflict" || !["kind", "suffix"].includes(result.reason) ||
+            !result.indices.length || result.indices.length === inputs.length) return result
+    return Object.assign({}, result, {state:"unknown", reason:"partial-input"})
+}
+
 // Linear workflows feed each step the previous step's actual outputs. Never
 // apply later steps' format/count constraints to the original selection.
 function sequenceCompatibility(tools, inputs, preset = null) {

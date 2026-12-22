@@ -269,6 +269,114 @@ Item {
             compare(view.choices, [])
             verify(!view.ready && !view.canReopen)
         }
+        function test_resumeFindAcrossDocuments_data() {
+            return [{tag:"text-tab", table:false, reopen:false}, {tag:"sheet-reopen", table:true, reopen:true}]
+        }
+        function test_resumeFindAcrossDocuments(data) {
+            const a = Fixture.path(data.table ? "/甲.xlsx" : "/甲.txt"), b = Fixture.path("/乙.txt")
+            const content = data.table ?
+                [{title:"表甲",rows:[["词"]]}, {title:"表乙",rows:[["x","词二"],["词三"]]}] :
+                [{title:"前言",text:"😺词"}, {title:"正文",text:"二词，三词。"}]
+            const kind = data.table ? "table" : "text"
+            view.show([a])
+            view.addFiles([b])
+            engine.resolve(kind, content)
+            view.query.text = "词"
+            tap("viewerNextHit")
+            tap("viewerNextHit")
+            compare(part("viewerSearchStatus").text, "2/3")
+            compare(view.part, 1)
+            view.query.forceActiveFocus()
+            if (data.reopen) tap("viewerCloseFile")
+            else keyClick(Qt.Key_Tab, Qt.ControlModifier)
+            compare(engine.opened, b)
+            engine.resolve("text", [{title:"不同文档",text:"词不相干"}])
+            compare(view.query.text, "")
+            if (data.reopen) tap("viewerReopenFile")
+            else {
+                view.query.forceActiveFocus()
+                keyClick(Qt.Key_Tab, Qt.ControlModifier | Qt.ShiftModifier)
+            }
+            compare(engine.opened, a)
+            verify(!view.ready && view.waiting)
+            engine.resolve(kind, content)
+            compare(view.part, 1)
+            compare(view.query.text, "词")
+            compare(part("viewerSearchStatus").text, "2/3")
+            if (data.table) tryCompare(view.reader, "coordinate", "B1")
+            else tryCompare(part("viewerText"), "selectionStart", 1)
+            tap("viewerNextHit")
+            compare(part("viewerSearchStatus").text, "3/3")
+            if (data.table) compare(view.reader.coordinate, "A2")
+            else compare(part("viewerText").selectionStart, 4)
+            tap("viewerPreviousHit")
+            compare(part("viewerSearchStatus").text, "2/3")
+        }
+        function test_resumeFindChangedPreview() {
+            const a = Fixture.path("/单词.txt"), b = Fixture.path("/乙.txt")
+            view.show([a])
+            view.addFiles([b])
+            engine.resolve("text", [{title:"笔记",text:"词、词、词"}])
+            view.query.text = "词"
+            tap("viewerNextHit")
+            tap("viewerNextHit")
+            view.stepFile(1)
+            engine.resolve("text", [{title:"笔记",text:"乙"}])
+            view.stepFile(1)
+            engine.resolve("text", [{title:"笔记",text:"词、词、新"}])
+            verify(view.viewNotice.includes("变化"))
+            compare(view.query.text, "")
+            compare(part("viewerSearchStatus").text, "")
+            compare(part("viewerText").selectedText, "")
+        }
+        function test_resumeStreamFind_data() {
+            return [{tag:"span", moved:false}, {tag:"mismatched-byte", moved:true}]
+        }
+        function test_resumeStreamFind(data) {
+            const a = Fixture.path("/流.log"), b = Fixture.path("/乙.txt")
+            // Each CRLF normalises to one UTF-16 unit. The UTF-8 byte
+            // position and the text selection index are deliberately different.
+            const prefix = "a\r\n".repeat(21844) + "x"
+            const start = 21844 * 2 + 1, hitByte = 65533, needle = "NEEDLE"
+            const page = {hit:start, hitOffset:hitByte, end:65539}
+            view.show([a])
+            view.addFiles([b])
+            engine.page(prefix + "NEE", {})
+            view.query.text = needle
+            tap("viewerNextHit")
+            engine.page(prefix + needle, page)
+            compare(part("viewerText").selectedText, needle)
+            view.stepFile(1)
+            engine.resolve("text", [{title:"乙",text:"第二份"}])
+            view.stepFile(1)
+            compare(engine.opened, a)
+            if (!data.moved) {
+                compare(engine.args.revision, "stable")
+                compare(engine.args.query, needle)
+                compare(engine.args.direction, 1)
+                compare(engine.args.offset, hitByte)
+            }
+            // Same displayed text can contain duplicate matches. Never resume
+            // at a different byte position based solely on a matching preview.
+            engine.page(prefix + needle, Object.assign({}, page, {hitOffset:hitByte + (data.moved ? 1 : 0)}))
+            if (data.moved) {
+                verify(view.waiting)
+                compare(engine.args, {})
+                engine.page(prefix + "NEE", {})
+                verify(view.viewNotice.includes("旧位置"))
+                compare(view.query.text, "")
+                compare(part("viewerText").selectedText, "")
+                return
+            }
+            verify(!view.waiting)
+            compare(view.streamByteMatch, hitByte)
+            compare(view.streamMatch, start)
+            compare(part("viewerSearchStatus").text, "已定位")
+            tryCompare(part("viewerText"), "selectedText", needle)
+            tap("viewerNextHit")
+            compare(engine.args.offset, hitByte + 1)
+            compare(engine.args.query, needle)
+        }
         function test_sessionCancelAndStreamRevision() {
             view.show([Fixture.path("/log.txt")])
             engine.page("第一段", {})

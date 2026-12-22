@@ -4,6 +4,34 @@
 
 本文是逐轮追加的测试证据档案；历史候选段落中的未验收、跳过、失败和工具数量仅代表记录当时的情况。保留原有命令及结果，不将历史测试自动视为当前通过。
 
+## 3.1.1 · 发布副本复验 · 2026-12-22
+
+从 `f941e66` 合入已验收源码，保留双语文档和工具目录。`python scripts/build_tool_docs.py --check` 通过。执行 `python -X utf8 -m pytest -q -ra -p no:cacheprovider tests/test_product_version.py tests/test_r13_feedback.py tests/test_rename_review.py tests/test_tool_preflight.py tests/test_independent_batch.py tests/test_update_check.py`，沙箱中 327 通过，2 项因临时目录过长无法创建样本，2 项因缺 FFmpeg 跳过。Windows 短临时路径并指定现有 FFmpeg 后 331 通过、0 失败、0 跳过。
+
+## 3.1.1 · Windows x64 本地验收 · 2026-12-21
+
+基线为 3.1.0 正式提交 `850390b51cb293ccd7df488459dc4e69f8d89d72` 和项目现有本地差异。错误反馈 R13 ZIP 的 SHA-256 为 `bed446b4f3d3e51d992a1d9784f77ea991f3642b814bd56d4a039c2c55ab41b5`。初次导入因行尾混合中止。只在临时副本把 `desktop/flowschedule.cpp` 第 509 行的 CRLF 改为 LF，与正式版原始字节一致。原版 `apply_local.py` 预检通过，`--apply` 一次合入并校验全部 148 个路径。随后调整本地版本、Windows 测试及文档。
+
+| 本机运行 | 实测结果 |
+| --- | --- |
+| MSVC 2022、Qt 6.8.3，`cmake --build .dev/ef311-r13/build --parallel 6` | Release 构建、独立目录部署及桌面启动通过。应用、启动器、CLI、原生安装器及 worker 均为 3.1.1 |
+| `ctest --test-dir .dev/ef311-r13/build -C Release --output-on-failure` | 初跑 25 通过、2 失败。精简 PATH 缺少 Python，指定 `FORMABOX_PYTHON` 后 27/27 |
+| `node --test tests/*.mjs` | 59 通过、0 跳过 |
+| `scripts/build-windows.ps1 -TestOnly`，用 `PYTEST_ADDOPTS` 选择预检、版本、PDF、批次和重命名 | 离线包缺少 setuptools，改用已有依赖。首次专项 349 通过、3 失败。为临时虚拟环境配置子进程所需依赖，并修正下述路径比较后 352 通过，1757 未选中 |
+| Python 3.11，`python -m pytest -q -ra tests` | 初跑 2086 通过、2 失败、21 跳过。Windows 扩展路径前缀使重命名测试未触发预定的写入。测试用 `display_path` 比较同一文件，保留原有异常及无产物断言。全量重跑 2088 通过、0 失败、21 跳过，涉及链接权限、FIFO 和平台文件名差异 |
+| `OmnoraVisualLabTests.exe`，100% 和 150% | 初次离屏分别 2、3 项失败。指定应用使用的 Fusion 样式、Windows 字体及 Qt 插件路径后，两档分别 395 通过、0 失败、0 跳过。另跑 `visual_wallpaper_restarts` 通过 |
+| `Omnora.exe` 自检 | 离屏下 `--verify-install`、`--verify-help`、`--verify-ui`、`--verify-review-workflow`、`--verify-queue`、`--verify-recovery` 均通过。离屏缺少原生边框，`--verify-runtime` 退出 3。切回 Windows D3D11 后该项及 `--verify-visual-ui` 均通过 |
+| `python tests/audit_error_feedback.py` | 184 项工具均拒绝未知参数，47 项声明可按文件独立处理。该审计不等同于逐工具界面实测 |
+
+**工作台专项**。隔离的验收程序复用本次构建的生产 QML、控制器及真实 worker，仅另编译自动操作入口。首次启动未找到离屏插件，显式指定 SDK 插件路径后通过。在 Windows Qt 离屏模式检查 1180×790 浅色 100% 和 684×510 深色带壁纸 150%。大窗“关于万象”可见“万象 · Omnora 3.1.1”。两档均检查以下场景。
+
+- 单页 PDF 选择第 2 页，页码输入框可定位，工作台显示超出范围、共 1 页、有效页码 1，任务和输出均为零。改为 1 后旧提示消失，单独编辑不提交，再执行产生一页。用 PDFium 独立读出 `SINGLE-R13-ALPHA`。
+- 两页样本在前、单页样本在后，合并只生成一个三页文件。PDFium 逐页读出 `DOUBLE-R13-BETA-1`、`DOUBLE-R13-BETA-2`、`SINGLE-R13-ALPHA`，两份原件字节不变。
+- 三份 JSON 的第 2 份语法有误，提示 2 成功、1 失败及行列。修复后点击“仅重试失败项”，新任务仅 1 个输入，沿用压缩设置，原任务及两份成功输出的内容和修改时间不变。小窗另验过期请求不会提交、全部失败时无产物。
+- CLI 用合成中文图片读回“中文文字识别测试”。使用 Windows 扩展路径创建样本后，以 306 字符普通中文路径连续两次拆页，输出独立且首份字节及修改时间保持不变。
+
+**打包和限制**。`scripts/package-windows.ps1 -LocalNative` 生成独立测试包，SHA-256 为 `f8dfbff57694db78e7c037dfcd77d9a2648d76ce14950e5fb0c7227063af8d26`。未执行安装器。解包核对主程序、辅助程序和 worker 与验收构建字节一致。首次内置 Office 探测超时，独立重试转换通过。FFmpeg、Tesseract 通过。Whisper 无模型时报告可用但未推理，指定已核验的现有本地模型后完成一秒静音推理。未测语音准确率、真实安装注册、升级、卸载、跨应用剪贴板、多显示器及原生输入法。原生运行时按设计跳过三个系统剪贴板子项，离屏测试仅覆盖 Qt 内部复制。本节只记录发布前的本机测试。
+
 ## 3.1.0 · 正式发布验收 · 2026-12-17
 
 - 修复目录成员复查和 UTF-8 读取后，Windows 本机执行 `python -m pytest -q -ra tests`，1750 通过、0 失败、21 跳过。跳过项涉及链接权限、FIFO、文件名和文件系统差异。

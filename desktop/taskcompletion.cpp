@@ -1,5 +1,6 @@
 #include "taskcompletion.h"
 #include "taskresultoutputs.h"
+#include "batchfeedback.h"
 
 namespace TaskCompletion {
 QVariantMap resolve(const QJsonObject &request, const QJsonObject &reply, const QString &protocolError,
@@ -17,7 +18,10 @@ QVariantMap resolve(const QJsonObject &request, const QJsonObject &reply, const 
         const auto id = request.value("output_commit_id").toString();
         if (!cancelTimedOut || !id.isEmpty()) {
             const auto result = TaskResultOutputs::validate(request.value("output").toString(), reply, id);
-            if (!result.isEmpty()) return result;
+            const auto batch = result.value("batch").toMap();
+            if (!result.isEmpty() && ((!request.value("independent_batch").toBool() && batch.isEmpty()) ||
+                (request.value("independent_batch").toBool() && !batch.isEmpty() &&
+                 batch.value("total").toInt() == request.value("inputs").toArray().size()))) return result;
         }
         if (!cancelTimedOut)
             return {{"state", "失败"}, {"message", "工作进程返回的结果文件无效或与提交回执不符"}, {"errorCode", "invalid_output"}};
@@ -38,7 +42,17 @@ QVariantMap resolve(const QJsonObject &request, const QJsonObject &reply, const 
             return {{"state", "可继续"}, {"message", message}, {"errorCode", "batch_paused"}};
         if ((event == "error" && exitCode == 1) || (event == "cancelled" && exitCode == 2)) {
             const bool failed = event == "error";
+            if (reply.contains("batch")) {
+                const auto batch = BatchFeedback::checked(reply.value("batch"), request.value("inputs").toArray().size());
+                if (!request.value("independent_batch").toBool() || batch.isEmpty() || batch.value("succeeded").toInt() != 0 ||
+                    batch.value("cancelled").toBool() == failed)
+                    return {{"state", "失败"}, {"message", "工作进程返回的失败项目清单无效"}, {"errorCode", "protocol_error"}};
+                QVariantMap result;
+                BatchFeedback::apply(result, batch);
+                return result;
+            }
             return {{"state", failed ? "失败" : "已取消"}, {"message", message},
+                    {"errorType", reply.value("type").toString()},
                     {"errorCode", reply.value("error_code").toString(failed ? "task_failed" : "cancelled")}};
         }
     }
@@ -50,7 +64,7 @@ Retention retention(const QString &state, const QString &tool, bool resumable, b
 {
     if (state == QStringLiteral("待人工确认")) return Retention::Approval;
     if (state == QStringLiteral("完成") && tool == "pdf.scan_quality") return Retention::ScanSource;
-    if (!passwordProtected && (state == "失败" || (resumable && (state == "已取消" || state == "可继续"))))
+    if (!passwordProtected && (state == "失败" || state == QStringLiteral("部分成功") || (resumable && (state == "已取消" || state == "可继续"))))
         return Retention::Retry;
     return Retention::None;
 }

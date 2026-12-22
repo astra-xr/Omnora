@@ -18,6 +18,8 @@ ColumnLayout {
     property bool canStartBatch: false
     property int batchLimit: 4096
     signal batchRequested()
+    property bool manualAvailable: false
+    signal manualRequested()
     property bool orderAvailable: false
     property bool undoAvailable: false
     property int orderLimit: 4096
@@ -81,6 +83,15 @@ ColumnLayout {
             color: Theme.secondary
             font.pixelSize: 11
             wrapMode: Text.Wrap
+        }
+        GlowButton {
+            objectName: "workspacePickInputBatch"
+            text: qsTr("勾选成批…")
+            compact: true; quiet: true
+            visible: filter.manualAvailable
+            Accessible.name: qsTr("从全部输入中勾选临时批次")
+            Accessible.description: qsTr("可跨文件名筛选挑选；只在确认后改变输入范围，不执行工具")
+            onClicked: if (filter.manualAvailable) filter.manualRequested()
         }
         GlowButton {
             objectName: "workspaceInputOrder"

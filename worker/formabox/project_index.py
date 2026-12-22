@@ -28,6 +28,15 @@ class ProjectIndex:
         return [(page or None, body) for page, body in self.database.execute(
             'SELECT page,body FROM sections WHERE path=? ORDER BY page', (key,))]
 
+    def text_length(self, key, digest):
+        # Section text is normalized and NUL-free when written. SQLite
+        # length(TEXT) counts Unicode code points, exactly like len(str).
+        # Distinguish a verified empty document (0) from a cache miss (None).
+        row = self.database.execute(
+            'SELECT (SELECT coalesce(sum(length(body)),0) FROM sections WHERE path=documents.path) '
+            'FROM documents WHERE path=? AND digest=?', (key, digest)).fetchone()
+        return row[0] if row is not None else None
+
     def keep(self, key, digest, passages, reused):
         if not reused:
             self.database.execute('DELETE FROM documents WHERE path=?', (key,))

@@ -15,6 +15,7 @@ bool benchmarkPdfPages(QQmlApplicationEngine &engine, QObject *root, Controller 
 bool verifyVisualUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool verifyToolHelp(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool verifyReviewWorkflow(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
+bool verifyFolderIntake(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool verifyStudyArchive(QQmlApplicationEngine &engine, QObject *root, Controller &controller, const QString &taskDirectory);
 bool verifyLibraryWorkflow(QQmlApplicationEngine &engine, QObject *root, Controller &controller);

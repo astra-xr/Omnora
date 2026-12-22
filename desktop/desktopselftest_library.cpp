@@ -48,6 +48,20 @@
 #endif
 
 namespace SelfTest {
+// A Library load is direct only for an empty ordinary workspace. An existing
+// input list must still be intact when the user is asked to replace it.
+static bool finishLibraryReplacement(QQmlApplicationEngine &engine, QObject *root, const QStringList &previous)
+{
+    auto *review = root->findChild<QObject *>("libraryInputReview");
+    auto *replace = root->findChild<QObject *>("replaceWithLibraryInputs");
+    if (!review || !replace) return false;
+    if (previous.isEmpty()) return !review->property("visible").toBool();
+    if (!review->property("visible").toBool() ||
+        engine.newQObject(root).property("inputs").toVariant().toStringList() != previous ||
+        !replace->property("enabled").toBool()) return false;
+    return QMetaObject::invokeMethod(replace, "clicked") && !review->property("visible").toBool();
+}
+
 static bool verifyLibraries(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
     QTemporaryDir files;
@@ -148,11 +162,13 @@ static bool verifyLibraries(QQmlApplicationEngine &engine, QObject *root, Contro
         !choose(sourceFilter, 1) || shownIds() != QStringList{inputId} ||
         !choose(sourceFilter, 2) || shownIds() != QStringList{artifactId})
         return fail("source, untagged, tag and combined filters");
+    const auto previousFiltered = window.property("inputs").toVariant().toStringList();
     if (!controller.changeMemberTag(second, artifactId, review, false).isEmpty() ||
         call("useMembers", {QJSValue(""), QJSValue(false)}) || !shownIds().isEmpty() ||
         !libraryObject->property("visible").toBool() ||
         !tagMember(artifactId) || shownIds() != QStringList{artifactId} ||
         !call("useMembers", {QJSValue(""), QJSValue(false)}) ||
+        !finishLibraryReplacement(engine, root, previousFiltered) ||
         window.property("inputs").toVariant().toStringList() != QStringList{outputPath} ||
         !invokeQml(window, "openWorkspace", {QJSValue("projects")}) ||
         !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")}))
@@ -167,10 +183,16 @@ static bool verifyLibraries(QQmlApplicationEngine &engine, QObject *root, Contro
         !controller.removeProject(owner).isEmpty() || !invokeQml(view, "close") ||
         !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")}))
         return fail("relocate then reopen after source project removal");
+    auto *removal = root->findChild<QObject *>("libraryMemberRemoval");
+    auto *confirmRemoval = root->findChild<QObject *>("confirmLibraryRemoval");
+    if (!removal || !confirmRemoval) return fail("reference-only removal confirmation");
     if (members().property(0).property("path").toString() != moved ||
         members().property(0).property("originalPath").toString() != note ||
         !choose(sourceFilter, 1) || !choose(tagFilter, 2) || shownIds() != QStringList{inputId} ||
-        !call("removeMember", {QJSValue(inputId)}) || members().property("length").toInt() != 0 ||
+        !call("removeMember", {QJSValue(inputId)}) || !removal->property("visible").toBool() ||
+        members().property("length").toInt() != 1 || !confirmRemoval->property("enabled").toBool() ||
+        !QMetaObject::invokeMethod(confirmRemoval, "clicked") || removal->property("visible").toBool() ||
+        members().property("length").toInt() != 0 ||
         !shownIds().isEmpty() || !add({moved}) || !shownIds().isEmpty() ||
         !members().property(0).property("tags").toVariant().toStringList().isEmpty() ||
         !call("removeLibrary", {QJSValue(first)}) || view.property("selectedId").toString() != second ||
@@ -186,7 +208,9 @@ static bool verifyLibraries(QQmlApplicationEngine &engine, QObject *root, Contro
         !invokeQml(engine.newQObject(preview), "close") || !invokeQml(window, "openWorkspace", {QJSValue("projects")}) ||
         !invokeQml(projects, "openLibraries", {QJSValue(""), QJSValue(""), QJSValue("")}))
         return fail("preview relocated member");
+    const auto previousWhole = window.property("inputs").toVariant().toStringList();
     if (!call("useMembers", {QJSValue(""), QJSValue(false)}) ||
+        !finishLibraryReplacement(engine, root, previousWhole) ||
         window.property("inputs").toVariant().toStringList() != QStringList{moved, extra, outputPath})
         return fail("load remaining library into workspace");
     {
@@ -1298,7 +1322,8 @@ static bool verifySelectedLibraryInputs(QQmlApplicationEngine &engine, QObject *
         !library->property("message").toString().contains(moved) ||
         window.property("inputs").toVariant().toStringList() != previousInputs)
         return fail("reject a selected reference pointing to a different location");
-    if (!pick(thirdAsset) || !pick(firstAsset) || !click(load) || library->property("visible").toBool() ||
+    if (!pick(thirdAsset) || !pick(firstAsset) || !click(load) ||
+        !finishLibraryReplacement(engine, root, previousInputs) || library->property("visible").toBool() ||
         window.property("inputs").toVariant().toStringList() != QStringList{one, moved} ||
         window.property("selected").property("id").toString() != "pdf.merge")
         return fail("load just selected PDFs in library order into the existing tool");

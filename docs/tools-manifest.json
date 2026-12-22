@@ -33,7 +33,8 @@
     "description": "",
     "engines": [
       "Pillow"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "image.compress",
@@ -93,7 +94,8 @@
     "description": "",
     "engines": [
       "Pillow"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "image.resize",
@@ -125,7 +127,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "image.transform",
@@ -159,7 +162,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "image.crop",
@@ -198,7 +202,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "image.stitch",
@@ -268,7 +273,8 @@
     "description": "",
     "engines": [
       "tesseract"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "image.watermark",
@@ -388,7 +394,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "重新压缩内容流；不保证缩小，不降低图片质量。",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "pdf.encrypt",
@@ -434,7 +441,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "pdf.render",
@@ -461,7 +469,8 @@
     "description": "",
     "engines": [
       "pypdfium2"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "pdf.from_images",
@@ -525,7 +534,8 @@
     "engines": [
       "pypdf",
       "Pillow"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "pdf.ocr",
@@ -546,7 +556,8 @@
     "engines": [
       "pypdfium2",
       "tesseract"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "pdf.number",
@@ -601,7 +612,8 @@
     "description": "按文档页序为选中页连续编号。每份 PDF 从起始编号重新计数，页码可选中复制。",
     "engines": [
       "pypdf"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "pdf.watermark",
@@ -706,7 +718,8 @@
     "description": "按页面显示方向裁去指定边距。只改变可见范围，裁去的内容仍保留在 PDF 内。",
     "engines": [
       "pypdf"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "video.convert",
@@ -739,7 +752,8 @@
     "description": "",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "video.compress",
@@ -773,7 +787,8 @@
     "description": "",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "video.trim",
@@ -807,7 +822,8 @@
     "description": "",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "video.gif",
@@ -848,7 +864,8 @@
     "description": "",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "video.snapshot",
@@ -868,7 +885,8 @@
     "description": "",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "video.frames",
@@ -902,7 +920,8 @@
     "description": "从首个画面开始按间隔提取实际视频帧，保持宽高比并按顺序导出 PNG。",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "subtitle.convert",
@@ -923,7 +942,8 @@
     "minimum": 1,
     "maximum": 32,
     "description": "SRT 与 WebVTT 互转，保留时间、字幕正文及常见粗体、斜体、下划线。更换格式时布局和样式块会省略。",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "subtitle.shift",
@@ -941,7 +961,8 @@
     "minimum": 1,
     "maximum": 32,
     "description": "统一提前或延后全部字幕。跨过零点的条目从 0 秒开始，完全早于零点的条目移除。保留输入格式。",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "subtitle.transcript",
@@ -959,7 +980,8 @@
     "minimum": 1,
     "maximum": 32,
     "description": "将 SRT 或 WebVTT 字幕正文导出为 UTF-8 TXT，可在每段开头保留起始时间。",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "audio.convert",
@@ -1020,7 +1042,8 @@
     "description": "",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "audio.trim",
@@ -1047,7 +1070,8 @@
     "description": "",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "audio.volume",
@@ -1074,7 +1098,8 @@
     "description": "",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "audio.denoise",
@@ -1094,7 +1119,8 @@
     "description": "",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "audio.concat",
@@ -1396,7 +1422,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "text.clean",
@@ -1421,7 +1448,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "text.replace",
@@ -1484,7 +1512,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "data.csv_json",
@@ -1494,7 +1523,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "data.json_csv",
@@ -1512,7 +1542,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "输入为对象数组。空值写为空字段，数组和对象作为 JSON 文本写入单元格。",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "doc.pdf",
@@ -1524,7 +1555,8 @@
     "description": "",
     "engines": [
       "LibreOffice"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "privacy.encrypt",
@@ -1570,7 +1602,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "privacy.image_info",
@@ -1619,7 +1652,8 @@
     "minimum": 1,
     "maximum": 0,
     "description": "",
-    "engines": []
+    "engines": [],
+    "independentBatch": true
   },
   {
     "id": "file.archive",
@@ -1909,7 +1943,8 @@
     "description": "抽取分布在视频各处的画面，与时间戳排成一张图片。",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "audio.silence",
@@ -2366,7 +2401,8 @@
     "description": "提取正文并按源页分页，可选扫描 OCR 或重建规则对齐的文字表格；复杂公式、不规则多栏、图片和扫描表格需另行排版。",
     "engines": [
       "pypdfium2"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "pdf.text_compare",
@@ -2405,7 +2441,8 @@
     "description": "在文档、表格、演示文稿各自类别内批量转换。",
     "engines": [
       "LibreOffice"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "doc.template",
@@ -2509,7 +2546,8 @@
     "description": "结构化格式互转。CSV 使用对象数组，XML 保留元素结构。",
     "engines": [
       "PyYAML"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "data.table",
@@ -2671,7 +2709,8 @@
     "description": "清理 PDF 文档信息和 XMP，或 DOCX/XLSX/PPTX 文档属性。原件保留。",
     "engines": [
       "pypdf"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "privacy.assist",
@@ -2803,7 +2842,8 @@
     "description": "转换完整 GIF、动态 WebP 或 APNG，保留播放顺序和各帧时长。GIF 时长以 10 毫秒为单位。",
     "engines": [
       "Pillow"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "image.tiff_pages",
@@ -2836,7 +2876,8 @@
     "engines": [
       "Pillow",
       "pillow-heif"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "image.denoise",
@@ -2859,7 +2900,8 @@
     "description": "去除孤立亮点和暗点，保留原有透明通道。",
     "engines": [
       "Pillow"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "image.chroma_key",
@@ -2886,7 +2928,8 @@
     "description": "将与指定颜色接近的像素设为透明，适合白底、绿幕和蓝幕。",
     "engines": [
       "Pillow"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "image.qr_scan",
@@ -2910,7 +2953,8 @@
     "description": "尝试重建时间戳和索引，复制可读的音视频与字幕到 MKV。导出前解码校验音视频。",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "audio.mix",
@@ -3042,7 +3086,8 @@
     "description": "用左右声道差分降低两声道里相同的居中成分。原音频须为双声道，输出 WAV。",
     "engines": [
       "ffmpeg"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "subtitle.pgs_ocr",
@@ -3334,7 +3379,8 @@
     "description": "把 PDF 各页按原尺寸渲染后嵌入 Word，保留视觉布局。需编辑文字时使用「PDF 转可编辑 Word」。",
     "engines": [
       "pypdfium2"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "subtitle.image_ocr",
@@ -3574,7 +3620,8 @@
     "description": "将已写入 PDF 的批注类型、页码和便签文字导出为纯文本 Markdown。不提取高亮对应的正文，也不改原 PDF。",
     "engines": [
       "pypdfium2"
-    ]
+    ],
+    "independentBatch": true
   },
   {
     "id": "file.copy_tree",

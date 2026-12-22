@@ -107,6 +107,21 @@ int main(int argc, char **argv)
     auto failed = job;
     failed["state"] = QStringLiteral("失败");
     CHECK(readableDocuments(failed, taskId, {text}, formatFilters).isEmpty());
+    const auto unit = scope.filePath("0001");
+    CHECK(fs.mkdir(unit));
+    const auto goodFile = QDir(unit).filePath("good.md");
+    CHECK(writeBytes(goodFile, "good"));
+    const QJsonObject bad{{"index", 1}, {"name", "bad.md"}, {"message", "无效输入"}, {"code", "invalid_argument"}};
+    const QJsonObject summary{{"total", 2},{"succeeded",1},{"failed",1},{"failures",QJsonArray{bad}}};
+    auto partial = TaskResultOutputs::validate(anchor.path(),
+              {{"directory",directory},{"files",QJsonArray{goodFile}},{"batch",summary}});
+    partial.insert("taskId",taskId);
+    CHECK(partial.value("state") == QStringLiteral("部分成功"));
+    CHECK(readableDocuments(partial,taskId,{goodFile},formatFilters) == QVariantList{goodFile});
+    partial.remove("batch");
+    CHECK(readableDocuments(partial,taskId,{goodFile},formatFilters).isEmpty());
+    partial.insert("batch",summary.toVariantMap()); partial["inputCount"]=3;
+    CHECK(readableDocuments(partial,taskId,{goodFile},formatFilters).isEmpty());
     auto rows = job.value("outputs").toList();
     auto withRows = [&](const QVariantList &outputs) {
         auto copy = job;

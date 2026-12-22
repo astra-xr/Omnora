@@ -23,12 +23,16 @@ SurfaceDialog {
     signal chosen(var entry)
 
     function show(initialQuery) {
+        guidance.expanded = false
         openingPalette()
         input.text = initialQuery
         open()
     }
 
     onOpened: {
+        // Reopening with the same query need not emit matchesChanged. Never
+        // carry a previous session's off-screen command into keyboard activation.
+        resetSelection()
         input.forceActiveFocus()
         input.selectAll()
     }
@@ -48,15 +52,15 @@ SurfaceDialog {
         }
     }
 
-    onMatchesChanged: list.currentIndex = matches.length ? 0 : -1
+    function resetSelection() {
+        list.currentIndex = matches.length ? 0 : -1
+        list.positionViewAtBeginning()
+    }
+
+    onMatchesChanged: resetSelection()
 
     contentItem: ColumnLayout {
         spacing: 6
-        ToolHelp {
-            Layout.fillWidth: true
-            provider: pane.helpProvider
-            guideId: pane.helpId
-        }
         RowLayout {
             spacing: 8
             LineIcon { name: "search"; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }
@@ -79,12 +83,33 @@ SurfaceDialog {
                     interactive: true
                 }
                 onTextChanged: pane.query = text
+                // Let the input method handle candidates before interpreting navigation or Enter.
+                Keys.enabled: !input.inputMethodComposing
                 Keys.onDownPressed: pane.step(1)
                 Keys.onUpPressed: pane.step(-1)
                 Keys.onReturnPressed: pane.activate()
                 Keys.onEnterPressed: pane.activate()
             }
             GlowButton { glyph: "close"; quiet: true; compact: true; Accessible.name: "关闭命令面板"; onClicked: pane.close() }
+        }
+        // Long offline help must not push the search box or results outside
+        // this fixed-size popup. Scroll the guide independently of the list.
+        ScrollView {
+            id: guideView
+            objectName: "commandGuideScroll"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(guidance.implicitHeight, pane.availableHeight * 0.38)
+            Layout.maximumHeight: Layout.preferredHeight
+            visible: !!guidance.guideSummary || guidance.hasGuide
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ToolHelp {
+                id: guidance
+                width: guideView.availableWidth
+                provider: pane.helpProvider
+                guideId: pane.helpId
+            }
         }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
         ListView {

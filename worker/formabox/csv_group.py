@@ -157,21 +157,24 @@ def group_csv(ctx, inputs, params):
     ctx.tick(1, 3, '分组并汇总记录')
     width = len(output_headers)
     groups = _groups(ctx, records, key_slots, sum_slot, min(MAX_ROWS, MAX_CELLS // width))
-    rows = []
     summed = 0
-    for ordinal, (key, item) in enumerate(groups.items()):
-        if ordinal % 128 == 0:
-            ctx.check()
-        row = [*key, str(item.rows)]
-        if sum_enabled:
-            row += [_render_decimal(item.amount) if item.numbers else '', str(item.rows - item.numbers)]
-            summed += item.numbers
-        rows.append(row)
+
+    def output_rows():
+        nonlocal summed
+        for ordinal, (key, item) in enumerate(groups.items()):
+            if ordinal % 128 == 0:
+                ctx.check()
+            row = [*key, str(item.rows)]
+            if sum_enabled:
+                row += [_render_decimal(item.amount) if item.numbers else '', str(item.rows - item.numbers)]
+                summed += item.numbers
+            yield row
+
     check_sources([source], [stamp], action='分组汇总')
 
     ctx.tick(2, 3, '写入分组汇总 CSV')
     target = ctx.path('csv-grouped.csv')
-    protected = write_csv(ctx, target, output_headers, [(output_headers, rows)])
+    protected = write_csv(ctx, target, output_headers, [(output_headers, output_rows())])
     ctx.result_details[target] = {'csv_group': dict(
         schema_version=1, input_rows=len(records), input_columns=len(headers),
         group_count=len(groups), key_columns=len(key_slots), output_columns=width,

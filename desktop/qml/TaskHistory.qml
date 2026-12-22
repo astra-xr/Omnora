@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import "TaskFeedback.js" as Feedback
 
 SurfaceDialog {
     id: dialog
@@ -15,7 +16,7 @@ SurfaceDialog {
     readonly property int latestAttempt: records.length ? records[0].attempt || 0 : 0
     readonly property var visibleRecords: records.filter(record =>
         (!latestAttemptOnly || latestAttempt <= 1 || record.attempt === latestAttempt) &&
-        (!issuesOnly || ["失败", "已中断", "已取消", "待人工确认"].includes(record.state)))
+        (!issuesOnly || ["失败", "部分成功", "已中断", "已取消", "待人工确认"].includes(record.state)))
     property var nodes: []
     property bool showNodes: false
     property string notice: ""
@@ -25,7 +26,7 @@ SurfaceDialog {
     property bool reviewingTaskLog: false
     property string logTaskId: ""
     property string logRevision: ""
-    readonly property bool canReviewTaskLog: !!currentJob && !!taskId && ["失败", "已中断"].includes(currentJob.state)
+    readonly property bool canReviewTaskLog: !!currentJob && !!taskId && ["失败", "已中断", "部分成功"].includes(currentJob.state)
     readonly property bool sameLogTask: canReviewTaskLog && logTaskId === taskId
     onSameLogTaskChanged: if (reviewingTaskLog && !sameLogTask) invalidateTaskLog()
     property string logSummary: ""
@@ -39,7 +40,7 @@ SurfaceDialog {
     property var diagnosticIds: []
     property var selectedDiagnostics: []
     readonly property var currentJob: visible ? controller.jobs.find(task => task.taskId === taskId) : null
-    readonly property bool canExportDiagnostic: !!currentJob && ["失败", "已取消", "已中断"].includes(currentJob.state)
+    readonly property bool canExportDiagnostic: !!currentJob && ["失败", "已取消", "已中断", "部分成功"].includes(currentJob.state)
     readonly property string recoveryHint: {
         if (!canExportDiagnostic) return ""
         // Explain only the current task, never a previous attempt or untrusted worker text.
@@ -171,7 +172,7 @@ SurfaceDialog {
 
     function showTaskLog() {
         if (!canReviewTaskLog) {
-            notice = "仅失败或中断的任务可生成排障摘要。"
+            notice = "仅失败、部分成功或中断的任务可生成排障摘要。"
             return false
         }
         notice = ""
@@ -452,13 +453,23 @@ SurfaceDialog {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
         }
-        Label {
-            visible: !!dialog.recoveryHint
+        ErrorFeedback {
+            objectName: "historyErrorFeedback"
             Layout.fillWidth: true
-            text: dialog.recoveryHint
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            color: Theme.secondary
+            controller: dialog.controller
+            identity: dialog.taskId
+            feedback: {
+                const value = Feedback.forJob(dialog.currentJob)
+                if (!value || value.suggestion || !dialog.recoveryHint) return value
+                // A legacy row has no copy payload. Keep its local recovery
+                // guidance, without placing the old raw message on the clipboard.
+                return Object.assign({}, value, {suggestion: dialog.recoveryHint})
+            }
+            batch: dialog.currentJob?.batch || null
+            heading: dialog.currentJob?.state || ""
+            retryFailed: !!dialog.currentJob?.canRetryFailed
+            retryStarted: !!dialog.currentJob?.batchRetriedAs
+            onRetryRequested: dialog.notice = dialog.controller.retryTask(dialog.taskId)
         }
         RowLayout {
             visible: dialog.nodes.length > 0
@@ -524,7 +535,7 @@ SurfaceDialog {
                 Label {
                     width: parent.width
                     visible: text.length > 0
-                    text: [modelData.message, modelData.errorCode].filter(Boolean).join(" · ")
+                    text: [modelData.feedback?.reason || modelData.message, modelData.errorCode].filter(Boolean).join(" · ")
                     textFormat: Text.PlainText
                     wrapMode: Text.WrapAnywhere
                 }
@@ -556,6 +567,11 @@ SurfaceDialog {
                           (entry.modelData.total !== undefined ? " · " + entry.modelData.completed + "/" + entry.modelData.total : "") +
                           (entry.modelData.reused ? " · 复用 " + entry.modelData.reused + " 项" : "")
                     color: Theme.secondary
+                }
+                FlowNodeIssuePager {
+                    objectName: "nodeIssuePager"
+                    width: parent.width
+                    controller: dialog.controller; taskId: dialog.taskId; node: entry.modelData
                 }
                 Label {
                     width: parent.width; text: (entry.modelData.errors || []).join("\n")

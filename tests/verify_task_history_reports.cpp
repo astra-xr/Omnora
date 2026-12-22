@@ -18,6 +18,83 @@ static QByteArray contents(const QString &path)
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
 }
 
+// Waiting for a decision is not a finished history entry. A second window
+// and a restarted controller must get the same ordered list as the database.
+static int verifyPendingHistoryRetention()
+{
+    QTemporaryDir dir;
+    CHECK(dir.isValid());
+    const QJsonObject request{{"tool", "workflow.run"}};
+    const auto pending = [&](const QString &id) -> TaskStore::Record {
+        return {{{"taskId", id}, {"state", QStringLiteral("待人工确认")}}, request};
+    };
+    const auto early = TaskStore::newId(), later = TaskStore::newId(), live = TaskStore::newId();
+    QStringList expected{early};
+    QList<TaskStore::Record> migrated{pending(early)};
+    QString dropped;
+    for (int i = 0; i <= 100; ++i) {
+        const auto id = TaskStore::newId();
+        if (i) expected.append(id);
+        else dropped = id;
+        migrated.append({{{"taskId", id}, {"state", QStringLiteral("失败")}}, {}});
+        if (i == 95) {
+            migrated.append(pending(later));
+            expected.append(later);
+        }
+    }
+    {
+        TaskStore writer(dir.path());
+        CHECK(writer.available() && writer.migrate(migrated));
+        CHECK(writer.save({{{"taskId", live}, {"state", QStringLiteral("运行中")}}, request}, true));
+        TaskStore reader(dir.path());
+        const auto rows = reader.load();
+        QStringList visible;
+        int waiting = 0;
+        for (const auto &row : rows) {
+            visible.append(row.view.value("taskId").toString());
+            if (row.view.value("state") == QStringLiteral("待人工确认")) {
+                ++waiting;
+                CHECK(row.request == request);
+            }
+        }
+        std::printf("Retention: %lld visible (%d pending), oldest approval visible=%d, live hidden=%d.\n",
+                    static_cast<long long>(rows.size()), waiting, int(visible.contains(early)), int(!visible.contains(live)));
+        CHECK(visible == expected && waiting == 2 && reader.contains(early) && !reader.contains(dropped));
+        // More than 100 pending decisions remain reachable; none can consume
+        // the 100 terminal slots or lead to an automatic execution.
+        for (int i = 0; i < 101; ++i) {
+            const auto id = TaskStore::newId();
+            CHECK(writer.save(pending(id), false));
+            expected.append(id);
+        }
+        const auto expanded = reader.load();
+        visible.clear();
+        for (const auto &row : expanded) visible.append(row.view.value("taskId").toString());
+        CHECK(visible == expected && reader.contains(live) && !visible.contains(live));
+        CHECK(writer.save({{{"taskId", live}, {"state", QStringLiteral("已取消")}}, {}}, false));
+        expected.removeAt(1); // oldest terminal falls out, oldest approval stays.
+        expected.insert(expected.size() - 101, live); // insertion order, not finish time
+    }
+    TaskStore reopened(dir.path());
+    QStringList visible;
+    for (const auto &row : reopened.load()) visible.append(row.view.value("taskId").toString());
+    CHECK(visible == expected && reopened.events(early).size() == 1);
+    // Completing an old pending task is *new* activity. It must survive a
+    // second restart, even though the task itself was created first. Exercise
+    // the normal store protocol; the two-process app test runs a real worker.
+    CHECK(reopened.claimRetry({{{"taskId", early}, {"state", QStringLiteral("等待")}}, request}));
+    CHECK(reopened.save({{{"taskId", early}, {"state", QStringLiteral("完成")},
+                         {"outputs", QVariantList{QVariantMap{{"path", dir.filePath("result.txt")}}}}}, {}}, false));
+    expected.removeAt(1); // the next oldest terminal expires, not the new completion
+    TaskStore finalView(dir.path());
+    visible.clear();
+    for (const auto &row : finalView.load()) visible.append(row.view.value("taskId").toString());
+    CHECK(visible == expected && finalView.events(early).size() == 3 &&
+          finalView.events(early).first().toMap().value("state") == QStringLiteral("完成"));
+    CHECK(reopened.clearHistory() && reopened.load().isEmpty());
+    return 0;
+}
+
 static int verifyScopedLog()
 {
     namespace Review = TaskHistoryReview;
@@ -72,27 +149,34 @@ static int verifyScopedLog()
     row.view = selected;
     // Same-task retries: check the newest raw event before filtering. A previous
     // problem must not qualify a running, successful or cancelled task.
+    CHECK(!other.load().isEmpty()); // Observe the released attempt before explicitly claiming it.
     for (int i = 0; i < 25; ++i) {
         row.view["state"] = "等待";
         row.view.remove("errorCode");
-        CHECK(other.save(row, true) && !store.recentLogEvents(26, true, id));
+        CHECK(other.claimRetry(row) && !store.recentLogEvents(26, true, id));
         row.view = selected;
         CHECK(other.save(row, false));
     }
     const auto retry = preview(id, selected);
     CHECK(retry.value("text").toString().contains("更早的匹配事件已省略"));
     row.view["state"] = "等待";
-    CHECK(other.save(row, true));
+    CHECK(other.claimRetry(row));
     row.view = selected;
     CHECK(other.save(row, false));
     const auto repeated = preview(id, selected);
     CHECK(repeated.value("text") == retry.value("text") && repeated.value("revision") != retry.value("revision"));
+    row.view["state"] = "等待";
+    CHECK(other.claimRetry(row));
     row.view["state"] = "已中断";
     row.view["errorCode"] = "interrupted";
     CHECK(other.save(row, false) && preview(id, selected).isEmpty());
     CHECK(preview(id, row.view).value("text").toString().contains("任务中断或取消超时"));
+    row.view["state"] = "等待";
+    CHECK(other.claimRetry(row));
     row.view["state"] = "已取消";
     CHECK(other.save(row, false) && !store.recentLogEvents(26, true, id));
+    row.view["state"] = "等待";
+    CHECK(other.claimRetry(row));
     row.view["state"] = "完成";
     row.view["outputs"] = QVariantList{QVariantMap{{"path", dir.filePath("private-output.pdf")}}};
     CHECK(other.save(row, false) && !store.recentLogEvents(26, true, id));
@@ -268,6 +352,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     app.setApplicationVersion("3.0.3");
     CHECK(verifyApplicationLog() == 0);
+    CHECK(verifyPendingHistoryRetention() == 0);
     CHECK(verifyScopedLog() == 0);
     const QString failed(32, 'a'), completed(32, 'b'), waiting(32, 'c'), absent(32, 'd');
     const auto privateFields = QVariantMap{{"message", "private-message"}, {"path", "private-path"},

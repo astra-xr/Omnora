@@ -8,6 +8,8 @@ from . import __version__
 from .core import TOOLS, execute, BatchPaused, Cancelled, checked_path, find_executable, register_tools
 from .protocol import PROTOCOL_VERSION, InvalidRequest, diagnostic_type, emit, error_code, read_request, validate_request
 from .workflow import ApprovalRequired
+from .task_feedback import safe_failure
+from .independent_batch import AllFilesFailed
 
 def engine_availability():
     from .textops import office_engine
@@ -30,23 +32,7 @@ def engine_availability():
     }
 
 def error_message(error, request):
-    if error_code(error) == 'insufficient_space':
-        return '磁盘空间不足或已达到配额，释放空间后可重试'
-    message=str(error)
-    if not isinstance(request,dict):
-        return message
-    steps=request.get('steps')
-    items=steps if isinstance(steps,list) else [request]
-    secrets=set()
-    for item in items:
-        if not isinstance(item,dict):
-            continue
-        params=item.get('params')
-        if isinstance(params,dict) and params.get('password'):
-            secrets.add(str(params['password']))
-    for secret in sorted(secrets,key=len,reverse=True):
-        message=message.replace(secret,'[已隐藏]')
-    return message
+    return safe_failure(error, request)['reason']
 
 
 def command_request(args):
@@ -89,6 +75,7 @@ def main():
     sub=parser.add_subparsers(dest='command',required=True)
     catalogue=sub.add_parser('list',help='列出可配置的工具')
     catalogue.add_argument('--check-engines',action='store_true',help='附上当前环境缺少的引擎')
+    sub.add_parser('check-tool-inputs',help='只读检查文件与参数，不创建任务或产物')
     sub.add_parser('doctor',help='检查本地依赖')
     sub.add_parser('check-engines', help='使用样本运行外部引擎')
     sub.add_parser('check-bundled-engines', help='仅离线试跑随安装提供的引擎')
@@ -194,7 +181,7 @@ def main():
     if args.command=='doctor':
         print(json.dumps(engine_availability(),ensure_ascii=False))
         return 0
-    if args.command in ('check-engines', 'check-bundled-engines', 'preview-pdf', 'preview-pdf-compression', 'preview-rename', 'preview-tool',
+    if args.command in ('check-tool-inputs', 'check-engines', 'check-bundled-engines', 'preview-pdf', 'preview-pdf-compression', 'preview-rename', 'preview-tool',
                         'preview-image-workbench', 'preview-pdf-reader', 'preview-workflow', 'search-project',
                         'search-library-files', 'manage-native-plugins', 'preview-image-privacy', 'document-viewer', 'document-collection-search',
                         'preview-csv-header', 'preview-pdf-spread', 'document-text-compare'):
@@ -203,7 +190,10 @@ def main():
             if args.command not in ('check-engines', 'check-bundled-engines'):
                 request = read_request(sys.stdin.buffer)
                 validate_request(request)
-            if args.command == 'document-viewer':
+            if args.command == 'check-tool-inputs':
+                from .tool_preflight import inspect_request
+                result = inspect_request(request,engine_availability())
+            elif args.command == 'document-viewer':
                 from .document_viewer import read_document
                 result = read_document(request)
             elif args.command == 'document-collection-search':
@@ -320,13 +310,17 @@ def main():
     except ApprovalRequired as error:
         emit('approval_required', message=str(error))
         return 4
+    except AllFilesFailed as error:
+        emit('error', message=str(error), type=type(error).__name__, error_code='batch_failed', batch=error.batch)
+        return 1
     except BatchPaused as error:
         emit('cancelled', message=str(error), error_code='batch_paused')
         return 2
     except Cancelled as error:
-        emit('cancelled',message=str(error),error_code='cancelled')
+        emit('cancelled',message=str(error),error_code='cancelled', **({'batch': error.omnora_batch_rollback} if hasattr(error, 'omnora_batch_rollback') else {}))
         return 2
     except Exception as error:
-        emit('error',message=error_message(error,req),type=diagnostic_type(error),error_code=error_code(error))
+        info = safe_failure(error, req)
+        emit('error',message=info['reason'],type=info['type'],error_code=info['code'])
         return 1
 if __name__=='__main__': sys.exit(main())

@@ -128,6 +128,28 @@ Item {
             tryCompare(part(view, "viewerQuery"), "activeFocus", true)
             compare(view.pdfJumps, 0)
         }
+        function test_continueFromCollectionHit_data() {
+            return [{tag:"text", table:false}, {tag:"table", table:true}]
+        }
+        function test_continueFromCollectionHit(data) {
+            const ui = setupCollection(), needle = "目标"
+            const ticket = start(ui, needle)
+            const hit = {kind:data.table ? "table" : "text", part:0, start:2,
+                matchToken:"d".repeat(64), title:"学习", snippet:"😺目标"}
+            if (data.table) { hit.row = 0; hit.column = 1 }
+            engine.send(ticket, result(needle, [miss(0), match(1, hit.kind, {hit}), missedPdf(2)]))
+            verify(ui.selectResult(0))
+            engine.resolve(hit.kind, data.table ? [{title:"学习", rows:[["一","😺目标"],["目标","三"]]}] :
+                [{title:"学习", text:"😺目标、目标"}])
+            tryCompare(view, "currentFile", 1)
+            if (data.table) tryCompare(view.reader, "coordinate", "B1")
+            else tryCompare(part(view, "viewerText"), "selectedText", needle)
+            compare(part(view, "viewerSearchStatus").text, "1/2")
+            click(view, "viewerNextHit")
+            compare(part(view, "viewerSearchStatus").text, "2/2")
+            if (data.table) compare(view.reader.coordinate, "A2")
+            else compare(part(view, "viewerText").selectionStart, 5)
+        }
         function test_requestRacesAndScopeChange() {
             const ui = setupCollection()
             const old = start(ui, "序")

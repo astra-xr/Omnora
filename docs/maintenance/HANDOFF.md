@@ -1,5 +1,9 @@
 # 接手指南
 
+## 3.1.1 回归入口
+
+运行 `python -m pytest -q tests/test_r13_feedback.py tests/test_tool_preflight.py tests/test_independent_batch.py` 并按[操作说明](ERROR-FEEDBACK-R13.md)复验。仅在隔离的 Windows 测试机设置 `OMNORA_VERIFY_EXCERPT_CLIPBOARD=1`，避免自检覆盖日常剪贴板。
+
 ## 在新电脑上启动开发
 
 从 Windows x64 开始。准备 Git、PowerShell 7、Visual Studio 2022 的「使用 C++ 的桌面开发」工作负载、CMake 3.21+、Qt 6.8.3 的 MSVC 2022 x64 套件和 Python 3.11+。Windows 安装包流水线使用 Python 3.13。克隆地址和 Qt 路径示例如下，Qt 路径按新电脑的安装位置替换。

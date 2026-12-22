@@ -43,23 +43,41 @@ SurfaceDialog {
     }
     readonly property var matches: displayedItems.filter(item => item.canReuse).map(item => item.path)
     readonly property var matchedSelection: matches.filter(path => selectedSet.has(path))
-    readonly property int hiddenCount: selected.length - matchedSelection.length
+    // A result outside the filter is recoverable by showing the selection. A
+    // changed row is already visible; a removed record has no checkbox at all.
+    readonly property var recordedPaths: new Set(items.map(item => item.path))
+    readonly property var displayedPaths: filtered
+        ? new Set(displayedItems.map(item => item.path)) : recordedPaths
+    readonly property var missingSelection: selected.filter(path => !recordedPaths.has(path))
+    readonly property int hiddenCount: filtered
+        ? selected.filter(path => recordedPaths.has(path) && !displayedPaths.has(path)).length : 0
+    readonly property int visibleIssueCount: displayedItems.filter(item =>
+        !item.canReuse && selectedSet.has(item.path)).length
+    readonly property string selectionIssue: {
+        const notes = []
+        if (hiddenCount) notes.push(qsTr("筛选外还有 %1 项已勾选，可查看所选。").arg(hiddenCount))
+        if (visibleIssueCount) notes.push(qsTr("所选中有 %1 项已变化或不可用，可逐项取消勾选。").arg(visibleIssueCount))
+        if (missingSelection.length) notes.push(qsTr("有 %1 项已不在结果清单，可取消缺失勾选。").arg(missingSelection.length))
+        return notes.join(" ")
+    }
     readonly property var scanPdfs: items.some(item => item.scanIndex) ?
         displayedItems.filter(item => item.canReuse && item.pdf).map(item => item.path) : []
     readonly property var selectedOversize: oversizeFiles.filter(path => selectedSet.has(path))
-    readonly property bool ready: selected.length > 0 && hiddenCount === 0
+    readonly property bool ready: selected.length > 0 && hiddenCount === 0 && visibleIssueCount === 0 &&
+        !missingSelection.length && matchedSelection.length === selected.length && selectedSet.size === selected.length
     readonly property bool forLibrary: ready && !!taskId && selectedFiles.length === selected.length && selected.length <= 200
     readonly property bool documentSourceReady: {
         const job = controller.jobs[jobIndex]
         return !!taskId && !!directory && job?.taskId === taskId &&
-            job.directory === directory && job.state === "完成"
+            job.directory === directory && (job.state === "完成" ||
+                (job.state === "部分成功" && Number(job.batch?.succeeded) > 0 && Number(job.batch?.failed) > 0))
     }
     readonly property string documentReadIssue: {
         if (!documentPreviewAvailable) return qsTr("请先返回或关闭已有的阅读会话。")
         if (!selected.length) return qsTr("勾选 1–32 个文档文件后，可以在万象中一起阅读。")
-        if (hiddenCount) return qsTr("有已勾选的结果未在当前可用列表中，请先查看并核对所选。")
+        if (selectionIssue) return selectionIssue
         if (selected.length > 32) return qsTr("一次最多阅读 32 份文档，请减少勾选。")
-        if (!documentSourceReady) return qsTr("只可阅读已完成且可核实的任务结果。")
+        if (!documentSourceReady) return qsTr("只可阅读已成功写入且可核实的任务结果。")
         if (selectedSet.size !== selected.length || selectedFileRows.length !== selected.length ||
                 !selectedFileRows.every(item => dialog.isReadingDocument(item)))
             return qsTr("所选含文件夹、不可用文件或不支持的格式。请只勾选可阅读的文档，不会自动跳过。")
@@ -194,8 +212,9 @@ SurfaceDialog {
     function useSelected() {
         const paths = checkedSelection()
         if (!paths.length) return false
+        // Keep this surface, its selection, filters and scroll behind the choice.
+        // The receiver closes it only when the whole handoff is committed.
         resultFilesChosen(paths)
-        close()
         return true
     }
 
@@ -223,7 +242,7 @@ SurfaceDialog {
 
     function readSelected() {
         if (!canReadSelection) {
-            notice = documentReadIssue
+            notice = documentReadIssue === selectionIssue ? "" : documentReadIssue
             return false
         }
         return requestDocuments(selectedFiles)
@@ -237,7 +256,7 @@ SurfaceDialog {
         }
         if (!sameJob()) return false
         if (!documentSourceReady) {
-            notice = qsTr("只可阅读已完成且可核实的任务结果。")
+            notice = qsTr("只可阅读已成功写入且可核实的任务结果。")
             return false
         }
         pendingDocuments = {
@@ -315,10 +334,9 @@ SurfaceDialog {
         suspendedDocuments = null
         if (!exactDocumentOrigin(origin)) return false
         items = Array.from(controller.resultItems(jobIndex))
-        const reusable = new Set(items.filter(item => item.canReuse).map(item => item.path))
-        if (selected.some(path => !reusable.has(path))) {
-            notice = qsTr("返回后有已勾选项发生变化或不可用，未自动取消勾选。请先重新检查。")
-        }
+        // Keep every selection. The live warning distinguishes how to recover
+        // and disappears as soon as the user resolves the issue.
+        notice = ""
         reopenAfterDocumentRequest(origin.scroll)
         return true
     }
@@ -405,6 +423,13 @@ SurfaceDialog {
     }
 
     contentItem: ColumnLayout {
+        TaskFeedbackReceipt {
+            objectName: "resultsErrorFeedback"
+            Layout.fillWidth: true
+            controller: dialog.controller; taskId: dialog.taskId
+            onRetryNotice: message => dialog.notice = message
+        }
+
         spacing: 8
         RowLayout {
             Layout.fillWidth: true
@@ -420,7 +445,7 @@ SurfaceDialog {
                 objectName: "refreshTaskResults"
                 compact: true
                 text: "重新检查"
-                visible: dialog.items.length > 0
+                visible: dialog.items.length > 0 || dialog.selected.length > 0
                 onClicked: dialog.recheck()
             }
             GlowButton {
@@ -476,24 +501,36 @@ SurfaceDialog {
         }
         RowLayout {
             Layout.fillWidth: true
-            visible: dialog.hiddenCount > 0
+            visible: !!dialog.selectionIssue
             Label {
+                objectName: "resultSelectionWarning"
                 Layout.fillWidth: true
-                text: "筛选外还有 " + dialog.hiddenCount + " 项已勾选，请先查看所选或仅保留当前匹配项。"
+                text: dialog.selectionIssue
+                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: Theme.warning
             }
             GlowButton {
                 objectName: "reviewAllResultSelections"
+                visible: dialog.hiddenCount > 0
                 compact: true
                 text: "查看所选"
                 onClicked: { dialog.resetFilters(); dialog.stateFilter = 3 }
             }
             GlowButton {
                 objectName: "keepMatchingResults"
+                visible: dialog.hiddenCount > 0 && !dialog.missingSelection.length && !dialog.visibleIssueCount
                 compact: true
-                text: "仅留匹配"
+                text: qsTr("仅留可用匹配")
                 onClicked: dialog.selected = dialog.matchedSelection.slice()
+            }
+            GlowButton {
+                objectName: "dropUnlistedResultSelections"
+                visible: dialog.missingSelection.length > 0
+                compact: true
+                text: qsTr("取消缺失勾选")
+                Accessible.description: qsTr("只取消已移出结果清单的勾选，不删除文件。")
+                onClicked: dialog.selected = dialog.selected.filter(path => dialog.recordedPaths.has(path))
             }
         }
         RowLayout {
@@ -550,10 +587,12 @@ SurfaceDialog {
                 width: ListView.view.width - 8
                 CheckBox {
                     objectName: "selectTaskResult"
-                    enabled: entry.modelData.canReuse
+                    enabled: entry.modelData.canReuse || dialog.selectedSet.has(entry.modelData.path)
                     checked: dialog.selectedSet.has(entry.modelData.path)
                     onToggled: dialog.choose(entry.modelData.path, checked)
                     Accessible.name: "选择 " + (entry.modelData.relativeName || entry.modelData.name)
+                    Accessible.description: !entry.modelData.canReuse && checked
+                        ? qsTr("此结果已不可用，只能取消勾选。") : ""
                 }
                 ItemDelegate {
                     Layout.fillWidth: true
@@ -630,7 +669,7 @@ SurfaceDialog {
                         !dialog.documentPreviewAvailable ? qsTr("请先返回或关闭已有的阅读会话。") :
                         !dialog.hasReadingSnapshot(entry.modelData)
                             ? qsTr("此结果缺少文件大小或修改时间记录，请用原打开方式。")
-                            : qsTr("只可阅读已完成且可核实的任务结果。")
+                            : qsTr("只可阅读已成功写入且可核实的任务结果。")
                     ToolTip.visible: hovered
                     ToolTip.text: Accessible.description
                     onClicked: dialog.readItem(entry.modelData.path)
@@ -654,7 +693,7 @@ SurfaceDialog {
             Layout.fillWidth: true
             text: dialog.notice || (dialog.ready && !!dialog.taskId && !dialog.forLibrary
                 ? "加入资料库时，请选 1–200 个文件，不含文件夹。" :
-                dialog.selected.length && !dialog.hiddenCount ? dialog.documentReadIssue : "")
+                dialog.selected.length && !dialog.selectionIssue ? dialog.documentReadIssue : "")
             visible: !!text
             textFormat: Text.PlainText
             wrapMode: Text.Wrap

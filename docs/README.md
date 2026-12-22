@@ -1,6 +1,6 @@
 # 万象文档中心
 
-当前正式版：**3.1.0（Windows x64）**。[下载与安装](INSTALL.md) · [更新日志](../CHANGELOG.md)
+当前文档适用版本为 **3.1.1（Windows x64）**。[下载与安装](INSTALL.md) · [更新日志](../CHANGELOG.md)
 
 | 读者 | 入口 |
 | --- | --- |

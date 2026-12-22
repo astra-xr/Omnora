@@ -1,4 +1,5 @@
 #include "taskhistoryreview.h"
+#include "taskfeedback.h"
 #include "historyreview.h"
 #include "workerprotocol.h"
 
@@ -28,7 +29,7 @@ QStringList diagnosticToolIds(const QJsonObject &request)
 static QString phaseFor(const QVariantMap &event)
 {
  static const QHash<QString, QString> phases{{"等待", "queued"}, {"运行中", "running"}, {"完成", "completed"},
-     {"失败", "failed"}, {"已取消", "cancelled"}, {"已中断", "interrupted"}, {"待人工确认", "approval_required"},
+     {"失败", "failed"}, {"部分成功", "partial"}, {"已取消", "cancelled"}, {"已中断", "interrupted"}, {"待人工确认", "approval_required"},
      {"可继续", "resumable"}};
  return phases.value(event.value("state").toString(), "unknown");
 }
@@ -41,14 +42,9 @@ static bool validReportId(const QString &id)
 
 static QVariantMap diagnosticEvent(const QVariantMap &event, bool includeWallClock = true)
 {
- static const QSet<QString> errorCodes{"unsupported_protocol", "invalid_request", "missing_dependency",
-     "engine_failed", "timeout", "file_not_found", "permission_denied", "file_conflict", "io_error",
-     "invalid_argument", "task_failed", "insufficient_space", "approval_required", "cancelled", "cancel_timeout",
-     "process_start_failed", "process_crashed", "protocol_error", "invalid_output", "process_exit_failed",
-     "interrupted", "temp_directory_failed"};
  QVariantMap result{{"phase", phaseFor(event)}};
  const auto code = event.value("errorCode").toString();
- if (!code.isEmpty()) result.insert("error_code", errorCodes.contains(code) ? code : QStringLiteral("unknown_error"));
+ if (!code.isEmpty()) result.insert("error_code", TaskFeedback::knownCode(code) ? code : QStringLiteral("unknown_error"));
  const auto attempt = event.value("attempt").toInt();
  if (attempt > 0) result.insert("attempt", attempt);
  const auto timestamp = event.value("timestamp").toLongLong();
@@ -69,31 +65,6 @@ static void collectEngines(QVariantMap &engines, const QVariantMap &spec)
  }
 }
 
-static QString supportHint(const QString &code)
-{
- if (code == "file_not_found") return QStringLiteral("找不到文件。检查文件是否移走、改名，或存储设备是否断开。");
- if (code == "permission_denied") return QStringLiteral("访问受限。检查输入可读、输出目录可写，文件未被占用。");
- if (code == "file_conflict") return QStringLiteral("文件冲突。先核对已有结果，再选择新的输出位置。");
- if (code == "insufficient_space") return QStringLiteral("空间不足。检查输出盘和临时目录所在磁盘的可用空间。");
- if (code == "io_error" || code == "temp_directory_failed")
-  return QStringLiteral("读写异常。检查磁盘空间、连接和临时目录权限。");
- if (code == "missing_dependency" || code == "process_start_failed")
-  return QStringLiteral("依赖缺失或进程无法启动。在设置中检查处理引擎是否可用。");
- if (code == "invalid_argument" || code == "invalid_request")
-  return QStringLiteral("请求无效。核对文件类型、数量和工具参数。");
- if (code == "unsupported_protocol" || code == "protocol_error")
-  return QStringLiteral("通信异常。检查应用和处理引擎版本是否匹配。");
- if (code == "timeout") return QStringLiteral("处理超时。检查资源占用，必要时分批处理。");
- if (code == "interrupted" || code == "cancel_timeout")
-  return QStringLiteral("任务中断或取消超时。先检查输出，避免重复执行。");
- if (code == "cancelled") return QStringLiteral("任务已取消，不代表处理失败。");
- if (code == "approval_required") return QStringLiteral("任务等待确认。请在任务列表核对后再决定是否继续。");
- if (code == "invalid_output") return QStringLiteral("结果未通过检查。请保留原件，核对输出文件是否完整。");
- if (code == "engine_failed" || code == "process_crashed" || code == "process_exit_failed")
-  return QStringLiteral("处理引擎异常。检查引擎状态和输入文件能否正常打开。");
- return QStringLiteral("请在任务历史中查看对应执行记录，确认原因后再决定是否重试。");
-}
-
 // Render only the locally projected summary, never worker messages, UI text or
 // caller-provided JSON. Keep the selected scope in the exact reviewed bytes.
 static QString readableSummary(const QVariantMap &report)
@@ -101,7 +72,8 @@ static QString readableSummary(const QVariantMap &report)
  const auto stats = report.value("summary").toMap();
  const auto codes = stats.value("error_codes").toMap();
  const auto engines = report.value("catalogue_engine_availability").toMap();
- const bool problems = report.value("event_filter").toString() == "failed_or_interrupted";
+ const bool problems = report.value("event_filter").toString() != "all";
+ const bool partial = stats.value("partial").toInt() > 0;
  const auto version = report.value("application_version").toString();
  static const QRegularExpression release(R"(\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z)");
  const bool single = report.value("report").toString() == "single_task_log";
@@ -110,7 +82,7 @@ static QString readableSummary(const QVariantMap &report)
          .arg(release.match(version).hasMatch() ? version : QStringLiteral("未知"))
          .arg(report.value("worker_protocol_version").toInt()),
      (single ? QStringLiteral("范围：仅本次所选任务，%1，最近 %2 条") : QStringLiteral("范围：%1，最近 %2 条"))
-         .arg(problems ? QStringLiteral("仅失败与中断") : QStringLiteral("全部事件"))
+         .arg(problems ? (partial ? QStringLiteral("含失败、部分成功与中断") : QStringLiteral("仅失败与中断")) : QStringLiteral("全部事件"))
          .arg(report.value("event_limit").toInt())};
  if (!report.value("history_available").toBool())
   lines << QStringLiteral("历史暂不可读，无法统计任务事件。");
@@ -121,6 +93,7 @@ static QString readableSummary(const QVariantMap &report)
   lines << QStringLiteral("共 %1 条事件，涉及 %2 个任务。失败 %3 次，中断 %4 次。")
       .arg(stats.value("events").toInt()).arg(stats.value("tasks").toInt())
       .arg(stats.value("failed").toInt()).arg(stats.value("interrupted").toInt());
+  if (partial) lines << QStringLiteral("其中另有 %1 次部分成功；没有将它们计作全部失败。").arg(stats.value("partial").toInt());
   lines << QStringLiteral("按事件计数，同一任务可以出现多次。");
   if (!codes.isEmpty()) {
    lines << QStringLiteral("\n状态码与排查建议");
@@ -129,7 +102,7 @@ static QString readableSummary(const QVariantMap &report)
     return codes.value(a).toInt() > codes.value(b).toInt();
    });
    for (const auto &key : keys)
-    lines << QStringLiteral("%1 次 · %2：%3").arg(codes.value(key).toInt()).arg(key, supportHint(key));
+    lines << QStringLiteral("%1 次 · %2：%3").arg(codes.value(key).toInt()).arg(key, TaskFeedback::hint(key));
   } else if (stats.value("failed").toInt() || stats.value("interrupted").toInt())
    lines << QStringLiteral("未记录状态码，请在任务历史中查看执行记录。");
  }
@@ -157,13 +130,14 @@ static QString renderLog(const std::optional<QVariantList> &latestEvents, const 
  QHash<QString, qint64> firstSeen;
  QVariantList events;
  QVariantMap errorCounts;
- int failed = 0, interrupted = 0;
+ int failed = 0, interrupted = 0, partial = 0;
  for (qsizetype i = std::min<qsizetype>(total, limit); i > 0; --i) {
   const auto record = latestEvents->at(i - 1).toMap();
   auto event = diagnosticEvent(record, false);
   const auto phase = event.value("phase").toString();
   if (phase == "failed") ++failed;
   else if (phase == "interrupted") ++interrupted;
+  else if (phase == "partial") ++partial;
   else if (problemsOnly) return {}; // Never label an unfiltered result as problems-only.
   const auto code = event.value("error_code").toString(); // Already allow-listed.
   if (!code.isEmpty()) errorCounts.insert(code, errorCounts.value(code).toInt() + 1);
@@ -182,10 +156,10 @@ static QString renderLog(const std::optional<QVariantList> &latestEvents, const 
  const QVariantMap report{{"schema_version", 1}, {"report", single ? "single_task_log" : "application_log"},
      {"application_version", QCoreApplication::applicationVersion()}, {"worker_protocol_version", WorkerProtocol::version},
      {"catalogue_engine_availability", engines}, {"history_available", latestEvents.has_value()},
-     {"event_filter", problemsOnly ? "failed_or_interrupted" : "all"},
+     {"event_filter", problemsOnly ? (partial ? "failed_interrupted_or_partial" : "failed_or_interrupted") : "all"},
      {"event_limit", limit}, {"events_truncated", total > limit}, {"summary_only", summaryOnly}, {"events", events},
      {"summary", QVariantMap{{"events", std::min<qsizetype>(total, limit)}, {"tasks", references.size()},
-                             {"failed", failed}, {"interrupted", interrupted},
+                             {"failed", failed}, {"interrupted", interrupted}, {"partial", partial},
                              {"error_codes", errorCounts}}}};
  if (format == "txt") return readableSummary(report);
  return QString::fromUtf8(QJsonDocument::fromVariant(report).toJson(QJsonDocument::Indented));
@@ -204,7 +178,7 @@ QVariantMap taskLog(const std::optional<QVariantList> &latestEvents, const QVari
  if (taskId.size() != 32 || !validReportId(taskId) || !latestEvents || latestEvents->isEmpty()) return {};
  const auto latest = latestEvents->first().toMap();
  const auto phase = phaseFor(latest);
- if (phase != "failed" && phase != "interrupted") return {};
+ if (phase != "failed" && phase != "partial" && phase != "interrupted") return {};
  const auto job = std::find_if(jobs.cbegin(), jobs.cend(), [&](const auto &entry) {
   return entry.toMap().value("taskId").toString() == taskId;
  });
@@ -236,7 +210,7 @@ QVariantMap compareResults(const QVariantList &jobs, const QString &before, cons
  };
  const auto first = lookup(before);
  const auto second = lookup(after);
- const QStringList eligible{"完成", "失败", "已取消", "已中断"};
+ const QStringList eligible{"完成", "部分成功", "失败", "已取消", "已中断"};
  if (!eligible.contains(first.value("state").toString()) || !eligible.contains(second.value("state").toString()))
   return {{"error", QStringLiteral("任务记录不可用，或尚未完成")}};
  return HistoryReview::compare(first, second);
@@ -252,7 +226,7 @@ QString diagnostic(const QVariantList &jobs, const QString &taskId, const EventL
  const auto row = job->toMap();
  auto task = diagnosticEvent(row);
  const auto phase = task.value("phase").toString();
- if (phase != "failed" && phase != "interrupted" && phase != "cancelled") return {};
+ if (phase != "failed" && phase != "partial" && phase != "interrupted" && phase != "cancelled") return {};
  const auto records = eventsFor(taskId);
  QVariantList events;
  for (const auto &record : records.mid(0, 100)) events.prepend(diagnosticEvent(record.toMap()));

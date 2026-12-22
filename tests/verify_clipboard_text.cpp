@@ -1,4 +1,5 @@
 #include "clipboardtext.h"
+#include "selftestclipboard.h"
 
 #include <QCoreApplication>
 #include <QEventLoop>
@@ -15,6 +16,23 @@ static int isolatedChecks()
         ClipboardText::write(nullptr, QString(500'001, u'x')) == ClipboardText::write(nullptr, sample) ||
         ClipboardText::write(nullptr, QStringLiteral("a\0b")) == ClipboardText::write(nullptr, sample))
         return 1;
+    // The synthetic MIME object stands in for a foreign image/file list. A
+    // normal interactive self-test must not even enter the backend callback.
+    QMimeData foreign;
+    const auto marker = QByteArray::fromHex("00ff8081");
+    foreign.setData("application/x-omnora-test-only", marker);
+    int visits = 0;
+    const auto replacingProbe = [&] { ++visits; foreign.clear(); return false; };
+    for (const auto platform : {u"windows", u"xcb", u"wayland", u"cocoa", u"minimal"})
+        for (const auto value : {"", "0", "yes", "01", "1 "})
+            if (!SelfTest::ExcerptClipboard::whenAllowed(platform, value, "policy", replacingProbe))
+                return 5;
+    if (visits != 0 || foreign.data("application/x-omnora-test-only") != marker) return 6;
+    if (SelfTest::ExcerptClipboard::whenAllowed(u"windows", "1", "explicit", replacingProbe) ||
+        visits != 1 || !foreign.formats().isEmpty()) return 7;
+    if (!SelfTest::ExcerptClipboard::whenAllowed(u"offscreen", "", "virtual", [&] { ++visits; return true; })
+        || visits != 2) return 8;
+
     QMimeData submitted, other;
     submitted.setText(sample);
     other.setText(sample);

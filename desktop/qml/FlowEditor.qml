@@ -21,11 +21,19 @@ SurfaceDialog {
     property var nodes: []
     property string chosenId: ""
     property string notice: ""
+    property string currentRunId: ""
+    signal taskSubmitted(string taskId)
     property string wireSource: ""
     property point wireEnd: Qt.point(0, 0)
     property var moving: null
     property bool showNodeProperties: true
     property bool reviewed: false
+    // TextField.editingFinished is not sent when a canvas MouseArea changes
+    // selection without taking keyboard focus. Keep only the latest user edit,
+    // tied to the originating node, until focus, selection or a snapshot settles it.
+    property var pendingNodeEdit: null
+    onChosenIdChanged: flushNodeEdit()
+    onShowNodePropertiesChanged: if (!showNodeProperties) flushNodeEdit()
     readonly property var selected: nodes.find(node => node.id === chosenId) || null
     readonly property var tools: Array.from(controller.tools).filter(item => item.id !== "folder.batch"
         && !item.params.some(param => param.kind === "password"))
@@ -135,6 +143,7 @@ SurfaceDialog {
     }
 
     function show(paths, output) {
+        currentRunId = ""
         files = Array.from(paths)
         outputDirectory = output
         notice = ""
@@ -155,6 +164,7 @@ SurfaceDialog {
     }
 
     function template() {
+        pendingNodeEdit = null // a replacement graph may reuse the same node IDs
         nodes = [
             {id: "pdf", kind: "filter", from: ["input"], extensions: ["pdf"]},
             {id: "images", kind: "filter", from: ["input"], extensions: ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"]},
@@ -207,12 +217,52 @@ SurfaceDialog {
         chosenId = node.id
     }
 
+    component NodeTextField: TextField {
+        required property string editField
+        property string editOp: ""
+        onTextEdited: {
+            const previous = editor.pendingNodeEdit
+            if (previous && (previous.id !== editor.chosenId || previous.field !== editField || previous.op !== editOp))
+                editor.flushNodeEdit()
+            if (acceptableInput && editor.selected)
+                editor.pendingNodeEdit = {id: editor.chosenId, field: editField, op: editOp, raw: text}
+        }
+        onEditingFinished: {
+            const pending = editor.pendingNodeEdit
+            if (pending && pending.field === editField && pending.op === editOp)
+                editor.flushNodeEdit()
+        }
+    }
+
+    function flushNodeEdit() {
+        const edit = pendingNodeEdit
+        if (!edit) return
+        pendingNodeEdit = null
+        const node = nodes.find(item => item.id === edit.id)
+        if (!node) return
+        let patch
+        if (edit.op) {
+            if (node.kind !== "filter") return
+            const value = edit.field === "name" ? edit.raw.trim() : edit.raw === "" ? null : Number(edit.raw)
+            patch = conditionPatch(node, edit.field, edit.op, value)
+        } else if (edit.field === "group") {
+            patch = {group: edit.raw.trim()}
+        } else if (edit.field === "prompt" && node.kind === "approval") {
+            patch = {prompt: edit.raw}
+        } else if (edit.field === "extensions" && node.kind === "filter") {
+            patch = {extensions: edit.raw.split(/[,，\s]+/).filter(Boolean).map(ext => ext.replace(/^\./, ""))}
+        } else return
+        nodes = nodes.map(item => item.id === edit.id ? Object.assign({}, item, patch) : item)
+    }
+
     function update(fields) {
+        flushNodeEdit()
         nodes = nodes.map(node => node.id === chosenId ? Object.assign({}, node, fields) : node)
     }
 
     function chooseTool(toolId) {
         const tool = tools.find(item => item.id === toolId)
+        if (!tool || selected?.kind !== "tool" || selected.tool === toolId) return
         update({tool: toolId, params: {}, mode: tool && tool.minimum > 1 ? "batch" : selected.mode || "each"})
     }
 
@@ -306,10 +356,15 @@ SurfaceDialog {
         return Array.from(result, ([name, bounds]) => ({name, bounds}))
     }
 
-    function editCondition(field, op, value) {
-        const rest = (selected.conditions || []).filter(item => item.field !== field || item.op !== op)
+    function conditionPatch(node, field, op, value) {
+        const rest = (node.conditions || []).filter(item => item.field !== field || item.op !== op)
         if (value !== null && value !== "") rest.push({field, op, value})
-        update({conditions: rest})
+        return {conditions: rest}
+    }
+
+    function editCondition(field, op, value) {
+        flushNodeEdit() // don't construct a second rule from stale conditions
+        if (selected) update(conditionPatch(selected, field, op, value))
     }
 
     function condition(field, op) {
@@ -318,11 +373,13 @@ SurfaceDialog {
     }
 
     function model() {
+        flushNodeEdit()
         return {version: 1, nodes: nodes}
     }
 
     function planFor(stopId) {
         if (!stopId) return model()
+        flushNodeEdit()
         const required = new Set()
         const queue = [stopId]
         while (queue.length) {
@@ -364,11 +421,14 @@ SurfaceDialog {
             previewBox.showPlan(stopId)
             return
         }
+        const size = controller.jobs?.length || 0
         notice = controller.submitGraph(planFor(stopId), files, outputDirectory)
-        if (!notice) afterSubmit(stopId)
+        if (!notice) afterSubmit(stopId, controller.jobs?.length > size ? controller.jobs[controller.jobs.length - 1].taskId : "")
     }
 
-    function afterSubmit(stopId) {
+    function afterSubmit(stopId, taskId) {
+        currentRunId = taskId || ""
+        if (currentRunId) taskSubmitted(currentRunId)
         if (stopId) notice = "已提交所选节点及其上游，可在任务中心查看产物"
         else close()
     }
@@ -402,6 +462,7 @@ SurfaceDialog {
             }
             if (Object.keys(arrange(plan.nodes)).length !== plan.nodes.length + 1)
                 throw Error("工作流包含循环连接")
+            pendingNodeEdit = null // never transfer a draft into a newly loaded graph
             nodes = plan.nodes
             chosenId = nodes[0].id
             if (portable) {
@@ -464,10 +525,11 @@ SurfaceDialog {
         objectName: "editorFlowPreview"
         controller: editor.controller
         editorRef: editor
-        onSubmitted: editor.afterSubmit(stopId)
+        onSubmitted: taskId => editor.afterSubmit(stopId, taskId)
         onLocate: (id, advice) => editor.locateNode(id, advice)
     }
     onClosed: {
+        flushNodeEdit()
         previewBox.close()
         reviewed = false
     }
@@ -664,7 +726,12 @@ SurfaceDialog {
                 text: "确认试跑"
                 enabled: !!sampleConfirm.snapshot && sampleConfirm.samples.length > 0
                 onClicked: {
+                    const size = editor.controller.jobs?.length || 0
                     const error = editor.controller.submitGraphSample(sampleConfirm.snapshot, sampleConfirm.samples)
+                    if (!error && editor.controller.jobs?.length > size) {
+                        editor.currentRunId = editor.controller.jobs[editor.controller.jobs.length - 1].taskId || ""
+                        if (editor.currentRunId) editor.taskSubmitted(editor.currentRunId)
+                    }
                     editor.notice = error || "样本试跑已入队；可在任务历史查看进度与临时输出。"
                     sampleConfirm.close()
                 }
@@ -815,10 +882,13 @@ SurfaceDialog {
                             Port { nodeId: "input"; canvasItem: flowCanvas; outputPort: true; x: 125; y: 14 }
                         }
                         Repeater {
-                            model: editor.nodes
+                            // A property commit during a mouse press must not destroy
+                            // the pressed card and cancel a node drag.
+                            model: editor.nodes.length
                             delegate: GlowButton {
                                 id: card
-                                required property var modelData
+                                required property int index
+                                readonly property var modelData: editor.nodes[index] || {id: "", kind: "", from: []}
                                 readonly property var point: editor.diagram[modelData.id]
                                 visible: !!point
                                 x: point ? point.x : 0
@@ -826,7 +896,7 @@ SurfaceDialog {
                                 width: 136; height: 44
                                 centered: false
                                 glyph: modelData.kind === "filter" ? "code" : "grid"
-                                text: editor.nodeLabel(modelData)
+                                text: modelData.id ? editor.nodeLabel(modelData) : ""
                                 caption: modelData.id
                                 selected: editor.chosenId === modelData.id
                                 onClicked: editor.chosenId = modelData.id
@@ -870,13 +940,13 @@ SurfaceDialog {
                     width: properties.availableWidth - 5
                     spacing: 7
                     Label { text: editor.selected ? editor.selected.id : "选择节点以编辑"; font.bold: true }
-                    TextField {
+                    NodeTextField {
+                        editField: "group"
                         visible: !!editor.selected
                         Layout.fillWidth: true
                         text: editor.selected ? editor.selected.group || "" : ""
                         placeholderText: "分组名称（选填）"
                         maximumLength: 40
-                        onEditingFinished: if (editor.selected) editor.update({group: text.trim()})
                     }
                     Label { text: "上游连接"; visible: !!editor.selected; color: Theme.muted }
                     Repeater {
@@ -891,12 +961,12 @@ SurfaceDialog {
                         }
                     }
                     Label { text: "后缀条件"; visible: !!editor.selected && editor.selected.kind === "filter"; color: Theme.muted }
-                    TextField {
+                    NodeTextField {
+                        editField: "extensions"
                         visible: !!editor.selected && editor.selected.kind === "filter"
                         Layout.fillWidth: true
                         text: visible ? (editor.selected.extensions || []).join(", ") : ""
                         placeholderText: "例如 pdf, png"
-                        onEditingFinished: editor.update({extensions: text.split(/[,，\s]+/).filter(Boolean).map(ext => ext.replace(/^\./, ""))})
                     }
                     ComboBox {
                         visible: !!editor.selected && editor.selected.kind === "filter"
@@ -905,28 +975,29 @@ SurfaceDialog {
                         currentIndex: visible && editor.selected.match === "exclude" ? 1 : 0
                         onActivated: editor.update({match: currentIndex ? "exclude" : "include"})
                     }
-                    TextField {
+                    NodeTextField {
+                        editField: "name"; editOp: "glob"
                         visible: !!editor.selected && editor.selected.kind === "filter"
                         Layout.fillWidth: true
                         placeholderText: "文件名通配符，如 扫描*.pdf"
                         text: editor.condition("name", "glob") || ""
                         maximumLength: 128
-                        onEditingFinished: if (editor.selected) editor.editCondition("name", "glob", text.trim())
                     }
                     Repeater {
-                        model: editor.selected && editor.selected.kind === "filter" ? [
+                        model: [
                             {field: "bytes", op: "gte", label: "最小文件大小（字节）"},
                             {field: "bytes", op: "lte", label: "最大文件大小（字节）"},
                             {field: "pages", op: "gte", label: "最少 PDF 页数"},
                             {field: "pages", op: "lte", label: "最多 PDF 页数"}
-                        ] : []
-                        delegate: TextField {
+                        ]
+                        delegate: NodeTextField {
                             required property var modelData
+                            editField: modelData.field; editOp: modelData.op
+                            visible: editor.selected?.kind === "filter"
                             Layout.fillWidth: true
                             placeholderText: modelData.label
                             text: String(editor.condition(modelData.field, modelData.op) ?? "")
                             validator: RegularExpressionValidator { regularExpression: /^\d{0,15}$/ }
-                            onEditingFinished: editor.editCondition(modelData.field, modelData.op, text ? Number(text) : null)
                         }
                     }
                     ComboBox {
@@ -936,13 +1007,13 @@ SurfaceDialog {
                         currentIndex: editor.condition("pdf_text", "eq") === null ? 0 : editor.condition("pdf_text", "eq") ? 1 : 2
                         onActivated: editor.editCondition("pdf_text", "eq", currentIndex ? currentIndex === 1 : null)
                     }
-                    TextField {
+                    NodeTextField {
+                        editField: "prompt"
                         visible: !!editor.selected && editor.selected.kind === "approval"
                         Layout.fillWidth: true
                         placeholderText: "给审阅者的检查说明"
                         maximumLength: 240
                         text: visible ? editor.selected.prompt || "" : ""
-                        onEditingFinished: if (visible) editor.update({prompt: text})
                     }
                     ComboBox {
                         visible: !!editor.spec
@@ -986,6 +1057,11 @@ SurfaceDialog {
                     }
                 }
             }
+        }
+        TaskFeedbackReceipt {
+            Layout.fillWidth: true
+            controller: editor.controller; taskId: editor.currentRunId
+            onRetryNotice: message => editor.notice = message
         }
         Label { Layout.fillWidth: true; text: editor.notice; visible: !!text; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; color: Theme.secondary }
     }

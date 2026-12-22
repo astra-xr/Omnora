@@ -245,6 +245,22 @@ Item {
             compare(backend.externalOpens[0].path, legacy.path)
             compare(backend.documentChecks.length, 0)
         }
+        function test_partialReadingRequiresSuccessfulMemberAndCompletedReceipt() {
+            const index = dialog.jobIndex
+            const old = backend.jobs[index]
+            const update = (state, batch) => {
+                const rows = backend.jobs.slice()
+                rows[index] = Object.assign({}, old, {state, batch})
+                backend.jobs = rows
+            }
+            update("部分成功", {total:2, succeeded:1, failed:1, failures:[{index:1, name:"bad.pdf", code:"invalid_pdf", message:"无法读取 PDF"}]})
+            verify(dialog.documentSourceReady)
+            update("部分成功", {total:2, succeeded:0, failed:2, failures:[]})
+            verify(!dialog.documentSourceReady)
+            update("已取消", {total:2, succeeded:0, failed:0, uncommitted:2, cancelled:true, failures:[]})
+            verify(!dialog.documentSourceReady)
+        }
+
         function test_documentBatchRequiresWholeVisibleSelectionAndResultOrder() {
             const results = [row("作业/a.CSV"), row("截图.JPG"), row("作业/b.MD"), row("作业/c.PDF")]
             backend.current = results
@@ -346,8 +362,102 @@ Item {
             compare(dialog.selected, [files[28].path])
             verify(dialog.items[28].sizeChanged)
             verify(!dialog.canReadSelection)
-            verify(dialog.notice.includes("未自动取消勾选"))
+            const warning = findChild(dialog, "resultSelectionWarning")
+            verify(warning.visible && warning.text.includes("筛选外还有 1 项"))
             verify(!dialog.resumeDocuments("source", "/private-root"))
+        }
+        function test_removeChangedSelectionAfterReader_data() {
+            return [{tag:"鼠标", keyboard:false}, {tag:"空格键", keyboard:true}]
+        }
+        function test_removeChangedSelectionAfterReader(data) {
+            const files = [row("保留/甲.md"), row("变化/乙.txt"), row("保留/丙.md")]
+            backend.current = files
+            open()
+            click("toggleResultMatches")
+            click("taskResultsReadSelected")
+            tryVerify(() => backend.openedDocuments.length === 1)
+            backend.current = [files[0], Object.assign({}, files[1], {canReuse:false, sizeChanged:true}), files[2]]
+            verify(dialog.resumeDocuments("source", "/private-root"))
+            tryCompare(dialog, "opened", true)
+            const rows = findChild(dialog, "taskResultRows")
+            rows.forceLayout()
+            tryVerify(() => !!rows.itemAtIndex(1))
+            const changed = findChild(rows.itemAtIndex(1), "selectTaskResult")
+            verify(changed.checked)
+            verify(!dialog.ready && !dialog.canReadSelection && !dialog.forLibrary)
+            if (data.keyboard) {
+                win.requestActivate()
+                tryCompare(win, "active", true)
+                changed.forceActiveFocus(Qt.TabFocusReason)
+                tryCompare(changed, "activeFocus", true)
+                keyClick(Qt.Key_Space)
+            } else {
+                mouseClick(changed)
+            }
+            tryCompare(dialog, "selected", [files[0].path, files[2].path])
+            verify(!changed.enabled && !changed.checked)
+            verify(!findChild(dialog, "resultSelectionWarning").visible)
+            verify(!dialog.notice)
+            dialog.choose(files[1].path, true)
+            compare(dialog.selected, [files[0].path, files[2].path])
+            verify(dialog.ready && dialog.canReadSelection && dialog.forLibrary)
+            compare(backend.handedOff, [])
+        }
+        function test_separateUnlistedAndFilteredSelectionAfterReader() {
+            const files = [row("原样.md"), row("将移出结果清单.md"), row("被改写.md")]
+            backend.current = files
+            open()
+            click("toggleResultMatches")
+            click("taskResultsReadSelected")
+            tryVerify(() => backend.openedDocuments.length === 1)
+            backend.current = [files[0], Object.assign({}, files[2], {canReuse:false, available:false})]
+            verify(dialog.resumeDocuments("source", "/private-root"))
+            tryCompare(dialog, "opened", true)
+            compare(dialog.hiddenCount, 0) // A listed but unusable row is not hidden by a filter.
+            compare(dialog.missingSelection.length, 1)
+            compare(dialog.visibleIssueCount, 1)
+            dialog.query = "原样"
+            compare(dialog.hiddenCount, 1)
+            compare(dialog.missingSelection.length, 1)
+            compare(dialog.visibleIssueCount, 0)
+            click("dropUnlistedResultSelections")
+            compare(dialog.selected, [files[0].path, files[2].path])
+            verify(!dialog.ready) // Never discard the hidden selection implicitly.
+            click("reviewAllResultSelections")
+            compare(dialog.hiddenCount, 0)
+            compare(dialog.visibleIssueCount, 1)
+            compare(dialog.displayedItems.length, 2)
+            verify(!dialog.useSelected())
+            const rows = findChild(dialog, "taskResultRows")
+            rows.forceLayout()
+            tryVerify(() => !!rows.itemAtIndex(1))
+            mouseClick(findChild(rows.itemAtIndex(1), "selectTaskResult"))
+            tryCompare(dialog, "selected", [files[0].path])
+            verify(dialog.ready)
+            compare(backend.checks, 0)
+            compare(backend.handedOff, [])
+        }
+        function test_everyResultUnlistedAfterReader() {
+            const files = [row("原文件.txt")]
+            backend.current = files
+            open()
+            click("toggleResultMatches")
+            click("taskResultsReadSelected")
+            tryVerify(() => backend.openedDocuments.length === 1)
+            backend.current = []
+            verify(dialog.resumeDocuments("source", "/private-root"))
+            tryCompare(dialog, "opened", true)
+            compare(dialog.selected, [files[0].path])
+            compare(dialog.hiddenCount, 0)
+            verify(findChild(dialog, "resultSelectionWarning").text.includes("不在结果清单"))
+            verify(!dialog.openLibrary() && !dialog.useSelected() && !dialog.readSelected())
+            click("dropUnlistedResultSelections")
+            compare(dialog.selected, [])
+            verify(!findChild(dialog, "resultSelectionWarning").visible)
+            verify(!dialog.notice && !dialog.ready)
+            compare(backend.checks, 0)
+            compare(backend.handedOff, [])
+            compare(backend.externalOpens, [])
         }
         function test_documentReturnRefusesReplacedRecordAndNewShowDiscardsPausedContext() {
             backend.current = [row("阶段结果.PDF")]

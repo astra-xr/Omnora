@@ -32,7 +32,7 @@ SurfaceDialog {
     onSecondIdChanged: invalidateDocumentPair()
     onClosed: finishPairRequest()
     readonly property var eligible: controller.jobs.slice().reverse()
-        .filter(job => !!job.taskId && ["完成", "失败", "已取消", "已中断"].includes(job.state))
+        .filter(job => !!job.taskId && ["完成", "部分成功", "失败", "已取消", "已中断"].includes(job.state))
         .map(job => ({
             id: job.taskId,
             text: job.title + " · " + job.state + " · " + job.taskId.slice(0, 8)

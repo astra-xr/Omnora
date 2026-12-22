@@ -169,38 +169,43 @@ def join_csv(ctx, inputs, params):
             raise ValueError(f'右表第 {index + 2} 条逻辑记录的键重复；须先确认每组键只对应一条记录')
         lookup[key] = index
 
-    joined, used = [], set()
-    matched = blank = 0
+    used = set()
+    matched = blank = emitted = 0
     empty = [''] * len(extra)
     width = len(headers)
-    for index, row in enumerate(left_rows):
-        if index % 128 == 0:
-            ctx.check()
-        key = _key(row, left_slots, '左表', index + 2)
-        right_index = lookup.get(key)
-        blank += key is None
-        if right_index is not None:
-            matched += 1
-            used.add(right_index)
-            additions = [right_rows[right_index][i] for i in extra]
-        elif mode == 'left':
-            additions = empty
-        else:
-            continue
-        if (len(joined) + 1) * width > MAX_CELLS:
-            raise ValueError('关联后的输出超过 100 万单元格')
-        joined.append(row + additions)
+    row_budget = MAX_CELLS // width
+
+    def joined_rows():
+        nonlocal matched, blank, emitted
+        for index, row in enumerate(left_rows):
+            if index % 128 == 0:
+                ctx.check()
+            key = _key(row, left_slots, '左表', index + 2)
+            right_index = lookup.get(key)
+            blank += key is None
+            if right_index is not None:
+                matched += 1
+                used.add(right_index)
+                additions = [right_rows[right_index][i] for i in extra]
+            elif mode == 'left':
+                additions = empty
+            else:
+                continue
+            if emitted >= row_budget:
+                raise ValueError('关联后的输出超过 100 万单元格')
+            emitted += 1
+            yield row + additions
 
     check_sources(paths, stamps, action='关联')
     ctx.tick(3, 4, '写入关联 CSV')
     target = ctx.path('csv-joined.csv')
-    counts = write_csv(ctx, target, headers, [(headers, joined)])
+    counts = write_csv(ctx, target, headers, [(headers, joined_rows())])
     counts['missing_cells_filled'] = (len(left_rows) - matched) * len(extra) if mode == 'left' else 0
     summary = dict(schema_version=1, mode=mode, left_rows=len(left_rows), right_rows=len(right_rows),
                    matched_left_rows=matched, unmatched_left_rows=len(left_rows) - matched,
                    blank_left_key_rows=blank, used_right_rows=len(used), unused_right_rows=len(right_rows) - len(used),
                    appended_right_columns=len(extra), renamed_right_columns=renamed,
-                   output_rows=len(joined), output_columns=width, **counts)
+                   output_rows=emitted, output_columns=width, **counts)
     ctx.result_details[target] = {'csv_join': summary}
     outputs = [target]
     if include_report:

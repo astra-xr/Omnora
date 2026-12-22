@@ -1,4 +1,5 @@
 #include "flowschedule.h"
+#include "taskfeedback.h"
 #include "outputpath.h"
 #include "taskstore.h"
 #include <QDateTime>
@@ -95,10 +96,16 @@ QJsonObject executionGraph(QJsonObject graph)
 }
 
 namespace {
-void noteRuleActivity(QJsonObject &rule, qint64 now, const QString &kind, const QString &task = {}, int count = 0)
+void noteRuleActivity(QJsonObject &rule, qint64 now, const QString &kind, const QString &task = {}, int count = 0, const QString &reason = {})
 {
     auto rows = rule.value("activity").toArray();
-    rows.prepend(QJsonObject{{"at", now}, {"kind", kind}, {"task", task}, {"count", count}});
+    QJsonObject event{{"at", now}, {"kind", kind}, {"task", task}, {"count", count}};
+    if (!reason.isEmpty()) {
+        const auto info = TaskFeedback::make(QStringLiteral("trigger_failed"), reason);
+        event["message"] = info.value("reason").toString();
+        event["feedback"] = QJsonObject::fromVariantMap(info);
+    }
+    rows.prepend(event);
     while (rows.size() > 20) rows.removeLast();
     rule.insert("activity", rows);
 }
@@ -491,8 +498,9 @@ QString FlowSchedule::poll(const Submit &submit, qint64 now, const IsQueued &isQ
                 auto next = m_rules;
                 auto rule = next[index].toObject();
                 const auto activity = rule.value("activity").toArray();
-                if (activity.isEmpty() || activity.first().toObject().value("kind") != "failed") {
-                    noteRuleActivity(rule, now, "failed");
+                const auto previous = activity.isEmpty() ? QJsonObject{} : activity.first().toObject();
+                if (previous.value("kind") != "failed" || previous.value("message").toString() != TaskFeedback::scrub(error)) {
+                    noteRuleActivity(rule, now, "failed", {}, 0, error);
                     next[index] = rule;
                     persist(next); // diagnostics are supplementary; do not alter pending/seen
                 }

@@ -16,6 +16,8 @@ Item {
         property var calls: []
         property var jobs: []
         property var clipboard: []
+        property var submittedSnapshots: []
+        property string handoffError: ""
         property string storedGraph: ""
         property var libraryPaths: []
         property int libraryReads: 0
@@ -32,6 +34,12 @@ Item {
             inspecting = true
         }
         function submitGraph(graph, files, output) {
+            jobs = jobs.concat([graph])
+            return ""
+        }
+        function submitReviewedGraph(graph, files, output, snapshot) {
+            submittedSnapshots = submittedSnapshots.concat([snapshot])
+            if (handoffError) return handoffError
             jobs = jobs.concat([graph])
             return ""
         }
@@ -67,6 +75,8 @@ Item {
         function init() {
             backend.calls = []
             backend.jobs = []
+            backend.submittedSnapshots = []
+            backend.handoffError = ""
             backend.clipboard = []
             backend.libraryReads = 0
             backend.planReads = 0
@@ -134,6 +144,18 @@ Item {
             backend.respond(result("b"))
             tryCompare(editor, "visible", false)
             compare(backend.jobs.length, 1)
+            compare(backend.submittedSnapshots, ["b".repeat(64)])
+        }
+        function test_confirmationRejectedBySchedulerIsNotSuccess() {
+            preview()
+            backend.respond(result("c"))
+            backend.handoffError = "工作流或输入已变化，请重新预演。"
+            click(pane, "confirmEditorFlow")
+            backend.respond(result("c"))
+            verify(pane.opened && !pane.ready && pane.notice === backend.handoffError)
+            compare(pane.snapshot, "")
+            compare(backend.submittedSnapshots, ["c".repeat(64)])
+            compare(backend.jobs, [])
         }
         function test_stopAtNodeAndCloseBeforeReply() {
             preview()
@@ -315,10 +337,180 @@ Item {
             tryCompare(review, "opened", false)
             compare(backend.clipboard, [])
         }
+        function test_nodeInspection_data() {
+            return [
+                {tag: "small", width: 684, height: 510, key: Qt.Key_Return},
+                {tag: "short", width: 544, height: 460, key: Qt.Key_Enter},
+                {tag: "desktop", width: 1180, height: 790, key: Qt.Key_Return}
+            ]
+        }
+        function test_nodeInspection(data) {
+            window.width = data.width
+            window.height = data.height
+            window.requestActivate()
+            preview()
+            backend.respond(result("a", true))
+            const list = findChild(pane, "flowPreviewRows")
+            const search = findChild(pane, "workflowPreviewSearch")
+            tryVerify(() => list.itemAtIndex(1) && list.height >= list.itemAtIndex(1).height)
+            // The blocking advice is actually visible in the viewport, not
+            // merely enabled on a delegate below a zero-height clip.
+            list.positionViewAtIndex(1, ListView.Contain)
+            const row = list.itemAtIndex(1)
+            const button = findChild(row, "locateWorkflowNode")
+            const point = button.mapToItem(list, button.width/2, button.height/2)
+            verify(point.x >= 0 && point.x < list.width && point.y >= 0 && point.y < list.height)
+            verify(waitForPolish(window, 1000))
+            mouseClick(search)
+            tryCompare(search, "activeFocus", true)
+            keyClick(Qt.Key_Down)
+            tryCompare(list, "activeFocus", true)
+            compare(list.currentIndex, 0)
+            keyClick(Qt.Key_Down)
+            tryCompare(list, "currentIndex", 1)
+            keyClick(data.key, data.key === Qt.Key_Enter ? Qt.KeypadModifier : Qt.NoModifier)
+            tryCompare(editor, "chosenId", "last")
+            tryCompare(pane, "visible", false)
+            verify(editor.notice.includes("调整输入数量"))
+            compare(backend.jobs, [])
+            compare(backend.calls.length, 1)
+        }
+        function test_rescanKeepsDisplayOnlyThenCloseResets() {
+            window.requestActivate()
+            preview()
+            backend.respond(result("a", true))
+            const search = findChild(pane, "workflowPreviewSearch")
+            tryVerify(() => search.visible && search.width > 0)
+            verify(waitForPolish(window, 1000))
+            mouseClick(search)
+            tryCompare(search, "activeFocus", true)
+            keyClick("l"); keyClick("a")
+            compare(search.text, "la")
+            click(pane, "workflowPreviewFilterBlocked")
+            compare(pane.shownRows.map(entry => entry.row.id), ["last"])
+            click(pane, "rescanWorkflow")
+            verify(!pane.ready && !pane.rows.length && !pane.snapshot)
+            backend.respond(result("b"))
+            // The blocker went away. Do not restore it from the old review.
+            compare(pane.snapshot, "b".repeat(64))
+            compare(search.text, "la")
+            compare(pane.nodeFilter, "blocked")
+            compare(pane.shownRows.length, 0)
+            compare(pane.blocked, 0)
+            click(pane, "workflowPreviewClearFilter")
+            compare(pane.shownRows.length, 2)
+            search.text = "last"
+            pane.close()
+            tryCompare(pane, "visible", false)
+            preview()
+            backend.respond(result("c"))
+            compare(search.text, "")
+            compare(pane.nodeFilter, "all")
+            compare(pane.shownRows.length, 2)
+            compare(backend.jobs, [])
+        }
+        function test_composingSearchKeepsCandidateKeysInField() {
+            window.requestActivate()
+            preview()
+            backend.respond(result("a", true))
+            const search = findChild(pane, "workflowPreviewSearch")
+            const list = findChild(pane, "flowPreviewRows")
+            verify(waitForPolish(window,1000))
+            mouseClick(search)
+            tryCompare(search, "activeFocus", true)
+            verify(nativeTextInputProbe.inputMethod(search, "ha", ""))
+            keyClick(Qt.Key_Down)
+            verify(search.activeFocus && !list.activeFocus)
+            keyClick(Qt.Key_Return)
+            verify(search.activeFocus && pane.opened && !backend.jobs.length)
+            verify(nativeTextInputProbe.inputMethod(search, "", "哈希"))
+            compare(search.text, "哈希")
+            keyClick(Qt.Key_Down)
+            tryCompare(list, "activeFocus", true)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryCompare(editor, "chosenId", "last")
+            compare(backend.jobs, [])
+        }
+        function test_revealHiddenBlockersWithoutSubmitting() {
+            editor.nodes = fullGraph().nodes
+            window.width = 544
+            window.height = 460
+            window.requestActivate()
+            preview()
+            backend.respond(detailed())
+            const search = findChild(pane, "workflowPreviewSearch")
+            const list = findChild(pane, "flowPreviewRows")
+            const reveal = findChild(pane, "workflowPreviewRevealBlockers")
+            verify(!reveal.visible)
+            search.text = "last"
+            click(pane, "workflowPreviewFilterWarning")
+            compare(pane.shownRows.map(entry => entry.row.id), ["last"])
+            verify(!pane.canRun && reveal.visible)
+            click(pane, "workflowPreviewRevealBlockers")
+            compare(search.text, "")
+            compare(pane.nodeFilter, "blocked")
+            compare(pane.shownRows.map(entry => entry.row.id), ["first"])
+            verify(!reveal.visible && !pane.canRun)
+            verify(list.height >= 40)
+            compare(backend.calls.length, 1)
+            compare(backend.jobs, [])
+        }
+        function test_keyboardUsesFilteredNodeAndRejectsChangedPlan() {
+            window.requestActivate()
+            preview()
+            backend.respond(result("a", true))
+            const list = findChild(pane, "flowPreviewRows")
+            const search = findChild(pane, "workflowPreviewSearch")
+            search.text = "last"
+            tryCompare(list, "count", 1)
+            verify(waitForPolish(window, 1000))
+            mouseClick(search)
+            keyClick(Qt.Key_Down)
+            tryCompare(list, "activeFocus", true)
+            editor.files = ["/changed-input.txt"]
+            keyClick(Qt.Key_Return)
+            tryVerify(() => pane.opened && !pane.ready)
+            compare(editor.chosenId, "first")
+            compare(backend.jobs, [])
+            click(pane, "rescanWorkflow")
+            backend.respond(result("b", true))
+            compare(search.text, "last")
+            tryCompare(list, "count", 1)
+            verify(waitForPolish(window, 1000))
+            mouseClick(search)
+            tryCompare(search, "activeFocus", true)
+            keyClick(Qt.Key_Down)
+            tryCompare(list, "activeFocus", true)
+            keyClick(Qt.Key_Return)
+            tryCompare(editor, "chosenId", "last") // filtered index 0, graph index 1
+            compare(backend.jobs, [])
+        }
+        function test_libraryListReturnIsNotRunOrAnEditorJump() {
+            window.requestActivate()
+            backend.storedGraph = JSON.stringify(fullGraph())
+            backend.libraryPaths = ["/library/source.txt"]
+            libraryPreview.showLibraryPlan({id:"lib", filter:{}, shown:[], selection:[]},
+                                           "file:///library/saved-workflow.json", "/out")
+            tryCompare(libraryPreview, "opened", true)
+            backend.respond(result("a"))
+            verify(libraryPreview.canRun)
+            const list = findChild(libraryPreview, "flowPreviewRows")
+            const search = findChild(libraryPreview, "workflowPreviewSearch")
+            verify(waitForPolish(window, 1000))
+            mouseClick(search)
+            keyClick(Qt.Key_Down)
+            tryCompare(list, "activeFocus", true)
+            keyClick(Qt.Key_Enter)
+            verify(libraryPreview.opened && !libraryPreview.pending)
+            compare(backend.calls.length, 1)
+            compare(backend.jobs, [])
+        }
         function test_directWithoutPreview() {
             click(editor, "runEditorFlow")
             compare(backend.calls.length, 0)
             compare(backend.jobs.length, 1)
+            compare(backend.submittedSnapshots, [])
         }
     }
 }

@@ -1,6 +1,6 @@
 # 正式版本与发布验收
 
-当前正式版：**[v3.1.0](https://github.com/astra-xr/Omnora/releases/tag/v3.1.0)**。正式发布状态以对应标签、发布工作流及验收记录为准。
+[查看最新正式版](https://github.com/astra-xr/Omnora/releases/latest)。正式发布状态以对应标签、发布工作流及验收记录为准。
 
 | 版本 | 验收记录 |
 | --- | --- |

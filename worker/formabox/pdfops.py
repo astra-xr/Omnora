@@ -9,16 +9,27 @@ def reader(f,password=''):
 def save(w,ctx,name):
     out=ctx.path(name); w.write(out); return out
 
-def pages(s,n):
-    if not str(s).strip(): return list(range(n))
-    out=[]
-    for seg in str(s).split(','):
-        m=re.fullmatch(r'\s*(\d+)\s*(?:-\s*(\d+)\s*)?',seg)
-        if not m: raise ValueError('页码格式应为 1,3-5')
-        a=int(m[1]); b=int(m[2] or a)
-        if not 1<=a<=b<=n: raise ValueError('页码超出范围')
-        out.extend(range(a-1,b))
-    return out
+def page_intervals(value, count):
+    """Validate and yield [start, stop) pairs; inspection never expands a page range."""
+    if not str(value).strip():
+        yield 0, count
+        return
+    for segment in str(value).split(','):
+        match = re.fullmatch(r'\s*(\d+)\s*(?:-\s*(\d+)\s*)?', segment)
+        if not match:
+            raise ValueError('页码格式应为 1,3-5；请用英文逗号分隔')
+        # Avoid expanding a range or formatting arbitrarily large decimal strings.
+        lo, hi = (piece.lstrip('0') or '0' for piece in (match[1], match[2] or match[1]))
+        label = segment.strip() if len(segment.strip()) <= 24 else '所选页码'
+        if len(lo) > len(str(count)) or len(hi) > len(str(count)) or not 1 <= int(lo) <= int(hi) <= count:
+            valid = '1' if count == 1 else f'1–{count}' if count else '无可用页面'
+            raise ValueError(f'页码超出范围：这份 PDF 共 {count} 页，{label} 不在有效范围或起止倒置。有效页码：{valid}')
+        yield int(lo) - 1, int(hi)
+
+
+def pages(s, n):
+    return [page for start, stop in page_intervals(s, n) for page in range(start, stop)]
+
 
 @tool('pdf.merge','PDF','PDF 合并',minimum=2,engines=['pypdf'])
 def merge(ctx,inputs,p):

@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import "TaskFeedback.js" as Feedback
 import "ToolNavigation.js" as ToolNavigation
 import "ToolHelpData.js" as HelpData
 import "AllToolsState.js" as AllToolsState
@@ -19,22 +20,47 @@ SurfaceDialog {
     property var toolIds: []
     property var paths: []
     property var parameters: ({})
+    // Only this open workspace and this input batch own these drafts.
+    // Use the same schema whitelist as the main inspector (no passwords or internal fields).
+    property var sessionDrafts: ({})
+    property double admissionRevision: 0
+    property var admissionFeedback: null
+    property string submittedJobId: ""
+    readonly property var submittedRow: submittedJobId ? controller.jobs.find(row => row.taskId === submittedJobId) : null
+    function invalidateIssue() {
+        ++admissionRevision
+        admissionFeedback = null
+        if (submittedRow && Feedback.isIssue(submittedRow.state)) submittedJobId = ""
+    }
+    onPathsChanged: { sessionDrafts = ({}); invalidateIssue() }
+    onParametersChanged: invalidateIssue()
+    onOutputDirectoryChanged: invalidateIssue()
+    onOpened: invalidateIssue()
+    onClosed: {
+        invalidateIssue()
+        submittedJobId = ""
+        sessionDrafts = ({})
+        parameters = ({})
+    }
     property var inputAssistance: null
     readonly property var operations: toolIds.map(id => controller.tools.find(tool => tool.id === id)).filter(Boolean)
     readonly property var selected: operations.length > 0 ? operations[operationList.currentIndex] : null
     readonly property bool opensImagePrivacy: !!selected &&
         ToolNavigation.toolOperation(selected.id, parameters) === "imagePrivacy"
     readonly property var inputMetadata: paths.map(path => controller.inputMetadata(path))
-    readonly property var admission: AllToolsState.compatibility(selected, inputMetadata)
+    readonly property var admission: AllToolsState.directCompatibility(selected, inputMetadata)
     // The privacy editor has its own file picker; opening it isn't a submission.
     readonly property bool admissible: !!selected && (opensImagePrivacy
         ? !(selected.missing_engines || []).length : admission.state !== "conflict")
     anchors.centerIn: Overlay.overlay
-    width: Math.min(parent.width - 32, 910)
-    height: Math.min(parent.height - 32, 625)
+    // The popup is centered on the full overlay. Measuring the page content
+    // instead would subtract the main header/footer a second time on small windows.
+    width: Math.min((Overlay.overlay?.width ?? parent.width) - 32, 910)
+    height: Math.min((Overlay.overlay?.height ?? parent.height) - 32, 625)
     modal: true
 
     function show(name, ids, inputs, id = "") {
+        sessionDrafts = ({})
         title = name
         workspaceId = id
         toolIds = ids
@@ -45,21 +71,29 @@ SurfaceDialog {
     }
 
     function loadParameters() {
-        const next = {}
-        if (selected)
-            selected.params.forEach(item => { next[item.key] = item.default })
-        parameters = next
+        parameters = AllToolsState.restoreDraft(sessionDrafts, selected)
     }
 
     function setParameter(key, value) {
         const next = Object.assign({}, parameters)
         next[key] = value
         parameters = next
+        sessionDrafts = AllToolsState.saveDraft(sessionDrafts, selected, next)
     }
 
     function addFiles(urls) {
-        const files = Array.from(urls).map(url => controller.localPath(url)).filter(Boolean)
-        paths = [...new Set(paths.concat(files))]
+        const known = Object.create(null)
+        for (const path of paths) known[path] = true
+        const added = []
+        for (const url of urls) {
+            const path = controller.localPath(url)
+            if (path && !known[path]) {
+                known[path] = true
+                added.push(path)
+            }
+        }
+        // Dropping the same files again is not a different batch.
+        if (added.length) paths = paths.concat(added)
     }
 
     function runOperation() {
@@ -69,6 +103,8 @@ SurfaceDialog {
     }
 
     onSelectedChanged: {
+        invalidateIssue()
+        submittedJobId = ""
         loadParameters()
         if (optionView?.contentItem) optionView.contentItem.contentY = 0
     }
@@ -169,6 +205,40 @@ SurfaceDialog {
                     }
                 }
             }
+            // Load only once a receipt exists. Constructing a diagnostic popup while
+            // the parent dialog/layout is still initializing caused recursive bindings.
+            Loader {
+                Layout.fillWidth: true
+                visible: !!pane.admissionFeedback || !!(pane.submittedRow &&
+                         (Feedback.isIssue(pane.submittedRow.state) || pane.submittedRow.batch?.total))
+                active: pane.visible && visible
+                sourceComponent: ErrorFeedback {
+                    objectName: "groupErrorFeedback"
+                    controller: pane.controller
+                    feedback: pane.admissionFeedback || Feedback.forJob(pane.submittedRow)
+                    batch: pane.admissionFeedback ? null : pane.submittedRow?.batch || null
+                    heading: pane.admissionFeedback ? qsTr("尚未提交") : pane.submittedRow?.state || ""
+                    identity: pane.admissionFeedback ? String(pane.admissionRevision) : pane.submittedJobId
+                    retryFailed: !pane.admissionFeedback && !!pane.submittedRow?.canRetryFailed
+                    retryStarted: !pane.admissionFeedback && !!pane.submittedRow?.batchRetriedAs
+                    onRetryRequested: {
+                        const error = pane.controller.retryTask(pane.submittedJobId)
+                        if (error) pane.admissionFeedback = {reason: error}
+                    }
+                    fixLabel: feedback?.field && (pane.selected?.params || []).some(p => p.key === feedback.field)
+                        ? qsTr("定位参数") : ""
+                    onFixRequested: {
+                        for (let i = 0; i < options.count; ++i) {
+                            const e = options.itemAt(i)
+                            if (e?.parameter?.key !== feedback.field || !e.control) continue
+                            e.control.forceActiveFocus()
+                            const y = e.mapToItem(optionView.contentItem.contentItem, 0, 0).y
+                            optionView.contentItem.contentY = Math.max(0, Math.min(y, optionView.contentItem.contentHeight - optionView.availableHeight))
+                            break
+                        }
+                    }
+                }
+            }
             ScrollView {
                 id: optionView
                 Layout.fillWidth: true
@@ -185,6 +255,7 @@ SurfaceDialog {
                         showSummary: false
                     }
                     Repeater {
+                        id: options
                         model: pane.selected && !pane.opensImagePrivacy ?
                                    pane.selected.params.filter(option => option.kind !== "internal") : []
                         delegate: ToolParameterEditor {

@@ -27,7 +27,16 @@ def local_path(value, *, allow_missing=False):
         return path
     except InvalidRequest:
         raise
-    except (ValueError, OSError, RuntimeError):
+    except FileNotFoundError:
+        raise FileNotFoundError('所需文件或目录不存在，可能已被移动或删除') from None
+    except PermissionError as exc:
+        if getattr(exc, 'winerror', None) in (32, 33):
+            import errno
+            raise OSError(errno.EBUSY, '文件正被其他程序占用') from None
+        raise PermissionError('没有权限读取所选文件或目录') from None
+    except OSError as exc:
+        raise OSError(exc.errno, '无法访问所选本机路径') from None
+    except (ValueError, RuntimeError):
         raise InvalidRequest('请检查本机路径是否可访问，不支持链接或重解析点') from None
 
 

@@ -235,12 +235,17 @@ def preview_workflow(request, available):
     state = _input_state(values, path_validator)
     files = [PreviewItem(path, path.suffix[1:].lower()) for path in state]
     cache, produced, results, predicted_outputs = {}, {'input': files}, [], {}
+    # A zero-sized *estimate* is not proof. Only original files passing exact
+    # filters, or branches already proven empty, have a fully known output set.
+    exact_routes = {'input': True}
     all_sources = {item.source for item in files}
     routed, unresolved = set(), set()
     for node in nodes:
         incoming = list(dict.fromkeys(item for parent in node['from'] for item in produced[parent]))
         if len(incoming) > 4096:
             raise InvalidRequest('预演节点的输入组合超过 4096 项')
+        exact_input = all(exact_routes[parent] for parent in node['from'])
+        unused = exact_input and not incoming
         issues, next_items, predicted = [], [], []
 
         def report(code, message, action, blocking=False):
@@ -271,7 +276,10 @@ def preview_workflow(request, available):
                     unresolved.add(item.source)
             spec = TOOLS[node['tool']][0]
             missing = [engine for engine in spec['engines'] if not available.get(engine, False)]
-            if missing:
+            if missing and unused:
+                report('engine_idle', '本批次不会使用缺少的引擎：' + '、'.join(missing),
+                       '当前筛选没有文件进入此节点，其他分支仍可运行；输入变化时需重新预演。')
+            elif missing:
                 report('engine', '缺少引擎：' + '、'.join(missing), '先在引擎设置中检查依赖，或更换处理工具。', True)
             contract = contracts().get(node['tool'], {})
             allowed = accepted_formats(node['tool'])
@@ -326,6 +334,7 @@ def preview_workflow(request, available):
                 predicted = [suffix] if suffix else []
                 next_items = [PreviewItem(item.source, suffix, node['id'], True)
                               for item in incoming if item not in incompatible]
+        exact_routes[node['id']] = unused or (exact_input and node['kind'] == 'filter')
         produced[node['id']] = list(dict.fromkeys(next_items))
         predicted_outputs[node['id']] = set(predicted) if node['kind'] == 'tool' else (
             set(node['extensions']) if node.get('extensions') and node.get('match') == 'include' else set())

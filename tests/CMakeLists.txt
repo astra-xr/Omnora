@@ -14,6 +14,7 @@ add_omnora_desktop_test(verify_job_preflight verify_job_preflight.cpp "${DESKTOP
 add_omnora_desktop_test(verify_rule_activity verify_rule_activity.cpp
     "${DESKTOP}/flowschedule.cpp" "${DESKTOP}/taskstore.cpp" "${DESKTOP}/committedoutput.cpp")
 add_omnora_desktop_test(verify_history_review test_history_review.cpp)
+add_omnora_desktop_test(verify_flow_review_receipt verify_flow_review_receipt.cpp)
 add_omnora_desktop_test(verify_workflow_samples verify_workflow_samples.cpp "${DESKTOP}/workflowsamples.cpp")
 add_omnora_desktop_test(verify_task_history_reports verify_task_history_reports.cpp
     "${DESKTOP}/taskhistoryreview.cpp" "${DESKTOP}/reportexports.cpp"
@@ -24,6 +25,8 @@ add_omnora_desktop_test(verify_task_reply verify_task_reply.cpp "${DESKTOP}/task
 add_omnora_desktop_test(verify_task_completion verify_task_completion.cpp
     "${DESKTOP}/taskcompletion.cpp" "${DESKTOP}/taskresultoutputs.cpp" "${DESKTOP}/committedoutput.cpp")
 add_omnora_desktop_test(verify_task_worker_lifecycle verify_task_worker_lifecycle.cpp "${DESKTOP}/taskworkerlifecycle.cpp")
+add_omnora_desktop_test(verify_task_retry_claim verify_task_retry_claim.cpp
+    "${DESKTOP}/taskstore.cpp" "${DESKTOP}/committedoutput.cpp")
 add_omnora_desktop_test(verify_task_commit_gap verify_task_commit_gap.cpp
     "${DESKTOP}/taskstore.cpp" "${DESKTOP}/committedoutput.cpp"
     "${DESKTOP}/taskworkerlifecycle.cpp" "${DESKTOP}/workerprocess.cpp")
@@ -31,6 +34,10 @@ set_tests_properties(verify_task_commit_gap PROPERTIES WORKING_DIRECTORY "${PROJ
 add_omnora_desktop_test(verify_worker_tree verify_worker_tree.cpp "${DESKTOP}/workerprocess.cpp")
 set_tests_properties(verify_worker_tree PROPERTIES TIMEOUT 40)
 add_subdirectory(library-comparison)
+add_omnora_desktop_test(verify_library_input_receipt verify_library_input_receipt.cpp
+    "${DESKTOP}/projectcatalog.cpp" "${DESKTOP}/taskstore.cpp" "${DESKTOP}/committedoutput.cpp")
+add_omnora_desktop_test(verify_library_member_removal verify_library_member_removal.cpp
+    "${DESKTOP}/projectcatalog.cpp" "${DESKTOP}/taskstore.cpp" "${DESKTOP}/committedoutput.cpp")
 
 add_omnora_desktop_test(verify_desktop_wallpaper verify_desktop_wallpaper.cpp "${DESKTOP}/desktopwallpaper.cpp")
 target_link_libraries(verify_desktop_wallpaper PRIVATE Qt6::Gui)
@@ -79,3 +86,9 @@ add_omnora_desktop_test(verify_task_result_pairs verify_task_result_pairs.cpp
 qt_add_resources(verify_task_result_pairs "document_pair_formats_fixture"
     PREFIX "/" BASE "${PROJECT_SOURCE_DIR}/worker/formabox"
     FILES "${PROJECT_SOURCE_DIR}/worker/formabox/viewer_formats.json")
+
+add_omnora_desktop_test(verify_folder_intake verify_folder_intake.cpp
+    "${DESKTOP}/folderintakeservice.cpp" "${DESKTOP}/folderintakeservice.h")
+set_tests_properties(verify_folder_intake PROPERTIES TIMEOUT 90)
+
+add_omnora_desktop_test(verify_task_feedback verify_task_feedback.cpp)

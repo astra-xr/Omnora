@@ -453,6 +453,12 @@ SurfaceDialog {
             TextField { id: destination; objectName: "studyArchiveOutput"; Layout.fillWidth: true }
             GlowButton { text: "选择目录…"; onClicked: folder.open() }
         }
+        TaskFeedbackReceipt {
+            id: scanFeedback
+            Layout.fillWidth: true
+            controller: pane.controller; row: pane.job; taskId: pane.taskId
+            onRetryNotice: message => pane.notice = message
+        }
         RowLayout {
             visible: !!pane.taskId
             Layout.fillWidth: true
@@ -460,6 +466,7 @@ SurfaceDialog {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 wrapMode: Text.WrapAnywhere
+                visible: !scanFeedback.visible
                 text: !pane.job ? "当前批次已失效或已不在本库，请选择其他批次。" : pane.report ?
                     "已入库 " + (pane.batch?.joined || 0) + " · 待核对 " + pane.waiting.length + " · 失败 " + pane.failures.length +
                     (pane.failures.length ? "。仅重试勾选的原件，保留成功副本并生成新批次。" : "") :

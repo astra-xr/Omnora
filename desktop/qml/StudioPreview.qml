@@ -38,6 +38,7 @@ SurfaceDialog {
     property string documentDraft: ""
     property string documentHtml: ""
     property string speechId: ""
+    property string auxiliaryId: ""
     property string speechCaption: ""
     property bool speechRunning: false
     property var duplicateGroups: []
@@ -78,6 +79,7 @@ SurfaceDialog {
     onClosed: controller.clearStudioPreview()
 
     function show(spec, inputs, parameters, output, selectAudioOrigin) {
+        auxiliaryId = ""
         toolId = spec.id
         title = spec.label
         paths = inputs.slice()
@@ -178,15 +180,15 @@ SurfaceDialog {
     }
 
     function startSpeech(download) {
-        const count = controller.jobs.length
-        controller.submit("audio.transcribe", paths, {language: "auto", track: options.track || 0,
+        const id = controller.submit("audio.transcribe", paths, {language: "auto", track: options.track || 0,
                           download_model: download ? "true" : "false"}, outputDirectory)
-        if (controller.jobs.length > count) {
-            speechId = controller.jobs[controller.jobs.length - 1].taskId
+        if (id) {
+            speechId = id
+            auxiliaryId = id
             speechCaption = ""
             speechRunning = true
             note = "已提交本地转写"
-        }
+        } else note = controller.status || qsTr("转写未加入队列，请检查输入、语言和输出目录。")
     }
 
     function openSpeechCaption() {
@@ -255,7 +257,7 @@ SurfaceDialog {
             params.fingerprint = fingerprint
         const submitted = controller.submit(toolId, paths, params, outputDirectory)
         if (!submitted) {
-            note = "未能提交任务，请检查输入和输出目录"
+            note = controller.status || "未能提交任务，请检查输入和输出目录"
             return
         }
         taskSubmitted(submitted)
@@ -277,7 +279,7 @@ SurfaceDialog {
                 pane.note = srt ? "转写完成，可以打开字幕编辑" : "转写任务未生成字幕"
             } else if (["失败", "已取消", "已中断"].includes(job.state)) {
                 pane.speechRunning = false
-                pane.note = job.message
+                pane.note = "" // The persistent receipt below displays the canonical reason.
             }
         }
         function onStudioPreviewReady(result, error) {
@@ -763,6 +765,11 @@ SurfaceDialog {
                     Image { Layout.preferredWidth: 260; Layout.preferredHeight: 145; fillMode: Image.PreserveAspectFit; source: modelData }
                 }
             }
+        }
+        TaskFeedbackReceipt {
+            Layout.fillWidth: true
+            controller: pane.controller; taskId: pane.auxiliaryId
+            onRetryNotice: message => pane.note = message
         }
         Label {
             Layout.fillWidth: true
