@@ -2,7 +2,7 @@
 
 免费、开源、隐私优先的 Windows 一站式文件处理与自动化工作台。
 
-**3.1.1 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载与安装](https://github.com/astra-xr/Omnora/releases/latest) | [文档中心](docs/README.md)
+**3.1.1 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载与安装](https://github.com/astra-xr/Omnora/releases/tag/v3.1.1) | [文档中心](docs/README.md)
 
 [184 项工具](docs/features/README.md) · [查看器支持格式](docs/user/viewer.md) · [用户手册](docs/user/README.md) · [常见问题](docs/user/faq.md)
 
@@ -38,7 +38,7 @@
 
 ## 下载与安装
 
-[正式安装包与 SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/latest) · [安装与覆盖升级](docs/INSTALL.md)
+[Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.1/Omnora-3.1.1-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.1/Omnora-3.1.1-Windows-x64-Full-Setup.exe.sha256) · [正式发行页](https://github.com/astra-xr/Omnora/releases/tag/v3.1.1) · [安装与覆盖升级](docs/INSTALL.md)
 
 支持 64 位 Windows 10（1809 及以上）和 Windows 11。完整包内置 Qt、Python、FFmpeg、Tesseract、LibreOffice、whisper.cpp 和 OpenCV；部分模型和 HEIC 等可选组件另有要求。安装器暂未做 Authenticode 签名，Windows 可能显示未知发布者；SHA-256 只能核验文件一致性，不能证明发布者身份。
 
@@ -54,7 +54,7 @@
 
 ## 3.1.1 更新
 
-拆分 PDF 时，工作台会提示越界页码和有效范围。47 项工具支持保留已成功的文件，修正输入后只重试失败项。可从任务记录查看原因并复制脱敏诊断。[操作与限制](docs/maintenance/ERROR-FEEDBACK-R13.md)
+拆分 PDF 时，工作台会提示越界页码和有效范围。47 项工具支持保留已成功的文件，修正输入后只重试失败项。可从任务记录查看原因并复制脱敏诊断。[操作与限制](docs/maintenance/ERROR-FEEDBACK-R13.md) · [3.1.1 发布验收](docs/maintenance/RELEASE-3.1.1.md)
 
 ## 3.1.0 新增
 

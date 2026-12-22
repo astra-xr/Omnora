@@ -1,6 +1,6 @@
 # 万象文档中心
 
-当前文档适用版本为 **3.1.1（Windows x64）**。[下载与安装](INSTALL.md) · [更新日志](../CHANGELOG.md)
+当前正式版为 **[3.1.1（Windows x64）](https://github.com/astra-xr/Omnora/releases/tag/v3.1.1)**。[下载与安装](INSTALL.md) · [更新日志](../CHANGELOG.md)
 
 | 读者 | 入口 |
 | --- | --- |

@@ -1,8 +1,10 @@
 # 当前进度
 
-## 3.1.1 · Windows x64 · 发布前验收
+## 3.1.1 · Windows x64 · 已发布 · 2026-12-22
 
-已在 Windows 上构建并核对版本、单页 PDF 越界和纠正、不同内容的 PDF 合并顺序及批量失败重试。[实测数据](../TESTING.md) · [操作说明](ERROR-FEEDBACK-R13.md)。正式安装包及升级验证以本次发布工作流为准。
+[v3.1.1 正式版](https://github.com/astra-xr/Omnora/releases/tag/v3.1.1) 对应 [3b7b36d](https://github.com/astra-xr/Omnora/commit/3b7b36dc2df8dc29f59f424db97fdac6b3cb1c7f)。[持续集成](https://github.com/astra-xr/Omnora/actions/runs/50983105524) 四项通过。[发布工作流](https://github.com/astra-xr/Omnora/actions/runs/50983105552) 的构建、15 组升级和发布共 17 项全部通过。
+
+已在 Windows 上构建并核对版本、单页 PDF 越界和纠正、不同内容的 PDF 合并顺序及批量失败重试。[实测数据](../TESTING.md) · [操作说明](ERROR-FEEDBACK-R13.md)。[安装包、校验值及升级结果](RELEASE-3.1.1.md)。
 
 ## 2026-12-19 · 用户文档整理
 

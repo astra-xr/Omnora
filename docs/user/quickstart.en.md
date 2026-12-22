@@ -6,7 +6,7 @@ Omnora 3.1.1 runs on Windows 10 (1809 or later) and Windows 11, x64. The desktop
 
 ## Install or upgrade
 
-1. Open the [official release](https://github.com/astra-xr/Omnora/releases/latest). Download the file ending in `Full-Setup.exe` and its matching `.sha256` file. You can skip the engine source archives.
+1. Open the [official release](https://github.com/astra-xr/Omnora/releases/tag/v3.1.1). Download the file ending in `Full-Setup.exe` and its matching `.sha256` file. You can skip the engine source archives.
 2. In the download folder, run the [PowerShell verification commands](../INSTALL.md). Stop if the hashes differ. The installer is unsigned. Matching hashes do not establish publisher identity.
 3. Close Omnora and run the installer. For upgrades, use the same Windows account and installation directory.
 

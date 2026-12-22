@@ -1,6 +1,6 @@
 # 架构和协议
 
-[开发指南](developer/README.md) · [文档中心](README.md) · [正式验收](maintenance/RELEASE-3.1.0.md)
+[开发指南](developer/README.md) · [文档中心](README.md) · [正式验收](maintenance/RELEASE-3.1.1.md)
 
 本文描述现有架构与历史演进；各版本验收边界以发布记录为准。
 Windows 桌面通过 `WorkerProcess` 启动任务、工具清单和检查进程。Job Object 在创建进程时绑定，避免工作进程在加入前生成子进程。关闭、取消等待超时以及工作进程退出时，释放该进程组的句柄。协作式取消的等待上限是 5 秒。已提交的有效结果仍可通过回执恢复。错误状态区分启动失败、取消超时和进程崩溃，外部引擎已有单独的超时错误。

@@ -1,8 +1,17 @@
 # 实际测试记录
 
-[发布验收索引](releases/README.md) · [当前验收摘要](maintenance/RELEASE-3.1.0.md) · [当前待办](maintenance/NEXT.md)
+[发布验收索引](releases/README.md) · [当前验收摘要](maintenance/RELEASE-3.1.1.md) · [当前待办](maintenance/NEXT.md)
 
 本文是逐轮追加的测试证据档案；历史候选段落中的未验收、跳过、失败和工具数量仅代表记录当时的情况。保留原有命令及结果，不将历史测试自动视为当前通过。
+
+## 3.1.1 · 正式发布验收 · 2026-12-22
+
+[v3.1.1 正式版](https://github.com/astra-xr/Omnora/releases/tag/v3.1.1) 对应 [3b7b36d](https://github.com/astra-xr/Omnora/commit/3b7b36dc2df8dc29f59f424db97fdac6b3cb1c7f)。[持续集成](https://github.com/astra-xr/Omnora/actions/runs/50983105524) 四项通过。[发布工作流](https://github.com/astra-xr/Omnora/actions/runs/50983105552) 的构建、15 组升级和发布共 17 项全部通过。
+
+- [持续集成](https://github.com/astra-xr/Omnora/actions/runs/50983105524) 的 Windows 后端 2053 通过、56 跳过，Ubuntu 后端 2093 通过、14 跳过。桌面构建、开发启动器、安装器模板和 OCR 隔离检查通过。仅指定 QA 分支执行的三步未在 main 运行。
+- [Windows Server 2022 发布构建](https://github.com/astra-xr/Omnora/actions/runs/50983105552/job/157395663368) 使用 Qt 6.8.3 和 Python 3.13。内置引擎环境执行 `python -m pytest -q -ra tests`，2099 通过、0 失败、10 跳过。跳过涉及系统文件名、FIFO、链接、文件系统差异、外部样本、pillow-heif、ffprobe 和 ONNX。图片、PDF 两项 OCR 混合输入测试通过。`ctest --test-dir build/release -C Release --output-on-failure` 通过 27/27。
+- `scripts/test-windows-installer.ps1` 验证安装登记、「发送到」导入、桌面启动、快捷操作、队列恢复、内置 worker 与卸载。安装态实跑 182 通过、0 失败，HEIC 和 ONNX 分轨因缺可选组件跳过，未提供签名插件样本，跳过对应生命周期检查。
+- `scripts/test-windows-upgrade.ps1` 对 15 个旧版本逐一验证。包括[从 3.1.0 升级](https://github.com/astra-xr/Omnora/actions/runs/50983105552/job/157424561441)，已登记安装拒绝新目录，文件占用时回滚、解锁后原目录重试成功。收藏、历史样本及个人文件保留。
 
 ## 3.1.1 · 发布副本复验 · 2026-12-22
 

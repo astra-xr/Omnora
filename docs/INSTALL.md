@@ -2,8 +2,8 @@
 
 适用于 64 位 Windows 10（1809 及以上）和 Windows 11。
 
-1. 从 [GitHub 正式发行页](https://github.com/astra-xr/Omnora/releases/latest) 确认版本为 3.1.1，下载完整安装包和同名的 `.sha256` 文件。在下载目录打开 PowerShell，按下方命令比对文件。若不一致，请停止安装并重新下载。
-2. 保存工作并退出万象。升级时使用原来安装万象的 Windows 账户运行安装器。已有登记安装时沿用原目录，包括自选目录。无需先卸载，也不要把安装器解压到旧目录。
+1. 从 [GitHub 正式发行页](https://github.com/astra-xr/Omnora/releases/tag/v3.1.1) 确认版本为 3.1.1，下载[完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.1/Omnora-3.1.1-Windows-x64-Full-Setup.exe)和[校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.1/Omnora-3.1.1-Windows-x64-Full-Setup.exe.sha256)。在下载目录打开 PowerShell，按下方命令比对文件。若不一致，请停止安装并重新下载。
+2. 保存工作并退出万象。从 3.1.0 或更早版本升级时，使用原来安装万象的 Windows 账户运行安装器。已有登记安装时沿用原目录，包括自选目录。无需先卸载，也不要把安装器解压到旧目录。
 3. 从开始菜单打开万象，在设置中查看版本号，核对收藏、预设和历史记录。若提示文件占用，退出相关进程后重试。安装日志位于 `%LOCALAPPDATA%\Omnora\installer.log`。卸载入口位于 Windows 的「设置 → 应用」。
 
 ```powershell

@@ -49,6 +49,6 @@ python tests/smoke_tools.py
 
 ## 验收及维护
 
-[当前版本证据](../maintenance/RELEASE-3.1.0.md) · [测试记录](../TESTING.md) · [当前进度](../maintenance/STATUS.md) · [下一步](../maintenance/NEXT.md) · [维护交接](../maintenance/HANDOFF.md)
+[当前版本证据](../maintenance/RELEASE-3.1.1.md) · [测试记录](../TESTING.md) · [当前进度](../maintenance/STATUS.md) · [下一步](../maintenance/NEXT.md) · [维护交接](../maintenance/HANDOFF.md)
 
 Windows 实机验收与源码测试应分开记录。旧版完整构建说明可从[历史 README](https://github.com/astra-xr/Omnora/blob/b6d5601e6b4577eb185444ed0cba7b223dd082b9/README.md)追溯。
