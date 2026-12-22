@@ -10,6 +10,8 @@
 
 [首轮 Windows 后端](https://github.com/astra-xr/Omnora/actions/runs/50977633051/job/157377847770) 中三项测试用系统编码读取 UTF-8 记录或子进程输出，导致解码失败或中文错乱。显式指定 UTF-8 后，设置 `PYTHONUTF8=0` 并加 `-X utf8=0` 重跑上述 331 项全部通过。[首轮发布](https://github.com/astra-xr/Omnora/actions/runs/50977633068/job/157377847309) 下载 LibreOffice 时传输中断，curl 返回 56。为该下载补充限时重试，保留原始 SHA-256 检查。
 
+[第二轮 CI](https://github.com/astra-xr/Omnora/actions/runs/50980424015) 四项通过。[第二轮发布](https://github.com/astra-xr/Omnora/actions/runs/50980423991/job/157386935634) 的内置引擎回归 2097 通过、2 失败、10 跳过。图片和 PDF OCR 测试直接运行 `tesseract --list-langs`，在含中文的引擎目录下退出 1。本机在含中文、空格和特殊字符的路径直接探测得到 0 个语言，按工作目录和相对路径探测找到 eng。改用应用的 `run_tesseract` 后，执行 `python -X utf8=0 -m pytest -q -ra -p no:cacheprovider tests/test_independent_batch_formats.py -vv`，47 通过、0 跳过，含图片和 PDF OCR 的实际输出检查。
+
 ## 3.1.1 · Windows x64 本地验收 · 2026-12-21
 
 基线为 3.1.0 正式提交 `850390b51cb293ccd7df488459dc4e69f8d89d72` 和项目现有本地差异。错误反馈 R13 ZIP 的 SHA-256 为 `bed446b4f3d3e51d992a1d9784f77ea991f3642b814bd56d4a039c2c55ab41b5`。初次导入因行尾混合中止。只在临时副本把 `desktop/flowschedule.cpp` 第 509 行的 CRLF 改为 LF，与正式版原始字节一致。原版 `apply_local.py` 预检通过，`--apply` 一次合入并校验全部 148 个路径。随后调整本地版本、Windows 测试及文档。

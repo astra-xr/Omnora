@@ -58,9 +58,14 @@ def test_each_declared_tool_completes_valid_after_bad_file(tool,small_inputs,tmp
             'doc.office_convert':{'format':'odt'}}.get(tool,{})
     if key.endswith('.mp4') or key.endswith('.wav'):
         if not shutil.which('ffmpeg'): pytest.skip('本机缺少 FFmpeg')
-    if tool in ('image.ocr','pdf.ocr') and not 'eng' in subprocess.run(
-       ['tesseract','--list-langs'],capture_output=True,text=True,check=True).stdout.splitlines():
-        pytest.skip('未安装英文 OCR 语言包')
+    if tool in ('image.ocr','pdf.ocr'):
+        # Use the worker's Unicode-safe tessdata directory and executable selection.
+        from formabox.core import Context, find_executable
+        from formabox.imageops import run_tesseract
+        languages = run_tesseract(Context(tmp_path), find_executable('tesseract'),
+                                  '--list-langs', timeout=15).splitlines()
+        if 'eng' not in languages:
+            pytest.skip('未安装英文 OCR 语言包')
     good=src/key
     # Item 1 disappeared between selection and run; item 2 must *still execute* the real tool.
     req=dict(tool=tool,params=params,inputs=[str(tmp_path/good.name),str(good)],
