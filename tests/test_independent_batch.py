@@ -41,7 +41,7 @@ def test_worker_keeps_good_siblings_and_safe_reason(tmp_path):
     assert str(tmp_path) not in json.dumps(batch,ensure_ascii=False) and 'secret-row' not in json.dumps(batch)
     root=Path(event['directory'])
     assert [p.name for p in sorted(root.iterdir())]==['.omnora-commit.json','0001','0003']
-    assert json.loads((root/'.omnora-commit.json').read_text())['batch']==batch
+    assert json.loads((root/'.omnora-commit.json').read_text(encoding='utf-8'))['batch']==batch
     files=[Path(f) for f in event['files']]
     assert [p.read_bytes() for p in files]==[b'{"a":1}',b'[1,2]']
     before=[(p.stat().st_mtime_ns,hashlib.sha256(p.read_bytes()).digest()) for p in files]

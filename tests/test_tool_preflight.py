@@ -177,6 +177,6 @@ def test_inspection_protocol_real_subprocess_no_task_or_output(tmp_path):
     request=req(tmp_path,'pdf.split',[source],{'pages':'2'})
     env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parents[1]/'worker'),PYTHONDONTWRITEBYTECODE='1')
     proc=subprocess.run([sys.executable,'-B','-m','formabox','check-tool-inputs'],input=json.dumps(request),
-                        capture_output=True,text=True,env=env,timeout=20)
+                        capture_output=True,text=True,encoding='utf-8',env=env,timeout=20)
     assert proc.returncode==0 and json.loads(proc.stdout)['result']['code']=='page_out_of_range'
     assert list(tmp_path.iterdir())==[source]

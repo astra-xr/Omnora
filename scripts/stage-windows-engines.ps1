@@ -16,8 +16,14 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
 }
 
 function Save-Download([string]$Url, [string]$File) {
-    Invoke-Checked 'curl.exe' @('--fail', '--location', '--silent', '--show-error',
-        '--connect-timeout', '30', '--max-time', '900', '--retry', '3', '--output', $File, $Url)
+    # LibreOffice mirrors can close a transfer mid-stream (curl 56).
+    # Retry this idempotent GET only, then verify the pinned hash before extraction.
+    $extra = @()
+    if ($Url.StartsWith('https://download.documentfoundation.org/libreoffice/', [StringComparison]::Ordinal)) {
+        $extra = @('--retry-all-errors', '--retry-max-time', '900', '--speed-limit', '65536', '--speed-time', '90')
+    }
+    Invoke-Checked 'curl.exe' ($extra + @('--fail', '--location', '--silent', '--show-error',
+        '--connect-timeout', '30', '--max-time', '900', '--retry', '3', '--output', $File, $Url))
 }
 
 function Save-Verified([string]$Url, [string]$File, [string]$Expected) {

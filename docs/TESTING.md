@@ -8,6 +8,8 @@
 
 从 `f941e66` 合入已验收源码，保留双语文档和工具目录。`python scripts/build_tool_docs.py --check` 通过。执行 `python -X utf8 -m pytest -q -ra -p no:cacheprovider tests/test_product_version.py tests/test_r13_feedback.py tests/test_rename_review.py tests/test_tool_preflight.py tests/test_independent_batch.py tests/test_update_check.py`，沙箱中 327 通过，2 项因临时目录过长无法创建样本，2 项因缺 FFmpeg 跳过。Windows 短临时路径并指定现有 FFmpeg 后 331 通过、0 失败、0 跳过。
 
+[首轮 Windows 后端](https://github.com/astra-xr/Omnora/actions/runs/50977633051/job/157377847770) 中三项测试用系统编码读取 UTF-8 记录或子进程输出，导致解码失败或中文错乱。显式指定 UTF-8 后，设置 `PYTHONUTF8=0` 并加 `-X utf8=0` 重跑上述 331 项全部通过。[首轮发布](https://github.com/astra-xr/Omnora/actions/runs/50977633068/job/157377847309) 下载 LibreOffice 时传输中断，curl 返回 56。为该下载补充限时重试，保留原始 SHA-256 检查。
+
 ## 3.1.1 · Windows x64 本地验收 · 2026-12-21
 
 基线为 3.1.0 正式提交 `850390b51cb293ccd7df488459dc4e69f8d89d72` 和项目现有本地差异。错误反馈 R13 ZIP 的 SHA-256 为 `bed446b4f3d3e51d992a1d9784f77ea991f3642b814bd56d4a039c2c55ab41b5`。初次导入因行尾混合中止。只在临时副本把 `desktop/flowschedule.cpp` 第 509 行的 CRLF 改为 LF，与正式版原始字节一致。原版 `apply_local.py` 预检通过，`--apply` 一次合入并校验全部 148 个路径。随后调整本地版本、Windows 测试及文档。

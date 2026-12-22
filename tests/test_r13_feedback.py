@@ -39,7 +39,7 @@ def test_real_json_worker_reports_line_and_column(tmp_path):
     inp=tmp_path/'secret-source.json'; inp.write_text('{\n"v": ]}',encoding='utf-8')
     proc=subprocess.run([sys.executable,'-B','-m','formabox','run','--request','-'],
         input=json.dumps(dict(tool='data.json',inputs=[str(inp)],params={},output=str(tmp_path/'out'))),
-        capture_output=True, text=True,timeout=30)
+        capture_output=True, text=True, encoding='utf-8',timeout=30)
     assert proc.returncode==1
     report=json.loads(proc.stdout.splitlines()[-1])
     assert report['event']=='error' and '第 2 行' in report['message'] and '第 6 列' in report['message']
