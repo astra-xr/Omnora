@@ -24,13 +24,6 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: |
-            packaging/windows/runtime-requirements.txt
-            worker/pyproject.toml
       - name: Check version, tag and existing releases before building
         env:
           GH_TOKEN: ${{ github.token }}
@@ -45,6 +38,16 @@ jobs:
           version: '6.8.3'
           arch: win64_msvc2022_64
           cache: true
+      # Qt installs its own Python for aqt. Select the packaged runtime afterwards.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            packaging/windows/runtime-requirements.txt
+            worker/pyproject.toml
+      - name: Verify the Windows packaging interpreter
+        run: python -c "import sys; print(sys.executable, sys.version); sys.exit(sys.version_info[:2] != (3, 13))"
       - name: Restore matching OCR runtime and source bundle
         id: ocr
         uses: actions/cache/restore@v4

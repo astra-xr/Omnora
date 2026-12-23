@@ -49,6 +49,12 @@ def test_preview_keeps_unrelated_files_out(tmp_path):
 def test_workflow_gates():
     folder = release.ROOT / ".github/workflows"
     jobs = yaml.load((folder / "release-windows.yml").read_text("utf8"), Loader=yaml.BaseLoader)["jobs"]
+    steps = jobs["build"]["steps"]
+    qt = next(i for i, step in enumerate(steps) if "install-qt-action" in step.get("uses", ""))
+    worker = next(i for i, step in enumerate(steps) if "test-release-worker.ps1" in step.get("run", ""))
+    python = [step["with"]["python-version"] for step in steps[qt + 1:worker]
+              if "actions/setup-python@" in step.get("uses", "")]
+    assert python and python[-1] == "3.13"
     assert jobs["smoke"]["needs"] == jobs["upgrade"]["needs"] == "build"
     assert set(jobs["publish"]["needs"]) == {"build", "smoke", "upgrade"}
     assert "3.1.0" in jobs["upgrade"]["strategy"]["matrix"]["previous"]

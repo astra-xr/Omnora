@@ -10,6 +10,6 @@
 
 [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.2/Omnora-3.1.2-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.2/Omnora-3.1.2-Windows-x64-Full-Setup.exe.sha256)
 
-支持 Windows 10（1809 及以上）和 Windows 11 x64。退出万象后用原 Windows 账户运行安装器，沿用原安装目录，无需卸载或另装 Go。安装器未做 Authenticode 签名，请核对校验值。
+支持 Windows 10（1809 及以上）和 Windows 11 x64。退出万象后用原 Windows 账户运行安装器，沿用原安装目录，无需卸载。安装包已包含 Python 运行环境和拾光引擎，无需另装 Python 或 Go。安装器未做 Authenticode 签名，请核对校验值。
 
 [网络媒体使用指南](https://github.com/astra-xr/Omnora/blob/v3.1.2/docs/NETWORK-MEDIA.md) · [安装与升级](https://github.com/astra-xr/Omnora/blob/v3.1.2/docs/INSTALL.md) · [依赖与许可](https://github.com/astra-xr/Omnora/blob/v3.1.2/docs/DEPENDENCIES.md)
