@@ -4,9 +4,16 @@
 
 本文是逐轮追加的测试证据档案；历史候选段落中的未验收、跳过、失败和工具数量仅代表记录当时的情况。保留原有命令及结果，不将历史测试自动视为当前通过。
 
-## 3.1.2 · 网络媒体
+## 3.1.2 · Windows x64 正式发布验收 · 2026-12-23
 
-见[发布验收与限制](maintenance/RELEASE-3.1.2.md)。
+[发布提交 b07094e](https://github.com/astra-xr/Omnora/commit/b07094e2f409ee7ca764916cf53336ec1f3ad278) · [持续集成](https://github.com/astra-xr/Omnora/actions/runs/51287192084) · [正式包与升级验证](https://github.com/astra-xr/Omnora/actions/runs/51287191998) · [下载与摘要](maintenance/RELEASE-3.1.2.md)
+
+- Windows 本地使用 MSVC 2022、Qt 6.8.3、Ninja 和 Go 1.27.5。运行 `cmake --build` 和 `ctest --output-on-failure`，28 项通过。Node 测试 59 项通过。Qt Quick 初次使用默认样式时，两档各有一个滚动定位用例失败。按桌面程序的 Fusion 样式复验，100% 和 150% 缩放各 400 项通过。壁纸重启测试通过。
+- 在独立环境运行 `./scripts/build-windows.ps1 -TestOnly -WithHeic`，2,113 项通过，23 项跳过，0 失败。初测误用空的 FFmpeg 测试文件，补测时又遇到本地缓存的 Pillow 版本冲突和旧 OpenCV 无法加载 NumPy 2。改用 3.1.2 随附的 FFmpeg、Pillow 12.3.0、pillow-heif 1.8.1、NumPy 2.2.6 和 OpenCV 4.12.0.88 后重跑。剩余跳过项涉及文件系统语义、链接权限、ffprobe 和 librav1e。
+- 以 `scripts/package-windows.ps1 -LocalNative` 构建本地验证包，隔离解包后运行 `--verify-install`、`--verify-network-media`、`--verify-help`、`--verify-runtime`、`--verify-review-workflow` 和 `--verify-ui`。前五项通过，最后一项初次找不到离屏插件而超时，指定 Qt 插件路径后通过。根目录启动器实测启动 3.1.2，拾光 1.1.0 离线通信和本机 Edge、Chrome 检测通过。未在日常系统覆盖注册安装。
+- [首轮发布](https://github.com/astra-xr/Omnora/actions/runs/51285056566/job/158421847508)在安装后端依赖时失败。Qt 安装步骤把默认 Python 切换到 3.15，无法安装锁定的 backports.zstd。调整为 Qt 安装后选用并检查 Python 3.13。运行 `python -m pytest -q tests/test_windows_release.py tests/test_local_release.py`，27 项通过。工作流通过 actionlint 检查。
+- 最终提交的 4 个 CI 作业均通过。Windows 后端 2,080 项通过、56 项跳过，Ubuntu 后端 2,120 项通过、14 项跳过。正式包另用 Windows Server 2022 和 Python 3.13.17 运行 `scripts/test-release-worker.ps1`，2,126 项通过、10 项跳过。跳过项涉及平台、权限、外部图像样本、HEIC、ffprobe 和 ONNX。CTest 28 项通过，包含拾光引擎测试。
+- 正式包经 `scripts/test-windows-installer.ps1` 和 16 组 `scripts/check-release-upgrade.ps1` 验证。184 个工具中 182 项通过，HEIC 导出和 ONNX 人声分离缺少可选组件，2 项受阻，0 项失败。真实平台联网与授权作品下载仍待人工复验。
 
 ## 3.1.1 · 正式发布验收 · 2026-12-22
 
