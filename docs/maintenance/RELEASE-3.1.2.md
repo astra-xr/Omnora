@@ -17,7 +17,7 @@
 
 [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.2/Omnora-3.1.2-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.2/Omnora-3.1.2-Windows-x64-Full-Setup.exe.sha256)
 
-GitHub 标示的安装包大小为 434,705,721 字节。已从公开发行页下载校验文件，文件中的 SHA-256 与 GitHub 附件摘要和升级测试使用的安装包摘要一致。下载后可运行 `Get-FileHash -Algorithm SHA256 .\Omnora-3.1.2-Windows-x64-Full-Setup.exe` 复核。
+从公开发行页下载的完整安装包共 434,705,721 字节，文件版本和产品版本均为 3.1.2。对下载的 EXE 计算 SHA-256，结果与公开校验文件、GitHub 附件摘要和升级测试使用的安装包摘要一致。下载后可运行 `Get-FileHash -Algorithm SHA256 .\Omnora-3.1.2-Windows-x64-Full-Setup.exe` 复核。
 
 ```text
 aefda63d701966526fd5298ebde62642d1769d9e5efa5b15bfc17a71d2ffb293  Omnora-3.1.2-Windows-x64-Full-Setup.exe

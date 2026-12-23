@@ -14,6 +14,7 @@
 - [首轮发布](https://github.com/astra-xr/Omnora/actions/runs/51285056566/job/158421847508)在安装后端依赖时失败。Qt 安装步骤把默认 Python 切换到 3.15，无法安装锁定的 backports.zstd。调整为 Qt 安装后选用并检查 Python 3.13。运行 `python -m pytest -q tests/test_windows_release.py tests/test_local_release.py`，27 项通过。工作流通过 actionlint 检查。
 - 最终提交的 4 个 CI 作业均通过。Windows 后端 2,080 项通过、56 项跳过，Ubuntu 后端 2,120 项通过、14 项跳过。正式包另用 Windows Server 2022 和 Python 3.13.17 运行 `scripts/test-release-worker.ps1`，2,126 项通过、10 项跳过。跳过项涉及平台、权限、外部图像样本、HEIC、ffprobe 和 ONNX。CTest 28 项通过，包含拾光引擎测试。
 - 正式包经 `scripts/test-windows-installer.ps1` 和 16 组 `scripts/check-release-upgrade.ps1` 验证。184 个工具中 182 项通过，HEIC 导出和 ONNX 人声分离缺少可选组件，2 项受阻，0 项失败。真实平台联网与授权作品下载仍待人工复验。
+- 从公开地址续传完整安装包，使用 PowerShell 的 `Get-FileHash` 和 Python 的 `hashlib.file_digest` 分别计算 SHA-256。两次均与校验文件和正式候选包摘要一致。
 
 ## 3.1.1 · 正式发布验收 · 2026-12-22
 
