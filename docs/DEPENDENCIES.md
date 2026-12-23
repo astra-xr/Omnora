@@ -1,5 +1,9 @@
 # 第三方依赖与分发
 
+## 网络媒体
+
+拾光 1.1.0 核心随万象按 MIT 许可分发。开发构建需 Go 1.26 或更新版本，最终用户无需另装 Go。Go 运行时及 golang.org/x/image v0.49.0 的许可随安装包提供，详见[第三方声明](../packaging/windows/THIRD-PARTY-NOTICES.txt)。搜索和部分动态页面需要本机 Edge、Chrome 或 Chromium。
+
 万象源代码采用 MIT 许可。Windows x64 安装包包含 Qt 6.8.3、CPython、Microsoft Visual C++ v143 运行时及 worker 所需的 Pillow、pypdf、pypdfium2、cryptography、cffi 和 pycparser。构建时从 Qt 套件提取 SPDX 清单，许可证放入安装目录的 `licenses`、`python` 和各 wheel 的元数据目录。Qt 通过动态链接使用，安装包内有适用的 GPL/LGPL 许可证文本和对应源码链接。
 
 [安装包第三方声明](../packaging/windows/THIRD-PARTY-NOTICES.txt) · [运行时依赖版本](../packaging/windows/runtime-requirements.txt)

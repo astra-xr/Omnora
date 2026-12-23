@@ -18,7 +18,7 @@ SurfaceDialog {
     required property int selectionRevision
     required property var visibleSelection
 
-    signal transferred(string mode, var paths, bool fromResults)
+    signal transferred(string mode, var paths, bool fromResults, string nextTool)
     signal projectAbandoned(bool fromResults)
 
     property var proposal: null
@@ -60,7 +60,7 @@ SurfaceDialog {
         return JSON.stringify([job.toolId || "", snapshot])
     }
 
-    function offer(index, checked, fromResults) {
+    function offer(index, checked, fromResults, nextTool = "") {
         if (visible || proposal || !checked?.length) return false
         checked = Array.from(checked) // QVariantList at a native/QML boundary need not be a JS Array.
         const job = controller.jobs[index]
@@ -69,12 +69,12 @@ SurfaceDialog {
                 ? (selectionRevision < 0 || !Inputs.equal(checked, visibleSelection))
                 : checked.length !== job.outputs?.length)) return false
         if (!workspaceInputs.length && !temporaryBatch) {
-            transferred("replace", checked, fromResults)
+            transferred("replace", checked, fromResults, nextTool)
             return true
         }
         const current = Array.from(workspaceInputs)
         failure = ""
-        proposal = { index, task: job.taskId || "", legacy, directory: job.directory, state: job.state,
+        proposal = { index, nextTool, task: job.taskId || "", legacy, directory: job.directory, state: job.state,
             project: projectKey, revision: review.revision, batch: temporaryBatch,
             selectionRevision: review.selectionRevision,
             fromResults, paths: checked.slice(), originalCount: current.length,
@@ -94,7 +94,7 @@ SurfaceDialog {
         const paths = mode === "append" ? Array.from(workspaceInputs).concat(p.additions) : fresh
         proposal = null // A second click cannot commit the same review.
         close()
-        transferred(mode, paths, p.fromResults)
+        transferred(mode, paths, p.fromResults, p.nextTool)
         return true
     }
 

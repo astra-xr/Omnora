@@ -9,6 +9,7 @@ Item {
     required property var controller
     property bool compact: false
     property string scope: "all"
+    signal continueRequested(int index, string tool)
     signal toolRequested(string id)
     signal recordsRequested(var task)
     signal resultRequested(int index, string directory)
@@ -25,6 +26,7 @@ Item {
     readonly property var scopedEntries: {
         const jobs = controller.jobs
         const list = jobs.map((task, index) => ({task, index})).reverse().filter(entry => {
+            if (scope === "network") return !!entry.task.mediaKey
             if (scope === "automation")
                 return entry.task.automated || entry.task.graph || entry.task.title === "工作流" ||
                        ["folder.batch", "workflow.run"].includes(entry.task.toolId)
@@ -282,6 +284,18 @@ Item {
                 RowLayout {
                     Layout.alignment: row.stacked ? Qt.AlignLeft : Qt.AlignRight
                     spacing: 8
+                    GlowButton {
+                        objectName: "continueMedia"
+                        visible: pane.scope === "network" && row.complete && !!row.task.outputs?.length
+                        text: "继续处理"; compact: true
+                        onClicked: mediaActions.open()
+                        Menu {
+                            id: mediaActions
+                            MenuItem { text: "视频转码"; onTriggered: pane.continueRequested(row.entry.index, "video.convert") }
+                            MenuItem { text: "提取音频"; onTriggered: pane.continueRequested(row.entry.index, "audio.convert") }
+                            MenuItem { text: "视频压缩"; onTriggered: pane.continueRequested(row.entry.index, "video.target_size") }
+                        }
+                    }
                     GlowButton {
                         visible: pane.compact && !!task.toolId && pane.controller.tools.some(tool => tool.id === task.toolId)
                         text: "重开工具"; quiet: true; compact: true

@@ -11,6 +11,7 @@
 #include <QWindow>
 #include <QJsonObject>
 #include <memory>
+#include "networkmedia.h"
 #include "engineregistry.h"
 #include "workflowsamples.h"
 #include "taskreplydecoder.h"
@@ -41,6 +42,7 @@ class Controller final : public QObject {
  Q_PROPERTY(bool busy READ busy NOTIFY jobsChanged)
  Q_PROPERTY(QString outputDefault READ outputDefault CONSTANT)
  Q_PROPERTY(bool systemDark READ systemDark NOTIFY systemThemeChanged)
+ Q_PROPERTY(QObject *networkMedia READ networkMedia CONSTANT)
  Q_PROPERTY(QObject *documentViewer READ documentViewer CONSTANT)
  Q_PROPERTY(QObject *inputAssist READ inputAssist CONSTANT)
  Q_PROPERTY(QObject *folderIntake READ folderIntake CONSTANT)
@@ -54,6 +56,8 @@ class Controller final : public QObject {
  Q_PROPERTY(QString activeProject READ activeProject NOTIFY projectsChanged)
  Q_PROPERTY(bool keepInTray READ keepInTray WRITE setKeepInTray NOTIFY keepInTrayChanged)
 public:
+ QObject *networkMedia() { return &mediaService; }
+ Q_INVOKABLE QVariantMap submitNetworkMedia(const QVariantList &entries, bool compat, QString output);
  explicit Controller(const QString &taskDirectory, QObject *parent=nullptr);
  ~Controller() override;
  QVariantList tools() const {return toolRegistry.tools();}
@@ -339,6 +343,11 @@ private:
   bool heavy = false;
   bool cancelTimedOut = false;
  };
+ NetworkMedia mediaService;
+ QQueue<QJsonObject> mediaAdmissions;
+ void admitNetworkMedia();
+ void startNetworkMedia(WorkerSlot &slot);
+ static void attachMediaInfo(QVariantMap &row, const QJsonObject &request);
  WorkflowSamples workflowSamples;
  const EngineRegistry engineRegistry;
  ToolRegistry toolRegistry;

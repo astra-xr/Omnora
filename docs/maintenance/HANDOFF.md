@@ -1,12 +1,16 @@
 # 接手指南
 
+## 3.1.2 回归入口
+
+运行 `Omnora.exe --verify-network-media` 做离线检查。实际联网验证请按[网络媒体说明](../NETWORK-MEDIA.md)使用有权保存的作品。
+
 ## 3.1.1 回归入口
 
 运行 `python -m pytest -q tests/test_r13_feedback.py tests/test_tool_preflight.py tests/test_independent_batch.py` 并按[操作说明](ERROR-FEEDBACK-R13.md)复验。仅在隔离的 Windows 测试机设置 `OMNORA_VERIFY_EXCERPT_CLIPBOARD=1`，避免自检覆盖日常剪贴板。
 
 ## 在新电脑上启动开发
 
-从 Windows x64 开始。准备 Git、PowerShell 7、Visual Studio 2022 的「使用 C++ 的桌面开发」工作负载、CMake 3.21+、Qt 6.8.3 的 MSVC 2022 x64 套件和 Python 3.11+。Windows 安装包流水线使用 Python 3.13。克隆地址和 Qt 路径示例如下，Qt 路径按新电脑的安装位置替换。
+从 Windows x64 开始。准备 Git、PowerShell 7、Visual Studio 2022 的「使用 C++ 的桌面开发」工作负载、CMake 3.21+、Qt 6.8.3 的 MSVC 2022 x64 套件、Python 3.11+ 和 Go 1.26+。Windows 安装包流水线使用 Python 3.13。克隆地址和 Qt 路径示例如下，Qt 路径按新电脑的安装位置替换。
 
 ```powershell
 git clone https://github.com/astra-xr/Omnora.git
@@ -76,7 +80,7 @@ $test.ExitCode
 
 源码相同版本可从标签检出。任务历史位于本机 `%LOCALAPPDATA%\Omnora\tasks.sqlite`，用户偏好也保存在本机。需要迁移私人数据时，在两台设备之间单独备份。提交到 GitHub 的测试资料应使用公开素材或合成样本。
 
-发布前对齐 CMake 项目版本、worker 模块与包版本、README 和发行说明。发布工作流可在主分支手动触发，修改 `packaging/windows/release-notes.md` 也会触发。它先构建并验证安装，再用已发布的安装包并行验证升级回滚。3.0.0 增加了 2.2.2 基线。最后校验安装包摘要并发布 Release。更新 FFmpeg 或 Whisper 模型时，同步更新发布工作流里的下载地址与摘要。发版前确认用户授权及标签是否存在。[第三方依赖与分发](../DEPENDENCIES.md)
+使用[本地直发](LOCAL-RELEASE.md)或[云端安装包工作流](../../.github/workflows/release-windows.yml)，同一版本只选择一条路径。推送发行说明默认触发云端发布。本地直发提交标题以 `[local-release]` 开头。先核对分支、任务、草稿、版本与标签，禁止覆盖已发布附件。发布任务中断后优先复用已验证产物，按摘要补传缺件。
 
 ## 本机 x64 安装器
 

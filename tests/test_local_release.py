@@ -1,0 +1,113 @@
+"""Test the local route without invoking a real installer or GitHub."""
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+
+import pytest
+import yaml
+
+from scripts import local_release as local
+
+
+def test_local_marker_and_matrix():
+    jobs = yaml.load(local.WORKFLOW.read_text("utf8"), Loader=yaml.BaseLoader)["jobs"]
+    assert local.MARKER in jobs["build"]["if"]
+    assert "github.event_name != 'push'" in jobs["build"]["if"]
+    ci = yaml.load((local.WORKFLOW.parent / "ci.yml").read_text("utf8"), Loader=yaml.BaseLoader)
+    assert local.MARKER in ci["jobs"]["desktop"]["if"]
+    assert "if" not in ci["jobs"]["worker"]
+    assert "3.1.1" in local.cases("99.0.0")
+    assert local.cases("99.0.0")[-1] == "smoke"
+    with pytest.raises(ValueError, match="older"):
+        local.cases("3.1.1")
+
+
+@pytest.fixture
+def candidate(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "EVIDENCE", tmp_path / "validation")
+    monkeypatch.setattr(local, "checkout", lambda: "abc")
+    monkeypatch.setattr(local.release, "read_version", lambda: "4.0.0")
+    monkeypatch.setattr(local, "cases", lambda version: ["3.1.1", "smoke"])
+    data = {"commit": "abc", "version": "4.0.0", "files": {"setup.exe": "sha"}}
+    monkeypatch.setattr(local, "snapshot", lambda *args: ({Path("setup.exe"): "sha"}, data))
+    monkeypatch.setattr(local.release, "api", lambda *a, **k: pytest.fail("unexpected API call"))
+    monkeypatch.setattr(local, "run", lambda *a, **k: pytest.fail("unexpected build or install"))
+    monkeypatch.setattr(local, "upload", lambda *a: pytest.fail("unexpected publish"))
+    return data
+
+
+def test_no_publish_without_build_and_tests(candidate, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["local", "publish", "--confirm-tag", "v4.0.0"])
+    with pytest.raises(ValueError, match="build record"):
+        local.main()
+    local.record("build", candidate)
+    local.record("smoke", candidate)
+    with pytest.raises(ValueError, match="incomplete"):
+        local.main()
+    local.record("3.1.1", candidate)
+    monkeypatch.setattr(sys, "argv", ["local", "verify"])
+    local.main()
+    monkeypatch.setattr(sys, "argv", ["local", "publish", "--confirm-tag", "v3.1.1"])
+    with pytest.raises(SystemExit):
+        local.main()
+    monkeypatch.setattr(sys, "argv", ["local", "publish", "--confirm-tag", "v4.0.0"])
+    uploads = []
+    monkeypatch.setattr(local, "upload", lambda *args: uploads.append(args))
+    local.main()
+    assert uploads == [("4.0.0", "abc", {Path("setup.exe"): "sha"}, ["3.1.1"])]
+
+
+@pytest.mark.parametrize("key", ["commit", "files", "version"])
+def test_stale_record_is_not_reused(candidate, key):
+    local.record("build", candidate)
+    with pytest.raises(ValueError, match="Stale"):
+        local.complete("build", dict(candidate, **{key: "changed"}))
+
+
+def test_resume_only_pending_tests(candidate, monkeypatch):
+    local.record("build", candidate)
+    local.record("3.1.1", candidate)
+    monkeypatch.setattr(sys, "argv", ["local", "test", "--case", "all"])
+    with pytest.raises(SystemExit):
+        local.main()
+    sys.argv.append("--isolated-windows")
+    calls = []
+    monkeypatch.setattr(local, "exercise", lambda step, *args: calls.append(step))
+    local.main()
+    assert calls == ["smoke"]
+
+
+@pytest.mark.parametrize("sha,status", [("new", "completed"), ("abc", "in_progress"), ("abc", "queued")])
+def test_remote_race(monkeypatch, sha, status):
+    def api(endpoint):
+        if endpoint == "branches/main":
+            return {"commit": {"sha": sha}}
+        return {"workflow_runs": [{"status": status}]}
+
+    monkeypatch.setattr(local.release, "api", api)
+    with pytest.raises(ValueError):
+        local.check_remote("abc")
+
+
+def test_human_draft_upload_once(monkeypatch):
+    draft = {"id": 5, "author": {"login": "maintainer"}, "assets": []}
+    calls = []
+
+    def api(endpoint, method, data):
+        if method == "POST":
+            draft.update(data)
+            return draft
+        assert method == "PATCH" and len(draft["assets"]) == 1
+        return dict(draft, draft=False, html_url="fixture")
+
+    def send(args):
+        assert args[4] == "fixture.exe" and "--clobber" not in args
+        draft["assets"].append(dict(name="fixture.exe", state="uploaded", digest="sha256:ok"))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(local.release, "lookup", lambda tag: draft if draft.get("draft") else None)
+    monkeypatch.setattr(local.release, "api", api)
+    monkeypatch.setattr(local.release.subprocess, "run", send)
+    local.release.publish("4.0.0", "abc", {Path("fixture.exe"): "ok"}, "notes",
+                          author="maintainer", before_write=lambda: calls.append("guard"))
+    assert len(calls) == 3

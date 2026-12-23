@@ -42,6 +42,9 @@ try {
     $env:FORMABOX_WORKER_DIR = Join-Path $Root 'worker'
     Invoke-Checked { & $Py -m pytest -q -ra tests }
     if ($TestOnly) { return }
+    if (!(Get-Command go -ErrorAction SilentlyContinue)) {
+        throw 'Building OmnoraNetworkMedia requires Go 1.26 or later on PATH. End users do not need Go.'
+    }
 
     $CmakeArgs = @('-S', '.', '-B', 'build', "-DCMAKE_BUILD_TYPE=$Configuration")
     if ($QtPrefix) { $CmakeArgs += "-DCMAKE_PREFIX_PATH=$QtPrefix" }

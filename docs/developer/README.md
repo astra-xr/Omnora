@@ -16,7 +16,7 @@
 
 ## Windows 源码构建
 
-需要 Visual Studio 2022 C++ 工具链、CMake 3.21+、Qt 6.5+（同架构 MSVC 2022，含 Qt Quick 与 Quick Controls）、Python 3.11+。正式包使用 Python 3.13。在具备 CMake/MSVC 环境的 PowerShell：
+需要 Visual Studio 2022 C++ 工具链、CMake 3.21+、Qt 6.5+（同架构 MSVC 2022，含 Qt Quick 与 Quick Controls）、Python 3.11+、Go 1.26+（构建拾光引擎）。正式包使用 Python 3.13。在具备 CMake/MSVC 环境的 PowerShell：
 
 ```powershell
 .\scripts\build-windows.ps1 -TestOnly
@@ -49,6 +49,8 @@ python tests/smoke_tools.py
 
 ## 验收及维护
 
-[当前版本证据](../maintenance/RELEASE-3.1.1.md) · [测试记录](../TESTING.md) · [当前进度](../maintenance/STATUS.md) · [下一步](../maintenance/NEXT.md) · [维护交接](../maintenance/HANDOFF.md)
+[当前版本证据](../maintenance/RELEASE-3.1.2.md) · [测试记录](../TESTING.md) · [当前进度](../maintenance/STATUS.md) · [下一步](../maintenance/NEXT.md) · [维护交接](../maintenance/HANDOFF.md)
 
 Windows 实机验收与源码测试应分开记录。旧版完整构建说明可从[历史 README](https://github.com/astra-xr/Omnora/blob/b6d5601e6b4577eb185444ed0cba7b223dd082b9/README.md)追溯。
+
+[本机打包与直接发布](../maintenance/LOCAL-RELEASE.md) · [拾光网络边界](../SECURITY.md)

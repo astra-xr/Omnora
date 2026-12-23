@@ -1,5 +1,9 @@
 # 当前进度
 
+## 3.1.2 · 网络媒体
+
+新增拾光原生工作台和独立 Go 引擎，提供 184 项原有处理工具及 39 篇页面指南。[操作说明](../NETWORK-MEDIA.md) · [验收进度](RELEASE-3.1.2.md)
+
 ## 3.1.1 · Windows x64 · 已发布 · 2026-12-22
 
 [v3.1.1 正式版](https://github.com/astra-xr/Omnora/releases/tag/v3.1.1) 对应 [3b7b36d](https://github.com/astra-xr/Omnora/commit/3b7b36dc2df8dc29f59f424db97fdac6b3cb1c7f)。[持续集成](https://github.com/astra-xr/Omnora/actions/runs/50983105524) 四项通过。[发布工作流](https://github.com/astra-xr/Omnora/actions/runs/50983105552) 的构建、15 组升级和发布共 17 项全部通过。

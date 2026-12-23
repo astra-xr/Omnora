@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "mediascratch.h"
 #include "batchfeedback.h"
 #include "desktopwallpaper.h"
 #include "toolhelpregistry.h"
@@ -230,6 +231,7 @@ Controller::~Controller(){
   slot.progressTimer.stop();
   slot.worker.disconnect(this);
   slot.worker.stop();
+  if (slot.request.value("tool") == "network.douyin") releaseMediaScratch(std::move(slot.temp));
  }
  inspection.stop();
  toolAdmission.disconnect(this);
@@ -239,8 +241,10 @@ Controller::~Controller(){
 void Controller::attachWorker(WorkerSlot &slot)
 {
  connect(&slot.worker, &QProcess::started, this, [this, &slot] {
+  auto wire = slot.request;
+  slot.request.remove("saved");
   update(slot.index, {{"state", "运行中"}, {"progress", -1.0}, {"message", "准备处理"}}, &slot.request, true);
-  slot.worker.write(TaskWorkerLifecycle::encodeRequest(slot.request));
+  slot.worker.write(TaskWorkerLifecycle::encodeRequest(wire));
   slot.worker.closeWriteChannel();
  });
  connect(&slot.worker, &QProcess::readyReadStandardOutput, this, [this, &slot] { readWorkerOutput(slot); });
@@ -267,7 +271,7 @@ void Controller::attachWorker(WorkerSlot &slot)
 
 bool Controller::busy() const
 {
- return std::any_of(workers.cbegin(), workers.cend(), [](const auto &slot) { return slot.index >= 0; }) ||
+ return !mediaAdmissions.isEmpty() || std::any_of(workers.cbegin(), workers.cend(), [](const auto &slot) { return slot.index >= 0; }) ||
         std::any_of(pending.cbegin(), pending.cend(), [](const auto &job) { return !job.paused; });
 }
 
@@ -1033,6 +1037,10 @@ bool Controller::submitPreset(const QString &identity, const QString &tool, cons
 }
 
 QString Controller::submit(QString tool,QVariantList inputs,QVariantMap params,QString output){
+ if (tool == "network.douyin") {
+  setStatus(tr("请在网络媒体中确认所选作品后下载。"));
+  return {};
+ }
  const auto spec = toolRegistry.find(tool);
  if(tool.isEmpty() || (inputs.isEmpty() && spec.value("minimum", 1).toInt() != 0) ||
     output.trimmed().isEmpty()){setStatus(QStringLiteral("请选择工具、输入和输出目录"));return {};}
@@ -1497,6 +1505,8 @@ bool Controller::enqueue(QJsonObject json, QString title, int existing, const QS
  const auto id = retrying ? m_jobs.at(existing).toMap().value("taskId").toString()
                           : jobId.isEmpty() ? TaskStore::newId() : jobId;
  auto project = retrying ? m_jobs.at(existing).toMap().value("projectId").toString() : m_activeProject;
+ if (!retrying && json.value("tool") == "network.douyin" && json.contains("_mediaProject"))
+  project = json.take("_mediaProject").toString();
  if (!batchParentId.isEmpty()) {
   auto parent = std::find_if(m_jobs.cbegin(), m_jobs.cend(), [&](const auto &entry) {
    return entry.toMap().value("taskId").toString() == batchParentId;
@@ -1507,6 +1517,7 @@ bool Controller::enqueue(QJsonObject json, QString title, int existing, const QS
  QVariantMap row{{"taskId", id}, {"title", title}, {"state", "等待"}, {"progress", 0.0}, {"projectId", project},
                        {"message", ""}, {"directory", ""}};
  addTaskDisplayDetails(row, json);
+ if (json.value("tool") == "network.douyin") attachMediaInfo(row, json);
  const auto presetKey = json.value("_presetUsageKey").toString();
  if (!presetKey.isEmpty()) row.insert("presetUsageKey", presetKey);
  auto tools = TaskHistoryReview::diagnosticToolIds(json);
@@ -1604,7 +1615,7 @@ void Controller::startJob(WorkerSlot &slot, Request request, bool heavy)
  slot.heavy = heavy;
  slot.request = std::move(request.json);
  const auto tool = slot.request.value("tool").toString();
- slot.draft = tool.isEmpty() || TaskStore::hasPassword(slot.request)
+ slot.draft = tool == "network.douyin" || tool.isEmpty() || TaskStore::hasPassword(slot.request)
      ? TaskDrafts::Entry{} : TaskDrafts::capture(slot.request, toolRegistry.find(tool));
  slot.reply = {};
  slot.cancelTimedOut = false;
@@ -1614,6 +1625,10 @@ void Controller::startJob(WorkerSlot &slot, Request request, bool heavy)
   return;
  }
  TaskWorkerLifecycle::addWireFields(slot.request, slot.temp->path());
+ if (tool == "network.douyin") {
+  startNetworkMedia(slot);
+  return;
+ }
  configure(slot.worker);
  slot.worker.setArguments(TaskWorkerLifecycle::arguments());
  slot.worker.startManaged();
@@ -1647,6 +1662,12 @@ void Controller::finishJob(WorkerSlot &slot, QVariantMap values){
  slot.pendingProgress.clear();
  auto request = std::exchange(slot.request, {});
  TaskWorkerLifecycle::removeTransientFields(request);
+ const bool media = request.value("tool") == "network.douyin";
+ if (media && values.value("state") == "完成") {
+  values["mediaID"] = slot.reply.outcome().value("mediaID").toString();
+  const auto quality = slot.reply.outcome().value("quality").toString();
+  if (!quality.isEmpty()) values["message"] = tr("已保存 · ") + quality;
+ }
  const bool canResume = resumable(request);
  values.insert("pauseRequested", false);
  const auto state = values.value("state").toString();
@@ -1658,7 +1679,7 @@ void Controller::finishJob(WorkerSlot &slot, QVariantMap values){
   // Keep the source reference for page review without enabling task retry.
   const auto inputs = request.value("inputs").toArray();
   if (inputs.size() == 1) scanQualitySources.insert(slot.index, inputs.first().toString());
- } else if (retention == TaskCompletion::Retention::Retry) {
+ } else if (retention == TaskCompletion::Retention::Retry || (media && state == "已取消")) {
   retryRequests.insert(slot.index, request);
   values.insert("canRetry",true);
   const auto retry = BatchFeedback::retry(request, values);
@@ -1671,7 +1692,8 @@ void Controller::finishJob(WorkerSlot &slot, QVariantMap values){
  const auto source = m_jobs.at(finished).toMap();
  const auto id = source.value("taskId").toString();
  slot.index=-1;
- slot.temp.reset();
+ if (media) releaseMediaScratch(std::move(slot.temp));
+ else slot.temp.reset();
  update(finished,values,&request);
  // Jobs-changed observers may have cleared history or queued another attempt.
  const auto current = m_jobs.value(finished).toMap();
@@ -1703,10 +1725,10 @@ void Controller::cancel(int index) {
   if (pending.at(i).index != index) continue;
   const auto request = pending.takeAt(i).json;
   QVariantMap row{{"state", "已取消"}, {"message", "取消排队"}, {"errorCode", "cancelled"}};
-  if (resumable(request) && !TaskStore::hasPassword(request)) {
+  if ((resumable(request) || request.value("tool") == "network.douyin") && !TaskStore::hasPassword(request)) {
    retryRequests.insert(index, request);
    row.insert("canRetry", true);
-   row.insert("canResume", true);
+   row.insert("canResume", resumable(request));
   }
   update(index, row, &request);
   startNext();

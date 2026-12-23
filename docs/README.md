@@ -1,9 +1,10 @@
 # 万象文档中心
 
-当前正式版为 **[3.1.1（Windows x64）](https://github.com/astra-xr/Omnora/releases/tag/v3.1.1)**。[下载与安装](INSTALL.md) · [更新日志](../CHANGELOG.md)
+当前正式版为 **[3.1.2（Windows x64）](https://github.com/astra-xr/Omnora/releases/tag/v3.1.2)**。[下载与安装](INSTALL.md) · [更新日志](../CHANGELOG.md)
 
 | 读者 | 入口 |
 | --- | --- |
+| 搜索、导入与批量下载 | [网络媒体](NETWORK-MEDIA.md) |
 | 初次使用 | [用户手册](user/README.md) |
 | 查工具与格式 | [分类目录](features/README.md) · [查看器格式表](user/viewer.md) |
 | 使用中遇到问题 | [常见问题](user/faq.md) · [隐私说明](user/privacy.md) |

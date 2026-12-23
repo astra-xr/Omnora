@@ -70,7 +70,13 @@ $prepared = $false
 
 try {
     & cmake --install $BuildDirectory --config Release --prefix $payload
-    if ($LASTEXITCODE -ne 0) { throw 'CMake deployment failed' }
+    if ($LASTEXITCODE) { throw 'Desktop installation failed' }
+    $mediaEngine = Join-Path $payload 'OmnoraNetworkMedia.exe'
+    if (!(Test-Path -LiteralPath $mediaEngine -PathType Leaf) -or
+        (& $mediaEngine --version) -ne 'Shiguang 1.1.0 / Omnora IPC 1') {
+        throw 'The network media worker is missing or incompatible'
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Network media worker probe failed' }
     Assert-ProductVersion (Join-Path $payload 'Omnora.exe')
     Assert-ProductVersion (Join-Path $payload 'omnora-cli.exe')
     $pythonDir = Join-Path $payload 'python'
@@ -89,7 +95,7 @@ try {
     $externalEngines = @('ffmpeg', 'tesseract', 'LibreOffice', 'whisper-cli', 'pillow-heif')
     $missing = @($available.PSObject.Properties | Where-Object { !$_.Value -and $_.Name -notin $externalEngines })
     if ($missing.Count) { throw "Python worker is missing staged dependencies: $($missing.Name -join ', ')" }
-    $licenses = New-Item -ItemType Directory -Path (Join-Path $payload 'licenses')
+    $licenses = New-Item -ItemType Directory -Force -Path (Join-Path $payload 'licenses')
     Copy-Item (Join-Path $root 'LICENSE') $licenses.FullName
     Copy-Item (Join-Path $recipe 'THIRD-PARTY-NOTICES.txt') $licenses.FullName
     Copy-Item (Join-Path $recipe 'runtime-requirements.txt') $licenses.FullName

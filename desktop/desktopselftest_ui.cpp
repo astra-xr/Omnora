@@ -4008,6 +4008,35 @@ bool verifyWorkspaceUi(QQmlApplicationEngine &engine, QObject *root, Controller 
     return true;
 }
 
+// Offline smoke for the installed QML, controller and bundled Go binary.
+bool verifyNetworkMedia(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    auto window = engine.newQObject(root);
+    auto *page = root->findChild<QObject *>("networkPage");
+    auto *service = qobject_cast<NetworkMedia *>(controller.networkMedia());
+    if (!page || !service || !invokeQml(window, "showCategory", {QJSValue("网络媒体")}) ||
+        !waitForVerification([&] { return page->property("visible").toBool() && !service->browsers().isEmpty(); }))
+        return false;
+    auto view = engine.newQObject(page);
+    const auto count = [&] { return view.property("chosenLinks").property("length").toInt(); };
+    const auto before = controller.jobs().size();
+    service->parse("分享 https://www.douyin.com/video/7123456789123456789?test=1 "
+                   "https://www.douyin.com/video/7123456789123456789 https://v.douyin.com/Test123/");
+    if (!waitForVerification([&] { return !service->pending() && count() == 2; })) return false;
+    auto *invert = page->findChild<QObject *>("mediaInvert");
+    if (!invert || !QMetaObject::invokeMethod(invert, "click") || count() != 0) return false;
+    QTemporaryDir scratch;
+    if (!scratch.isValid()) return false;
+    QFile file(scratch.filePath("分享.txt"));
+    if (!file.open(QIODevice::WriteOnly) || file.write("https://v.douyin.com/Test123/") < 0) return false;
+    file.close();
+    service->importTxt(QUrl::fromLocalFile(file.fileName()));
+    if (!waitForVerification([&] { return !service->pending() && count() == 1; })) return false;
+    qInfo() << "Network media offline IPC OK" << QCoreApplication::applicationFilePath()
+            << QCoreApplication::applicationVersion() << service->browsers();
+    return controller.jobs().size() == before && !service->live();
+}
+
 bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
 {
     if (root->property("title").toString() != QStringLiteral("万象 · Omnora"))

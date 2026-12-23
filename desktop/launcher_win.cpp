@@ -15,14 +15,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
     }
     module.resize(length);
 
-    const auto directory = std::filesystem::path(module).parent_path() / L"dist";
+    auto directory = std::filesystem::path(module).parent_path() / OMNORA_LAUNCHER_DIR;
+    directory.make_preferred();
     const auto executable = directory / L"Omnora.exe";
-    const auto attributes = GetFileAttributesW(executable.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        const auto message = L"找不到万象的应用程序：\n" + executable.native() +
-                             L"\n\n请将启动器留在项目根目录，并运行 scripts\\build-windows.ps1 生成 dist 目录。";
-        MessageBoxW(nullptr, message.c_str(), L"万象", MB_OK | MB_ICONERROR);
-        return 1;
+    for (const auto *name : {L"Omnora.exe", L"OmnoraNetworkMedia.exe"}) {
+        const auto file = directory / name;
+        const auto attributes = GetFileAttributesW(file.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            const auto message = L"找不到万象所需的程序文件：\n" + file.native() +
+                                 L"\n\n请检查启动器的位置，并恢复该目录中的完整程序。";
+            MessageBoxW(nullptr, message.c_str(), L"万象", MB_OK | MB_ICONERROR);
+            return 1;
+        }
     }
 
     auto command = L"\"" + executable.native() + L"\" " + arguments;

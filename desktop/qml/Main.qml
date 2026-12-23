@@ -117,7 +117,7 @@ ApplicationWindow {
     ]
     readonly property var availableSections: toolSections.filter(section =>
         backend.tools.some(tool => sectionFor(tool) === section.title))
-    readonly property var workspaceCategoryEntries: [{title: "全部工具", icon: "grid"}].concat(availableSections)
+    readonly property var workspaceCategoryEntries: [{title: "全部工具", icon: "grid"}].concat(availableSections, [{title: "网络媒体", icon: "video"}])
     readonly property var defaultFavorites: [
         "doc.pdf", "pdf.merge", "pdf.split", "pdf.compress_target", "pdf.ocr", "image.compress",
         "image.convert", "image.ocr", "video.convert", "video.frames", "audio.convert", "file.rename"
@@ -126,6 +126,7 @@ ApplicationWindow {
     readonly property var recentToolIds: Array.from(new Set(backend.jobs.slice().reverse().map(job => job.toolId).filter(Boolean)))
     readonly property var workspaceCommands: ToolNavigation.workspaceCommands()
     readonly property var commands: workspaceCommands.concat([
+        {id: "network", label: "网络媒体 · 拾光 · 抖音视频下载", category: "操作", glyph: "video", kind: "navigation"},
         {id: "tasks", label: "任务中心", category: "操作", glyph: "tasks", kind: "navigation"},
         {id: "flow", label: "文件自动化工作流", category: "操作", glyph: "grid", kind: "navigation"},
         {id: "rules", label: "自动触发规则", category: "自动化", glyph: "clock", kind: "navigation"},
@@ -314,7 +315,8 @@ ApplicationWindow {
         if (page === "tool")
             saveToolDraft()
         category = name
-        page = name === "常用" ? "home" : "catalog"
+        page = name === "网络媒体" ? "network" : name === "常用" ? "home" : "catalog"
+        if (page === "network") networkPage.enter()
         if (page === "catalog") inspectorHidden = false
         search.clear()
     }
@@ -350,6 +352,7 @@ ApplicationWindow {
         else if (entry.kind === "tool") {
             chooseTool(entry.tool)
         } else if (entry.id === "tasks") showTasks()
+        else if (entry.id === "network") showCategory("网络媒体")
         else if (entry.id === "flow") flowEditor.show(inputs, output.text)
         else if (entry.id === "rules") flowEditor.showRules(inputs, output.text)
         else if (entry.id === "favorites") showCategory("收藏")
@@ -962,7 +965,7 @@ ApplicationWindow {
         inspectorHidden = false
     }
 
-    function useWorkspaceOutputs(index, paths) {
+    function useWorkspaceOutputs(index, paths, nextTool = "") {
         const job = backend.jobs[index]
         if (!job || !job.directory) {
             workflowNotice = "来源任务已不可用，保留当前输入"
@@ -974,7 +977,7 @@ ApplicationWindow {
             taskResults.notice = "有结果不可用或已变化，当前输入未替换。请检查后勾选要继续处理的项目。"
             return
         }
-        if (!resultInputReview.offer(index, valid, false))
+        if (!resultInputReview.offer(index, valid, false, nextTool))
             workflowNotice = qsTr("无法核实来源任务，当前输入未替换。请重新打开任务结果。")
     }
 
@@ -1230,7 +1233,7 @@ ApplicationWindow {
         selectionRevision: taskResults.visible ? taskResults.resultRevision : -1
         visibleSelection: taskResults.ready ? taskResults.matchedSelection : []
         onProjectAbandoned: fromResults => { if (fromResults) taskResults.close() }
-        onTransferred: (mode, paths, fromResults) => {
+        onTransferred: (mode, paths, fromResults, nextTool) => {
             if (fromResults) taskResults.close()
             if (mode === "replace") root.replaceWorkspaceInputs(paths)
             else root.inputs = paths   // preserve the temporary batch's return point
@@ -1238,7 +1241,8 @@ ApplicationWindow {
             root.showCategory("全部工具")
             workspaceCanvasLoader.item?.clearInputFilters()
             root.jobPreflightFingerprint = ""
-            root.workflowNotice = qsTr("当前有 %1 项输入，请选择下一步工具。未启动任务。").arg(paths.length)
+            root.workflowNotice = nextTool ? "" : qsTr("当前有 %1 项输入，请选择下一步工具。未启动任务。").arg(paths.length)
+            if (nextTool) root.reopenTool(nextTool)
         }
     }
     ImagePrivacy {
@@ -1842,6 +1846,11 @@ ApplicationWindow {
                             selected: root.fileWorkspaceVisible && root.category !== "收藏"
                             onClicked: root.showCategory("全部工具")
                         }
+                        Navigator {
+                            objectName: "openNetworkMedia"
+                            label: "网络媒体"; glyph: "video"; selected: root.page === "network"
+                            onClicked: root.showCategory("网络媒体")
+                        }
                         Navigator { label: "我的收藏"; glyph: "star"; selected: root.fileWorkspaceVisible && root.category === "收藏"; onClicked: root.showCategory("收藏") }
                         Navigator { label: "自动化"; glyph: "code"; selected: root.page === "automation"; onClicked: root.showAutomation() }
                         Navigator { label: "历史记录"; glyph: "clock"; selected: root.page === "tasks"; onClicked: root.showTasks() }
@@ -1862,7 +1871,7 @@ ApplicationWindow {
             Layout.minimumWidth: 0
             Layout.fillHeight: true
             clip: true
-            currentIndex: ({home: 0, catalog: 1, tool: 1, automation: 2, tasks: 3, settings: 4})[root.page] ?? 0
+            currentIndex: ({home: 0, catalog: 1, tool: 1, automation: 2, tasks: 3, settings: 4, network: 5})[root.page] ?? 0
             ScrollView {
                 id: catalog
                 objectName: "cataloguePage"
@@ -2318,6 +2327,22 @@ ApplicationWindow {
                 }
             }
             Item { id: settingsHost; objectName: "settingsPage"; Layout.fillWidth: true; Layout.fillHeight: true }
+            NetworkMediaPage {
+                id: networkPage
+                objectName: "networkPage"
+                Layout.fillWidth: true; Layout.fillHeight: true
+                controller: backend
+                visuals: root.visualUi
+                defaultOutput: root.preferredOutput || backend.outputDefault
+                onDiagnosticsRequested: ids => taskHistory.showFilteredDiagnostics(ids)
+                onRecordsRequested: task => taskHistory.showTask(task.taskId, task.title)
+                onResultRequested: (index, directory) => taskResults.showJob(index, directory)
+                onContinueRequested: (index, tool) => {
+                    const job = backend.jobs[index]
+                    if (job?.mediaKey && job.outputs?.length)
+                        root.useWorkspaceOutputs(index, Array.from(job.outputs, item => item.path), tool)
+                }
+            }
         }
         Visual.ProductionSurface {
             id: workspaceSide

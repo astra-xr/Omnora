@@ -2,7 +2,10 @@
 param(
     [Parameter(Mandatory)][string]$EngineDirectory,
     [Parameter(Mandatory)][string]$SourceDirectory,
-    [Parameter(Mandatory)][string]$WorkDirectory
+    [Parameter(Mandatory)][string]$WorkDirectory,
+    [switch]$ReleaseBuild,
+    [string]$OcrCache,
+    [switch]$RestoreOcr
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,65 +63,69 @@ if ($ffmpeg.Count -ne 1 -or (Get-FileHash -LiteralPath $ffmpeg[0].FullName).Hash
 $ffmpegDir = (New-Item -ItemType Directory -Path (Join-Path $engineRoot 'ffmpeg')).FullName
 Copy-Item -LiteralPath $ffmpeg[0].FullName -Destination $ffmpegDir
 Save-Download 'https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.2/COPYING.GPLv3' (Join-Path $ffmpegDir 'COPYING.GPLv3')
-$ffmpegSourceAssets = @(
-    @{ Name = 'FFmpeg-Windows-Build-Sources.tar.gz'; Sha = '1999c647b7945d2fddd9ff303dcc133a7740ad1e791c257afa5e8a7211782686' }
-    @{ Name = 'FFmpeg-Windows-Dependency-Sources.tar'; Sha = 'f5375da5ffa4f85a7dac99108a2aa36d3030b8832b0008b6a453f747aa47fdbb' }
-)
-foreach ($asset in $ffmpegSourceAssets) {
-    $suffix = $asset.Name.Replace('FFmpeg-Windows-', 'Windows-FFmpeg-')
-    Save-Verified "$upstream/Open-Video-Craft-1.0.3-$suffix" (Join-Path $sourceRoot $asset.Name) $asset.Sha
-}
-
-Write-Host 'Building Tesseract and collecting its build inputs'
-$vcpkg = Join-Path $work 'vcpkg'
-$vcpkgCommit = '9fa95bf687fa6ae7f2da0673a8067e5fc1515c27'
-$env:VCPKG_ROOT = $vcpkg
-$env:VCPKG_DISABLE_METRICS = '1'
-$env:VCPKG_BINARY_SOURCES = 'clear'
-Invoke-Checked 'git' @('init', $vcpkg)
-Invoke-Checked 'git' @('-C', $vcpkg, 'fetch', '--depth=1', 'https://github.com/microsoft/vcpkg.git', $vcpkgCommit)
-Invoke-Checked 'git' @('-C', $vcpkg, 'checkout', '--detach', 'FETCH_HEAD')
-Push-Location -LiteralPath $vcpkg
-try {
-    Invoke-Checked '.\bootstrap-vcpkg.bat' @('-disableMetrics')
-    Invoke-Checked '.\vcpkg.exe' @('install', 'tesseract[core]:x64-windows-static')
-} finally {
-    Pop-Location
-}
-$tessDir = (New-Item -ItemType Directory -Path (Join-Path $engineRoot 'tesseract')).FullName
-$tessData = (New-Item -ItemType Directory -Path (Join-Path $tessDir 'tessdata')).FullName
-$tessLicenses = (New-Item -ItemType Directory -Path (Join-Path $tessDir 'licenses')).FullName
-$staticInstall = Join-Path $vcpkg 'installed/x64-windows-static'
-Copy-Item -LiteralPath (Join-Path $staticInstall 'tools/tesseract/tesseract.exe') -Destination $tessDir
-Get-ChildItem -LiteralPath (Join-Path $staticInstall 'share') -Directory | ForEach-Object {
-    $notice = Join-Path $_.FullName 'copyright'
-    if (Test-Path -LiteralPath $notice -PathType Leaf) {
-        Copy-Item -LiteralPath $notice -Destination (Join-Path $tessLicenses "$($_.Name).txt")
+# Release publication retrieves these same pinned archives once, after validation.
+if (!$ReleaseBuild) {
+    $ffmpegSourceAssets = @(
+        @{ Name = 'FFmpeg-Windows-Build-Sources.tar.gz'; Sha = '1999c647b7945d2fddd9ff303dcc133a7740ad1e791c257afa5e8a7211782686' }
+        @{ Name = 'FFmpeg-Windows-Dependency-Sources.tar'; Sha = 'f5375da5ffa4f85a7dac99108a2aa36d3030b8832b0008b6a453f747aa47fdbb' }
+    )
+    foreach ($asset in $ffmpegSourceAssets) {
+        $suffix = $asset.Name.Replace('FFmpeg-Windows-', 'Windows-FFmpeg-')
+        Save-Verified "$upstream/Open-Video-Craft-1.0.3-$suffix" (Join-Path $sourceRoot $asset.Name) $asset.Sha
     }
 }
-if (!(Test-Path -LiteralPath (Join-Path $tessLicenses 'tesseract.txt'))) { throw 'Missing Tesseract license' }
 
-$models = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd'
-Save-GitBlob "$models/eng.traineddata" (Join-Path $tessData 'eng.traineddata') 'bbef4675053b5b468cdb477053e28b1c698ba08e'
-Save-GitBlob "$models/chi_sim.traineddata" (Join-Path $tessData 'chi_sim.traineddata') '388bac276d033d06e5ed5ba7a7ad14ae58f97dab'
-Save-GitBlob "$models/osd.traineddata" (Join-Path $tessData 'osd.traineddata') '527457ca8f8fe1fda7c2f88bce3c0e4be12be9d0'
-Save-GitBlob "$models/LICENSE" (Join-Path $tessData 'LICENSE') 'd645695673349e3947e8e5ae42332d0ac3164cd7'
-
-$ports = @(Get-Content -LiteralPath (Join-Path $vcpkg 'installed/vcpkg/status') |
-    ForEach-Object { if ($_ -match '^Package: ([a-z0-9-]+)$') { $Matches[1] } } |
-    Sort-Object -Unique)
-$inputSources = @(
-    foreach ($port in $ports) {
-        "ports/$port"
-        if (Test-Path -LiteralPath (Join-Path $vcpkg "buildtrees/$port/src") -PathType Container) {
-            "buildtrees/$port/src"
+function Build-TesseractBundle {
+    Write-Host 'Building Tesseract and collecting its build inputs'
+    $vcpkg = Join-Path $work 'vcpkg'
+    $vcpkgCommit = '9fa95bf687fa6ae7f2da0673a8067e5fc1515c27'
+    $env:VCPKG_ROOT = $vcpkg
+    $env:VCPKG_DISABLE_METRICS = '1'
+    $env:VCPKG_BINARY_SOURCES = 'clear'
+    Invoke-Checked 'git' @('init', $vcpkg)
+    Invoke-Checked 'git' @('-C', $vcpkg, 'fetch', '--depth=1', 'https://github.com/microsoft/vcpkg.git', $vcpkgCommit)
+    Invoke-Checked 'git' @('-C', $vcpkg, 'checkout', '--detach', 'FETCH_HEAD')
+    Push-Location -LiteralPath $vcpkg
+    try {
+        Invoke-Checked '.\bootstrap-vcpkg.bat' @('-disableMetrics')
+        Invoke-Checked '.\vcpkg.exe' @('install', 'tesseract[core]:x64-windows-static')
+    } finally {
+        Pop-Location
+    }
+    $tessDir = (New-Item -ItemType Directory -Path (Join-Path $engineRoot 'tesseract')).FullName
+    $tessData = (New-Item -ItemType Directory -Path (Join-Path $tessDir 'tessdata')).FullName
+    $tessLicenses = (New-Item -ItemType Directory -Path (Join-Path $tessDir 'licenses')).FullName
+    $staticInstall = Join-Path $vcpkg 'installed/x64-windows-static'
+    Copy-Item -LiteralPath (Join-Path $staticInstall 'tools/tesseract/tesseract.exe') -Destination $tessDir
+    Get-ChildItem -LiteralPath (Join-Path $staticInstall 'share') -Directory | ForEach-Object {
+        $notice = Join-Path $_.FullName 'copyright'
+        if (Test-Path -LiteralPath $notice -PathType Leaf) {
+            Copy-Item -LiteralPath $notice -Destination (Join-Path $tessLicenses "$($_.Name).txt")
         }
     }
-)
-if ($inputSources -notcontains 'buildtrees/tesseract/src' -or $inputSources -notcontains 'buildtrees/leptonica/src') {
-    throw 'Tesseract build source files are missing'
-}
-@"
+    if (!(Test-Path -LiteralPath (Join-Path $tessLicenses 'tesseract.txt'))) { throw 'Missing Tesseract license' }
+
+    $models = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd'
+    Save-GitBlob "$models/eng.traineddata" (Join-Path $tessData 'eng.traineddata') 'bbef4675053b5b468cdb477053e28b1c698ba08e'
+    Save-GitBlob "$models/chi_sim.traineddata" (Join-Path $tessData 'chi_sim.traineddata') '388bac276d033d06e5ed5ba7a7ad14ae58f97dab'
+    Save-GitBlob "$models/osd.traineddata" (Join-Path $tessData 'osd.traineddata') '527457ca8f8fe1fda7c2f88bce3c0e4be12be9d0'
+    Save-GitBlob "$models/LICENSE" (Join-Path $tessData 'LICENSE') 'd645695673349e3947e8e5ae42332d0ac3164cd7'
+
+    $ports = @(Get-Content -LiteralPath (Join-Path $vcpkg 'installed/vcpkg/status') |
+        ForEach-Object { if ($_ -match '^Package: ([a-z0-9-]+)$') { $Matches[1] } } |
+        Sort-Object -Unique)
+    $inputSources = @(
+        foreach ($port in $ports) {
+            "ports/$port"
+            if (Test-Path -LiteralPath (Join-Path $vcpkg "buildtrees/$port/src") -PathType Container) {
+                "buildtrees/$port/src"
+            }
+        }
+    )
+    if ($inputSources -notcontains 'buildtrees/tesseract/src' -or $inputSources -notcontains 'buildtrees/leptonica/src') {
+        throw 'Tesseract build source files are missing'
+    }
+    @"
 vcpkg checkout: https://github.com/microsoft/vcpkg/tree/$vcpkgCommit
 Build with Visual Studio 2022 and the pinned vcpkg checkout:
   bootstrap-vcpkg.bat -disableMetrics
@@ -126,8 +133,54 @@ Build with Visual Studio 2022 and the pinned vcpkg checkout:
 Exact patched inputs are in buildtrees/<port>/src. Recipes and patches are in ports.
 Language models: $models
 "@ | Set-Content -LiteralPath (Join-Path $vcpkg 'FORMABOX-BUILD.txt') -Encoding utf8
-Invoke-Checked 'tar.exe' (@('-czf', (Join-Path $sourceRoot 'Tesseract-Windows-Build-Sources.tar.gz'), '-C', $vcpkg,
-    'FORMABOX-BUILD.txt', 'LICENSE.txt', 'NOTICE.txt', 'scripts', 'triplets') + $inputSources)
+    Invoke-Checked 'tar.exe' (@('-czf', (Join-Path $sourceRoot 'Tesseract-Windows-Build-Sources.tar.gz'), '-C', $vcpkg,
+        'FORMABOX-BUILD.txt', 'LICENSE.txt', 'NOTICE.txt', 'scripts', 'triplets') + $inputSources)
+}
+
+# Only restore an exact main-branch cache hit. Keep the binary, licenses, data
+# and the matching patched source archive together, or rebuild the entire set.
+function Get-OcrInventory {
+    param([string]$Directory)
+    $root = (Get-Item -LiteralPath $Directory -Force -ErrorAction Stop)
+    if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked OCR cache root' }
+    $entries = Get-ChildItem -LiteralPath $root.FullName -Force -Recurse -ErrorAction Stop
+    foreach ($item in ($entries | Sort-Object FullName)) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked OCR cache entry' }
+        if (!$item.PSIsContainer) {
+            $relative = $item.FullName.Substring($root.FullName.Length + 1)
+            "$((Get-FileHash -LiteralPath $item.FullName).Hash) $relative"
+        }
+    }
+}
+
+function Test-OcrBundle {
+    param([string]$Directory)
+    try {
+        $data = Join-Path $Directory 'payload'
+        $record = Get-Content -LiteralPath (Join-Path $Directory 'inventory.txt') -ErrorAction Stop
+        foreach ($name in 'Tesseract-Windows-Build-Sources.tar.gz', 'tesseract/tesseract.exe',
+                'tesseract/licenses/tesseract.txt', 'tesseract/tessdata/eng.traineddata',
+                'tesseract/tessdata/chi_sim.traineddata', 'tesseract/tessdata/osd.traineddata') {
+            if (!(Test-Path -LiteralPath (Join-Path $data $name) -PathType Leaf)) { return $false }
+        }
+        return (($record -join "`n") -ceq ((Get-OcrInventory $data) -join "`n"))
+    } catch { return $false }
+}
+
+$archive = 'Tesseract-Windows-Build-Sources.tar.gz'
+if ($RestoreOcr -and $OcrCache -and (Test-OcrBundle $OcrCache)) {
+    Write-Host 'Reusing checked Tesseract runtime and its matching build sources'
+    Copy-Item -LiteralPath (Join-Path $OcrCache 'payload/tesseract') -Destination $engineRoot -Recurse
+    Copy-Item -LiteralPath (Join-Path $OcrCache "payload/$archive") -Destination $sourceRoot
+} else {
+    Build-TesseractBundle
+    if ($OcrCache -and !(Test-Path -LiteralPath $OcrCache)) {
+        $data = (New-Item -ItemType Directory -Path (Join-Path $OcrCache 'payload') -Force).FullName
+        Copy-Item -LiteralPath (Join-Path $engineRoot 'tesseract') -Destination $data -Recurse
+        Copy-Item -LiteralPath (Join-Path $sourceRoot $archive) -Destination $data
+        Get-OcrInventory $data | Set-Content -LiteralPath (Join-Path $OcrCache 'inventory.txt') -Encoding utf8
+    }
+}
 
 Write-Host 'Extracting the unmodified LibreOffice runtime'
 $msi = Join-Path $work 'LibreOffice_26.8.3_Win_x86-64.msi'

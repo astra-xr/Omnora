@@ -1,8 +1,12 @@
 # 实际测试记录
 
-[发布验收索引](releases/README.md) · [当前验收摘要](maintenance/RELEASE-3.1.1.md) · [当前待办](maintenance/NEXT.md)
+[发布验收索引](releases/README.md) · [当前验收摘要](maintenance/RELEASE-3.1.2.md) · [当前待办](maintenance/NEXT.md)
 
 本文是逐轮追加的测试证据档案；历史候选段落中的未验收、跳过、失败和工具数量仅代表记录当时的情况。保留原有命令及结果，不将历史测试自动视为当前通过。
+
+## 3.1.2 · 网络媒体
+
+见[发布验收与限制](maintenance/RELEASE-3.1.2.md)。
 
 ## 3.1.1 · 正式发布验收 · 2026-12-22
 

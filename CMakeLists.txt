@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 3.1.1 LANGUAGES CXX)
+project(Omnora VERSION 3.1.2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -7,6 +7,8 @@ if(WIN32)
     # The Windows loader looks beside Omnora.exe for the deployed Qt DLLs.
     set(CMAKE_INSTALL_BINDIR ".")
     add_executable(OmnoraLauncher WIN32 desktop/launcher_win.cpp)
+    set(OMNORA_LAUNCHER_DIR "dist" CACHE STRING "Application directory relative to the Windows launcher")
+    target_compile_definitions(OmnoraLauncher PRIVATE OMNORA_LAUNCHER_DIR=L"${OMNORA_LAUNCHER_DIR}")
     add_executable(OmnoraInstallTransaction packaging/windows/installtransaction_win.cpp)
     add_executable(OmnoraNativeSetup WIN32 packaging/windows/native_setup_win.cpp packaging/windows/installtransaction_win.cpp)
     target_compile_definitions(OmnoraNativeSetup PRIVATE OMNORA_NATIVE_SETUP OMNORA_VERSION="${PROJECT_VERSION}")
@@ -62,7 +64,8 @@ qt_add_executable(Omnora WIN32
     desktop/desktopselftest_ui.cpp desktop/desktopselftest_runtime.cpp desktop/desktopselftest_library.cpp
     desktop/desktopselftest_visual.cpp desktop/desktopselftest_study.cpp desktop/desktopselftest_review.cpp
     desktop/studyreview.cpp desktop/studyreview.h
-    desktop/controller.cpp desktop/controller.h
+    desktop/controller.cpp desktop/controller.h desktop/controller_networkmedia.cpp
+    desktop/networkmedia.cpp desktop/networkmedia.h
     desktop/desktopwallpaper.cpp desktop/desktopwallpaper.h
     desktop/clipboardinput.cpp
     desktop/committedoutput.cpp desktop/committedoutput.h
@@ -122,7 +125,8 @@ qt_add_resources(Omnora "viewer_formats" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE
 file(GLOB OMNORA_HELP_CONTENT CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox/help/*/*.json")
 qt_add_resources(Omnora "tool_help" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox"
     FILES ${OMNORA_HELP_CONTENT})
-set(omnora_qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml CommandPalette.qml ToolSearch.js ToolNavigation.js AllToolsState.js AllToolsCatalogPane.qml AllToolsCanvas.qml TaskList.qml TaskRowsModel.qml ErrorFeedback.qml TaskFeedbackReceipt.qml FlowNodeIssuePager.qml TaskFeedback.js AppearanceSettings.qml UpdateSettings.qml FileDrop.qml
+include(engines/shiguang/build.cmake)
+set(omnora_qml NetworkMediaPage.qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml CommandPalette.qml ToolSearch.js ToolNavigation.js AllToolsState.js AllToolsCatalogPane.qml AllToolsCanvas.qml TaskList.qml TaskRowsModel.qml ErrorFeedback.qml TaskFeedbackReceipt.qml FlowNodeIssuePager.qml TaskFeedback.js AppearanceSettings.qml UpdateSettings.qml FileDrop.qml
     TaskDraftDialog.qml ToolHelp.qml ToolHelpButton.qml ToolHelpTip.qml ToolParameterEditor.qml ToolHelpData.js
     HelpCenter.qml HelpCenterResults.qml HelpCenterArticle.qml WorkspaceInputFilter.qml WorkspaceInputFilter.js InputBatchReview.qml ManualInputPicker.qml WorkspaceIntakeBatch.js
     InputOrderReview.qml WorkspaceInputOrder.js FolderContentsReview.qml FolderContentsPlan.js

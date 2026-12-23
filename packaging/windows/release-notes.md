@@ -1,14 +1,15 @@
-## 万象 3.1.1
+## 万象 3.1.2
 
-- **拆分 PDF 前检查页码**。对只有一页的文档输入第 2 页，工作台会提示总页数和有效范围。改回第 1 页后提示消失，再点「开始处理」即可。被拦截的请求不会入队或写出文件。
-- **只重试失败的文件**。47 项支持逐文件处理的工具会保留已成功的结果。在原位置修正失败的文件后，点击「仅重试失败项」即可沿用参数创建新任务。合并 PDF 等依赖完整顺序的操作仍按整批处理，重试时请保留全部输入和原有顺序。
-- **从任务查找失败原因**。工作台、任务中心和历史记录显示对应任务的原因与建议。「技术详情」可查看错误代码，也可以复制脱敏信息用于反馈。
-- **阅读与数据处理**。从文档列表打开 PDF 后可返回原列表，在同一会话切换文档后能接续查找。改进大文档和资料库检索，CSV 关联、分组和宽表转长表会逐行写出结果。
+- **新增「网络媒体」**。在万象里使用拾光 1.1.0，粘贴抖音分享文案、短链接或完整链接，也可以导入 UTF-8 TXT。程序识别作品并去重，每批最多 100 条。
+- **搜索和选择**。按关键词查找作品，预览封面、作者、标题与时长。支持全选、反选、加载更多和批量下载，可在「画质优先」与「兼容优先」之间选择。
+- **接续处理**。在下载任务中查看进度、取消或重试。完成后可直接转到视频转码、音频提取和视频压缩。
+
+仅保存自己的作品或已获得授权的内容。主动搜索和下载时会访问平台，动态页面可能需要 Edge、Chrome 或 Chromium。平台验证、访问权限和可用播放源会影响结果。离线使用其他工具无需启动浏览器。
 
 ### 下载与升级
 
-下载 [Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.1/Omnora-3.1.1-Windows-x64-Full-Setup.exe) 和 [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.1/Omnora-3.1.1-Windows-x64-Full-Setup.exe.sha256)。支持 64 位 Windows 10（1809 及以上）和 Windows 11。安装器未做 Authenticode 签名。请关闭万象后运行安装器，保留原安装位置，无需先卸载。个人设置、任务历史和项目文件留在原处。
+[Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.2/Omnora-3.1.2-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.2/Omnora-3.1.2-Windows-x64-Full-Setup.exe.sha256)
 
-完整包包含 Qt、Python、FFmpeg、带英文、简体中文及 OSD 数据的 Tesseract、LibreOffice、whisper.cpp 和 OpenCV。HEIC 导出需可选组件。许可随包提供，对应源码与模型见发行附件。
+支持 Windows 10（1809 及以上）和 Windows 11 x64。退出万象后用原 Windows 账户运行安装器，沿用原安装目录，无需卸载或另装 Go。安装器未做 Authenticode 签名，请核对校验值。
 
-[安装与升级](https://github.com/astra-xr/Omnora/blob/v3.1.1/docs/INSTALL.md) · [桌面使用说明](https://github.com/astra-xr/Omnora/blob/v3.1.1/docs/DESKTOP.md) · [依赖与许可证](https://github.com/astra-xr/Omnora/blob/v3.1.1/docs/DEPENDENCIES.md)
+[网络媒体使用指南](https://github.com/astra-xr/Omnora/blob/v3.1.2/docs/NETWORK-MEDIA.md) · [安装与升级](https://github.com/astra-xr/Omnora/blob/v3.1.2/docs/INSTALL.md) · [依赖与许可](https://github.com/astra-xr/Omnora/blob/v3.1.2/docs/DEPENDENCIES.md)

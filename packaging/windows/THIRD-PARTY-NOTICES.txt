@@ -2,7 +2,13 @@ Omnora / 万象 — Windows installer
 
 The Omnora application is covered by the MIT license in this directory.
 
-Qt 6.8.3 — LGPL-3.0. Omnora dynamically loads the Qt libraries supplied in
+OmnoraNetworkMedia embeds the Go runtime and standard library.
+The Go authors' BSD license is included in network-media/GO-LICENSE.txt.
+golang.org/x/image v0.49.0 is included for WebP thumbnails. See
+network-media/x-image for LICENSE and PATENTS.
+The Shiguang 1.1.0 core is distributed with Omnora under the MIT license.
+
+Qt 6.8.3 — LGPL-3.0. FormaBox dynamically loads the Qt libraries supplied in
 the application directory. These files can be replaced with ABI-compatible
 builds. The Omnora distribution terms permit modification for your own use
 and reverse engineering for debugging those modifications. The GNU GPL and

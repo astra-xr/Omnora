@@ -83,7 +83,7 @@ bool verifyToolHelp(QQmlApplicationEngine &engine, QObject *root, Controller &co
             return fail("empty Help Center article");
     }
     if (topicIds.size() != all.size() || toolTopics.size() != catalog.size() ||
-        pageTopics.size() < 38 || all.size() != toolTopics.size() + pageTopics.size())
+        pageTopics.size() < 39 || !topicIds.contains("page.network") || all.size() != toolTopics.size() + pageTopics.size())
         return fail("Help Center index coverage");
     const auto exact = controller.helpTopics(QStringLiteral("ＰＤＦ．ＲＥＮＤＥＲ"), "tool", {}, 10);
     const auto parameterMatches = controller.helpTopics("dpi", "tool", {}, 256);

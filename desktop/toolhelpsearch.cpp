@@ -24,6 +24,7 @@ struct PageLabel {
 // infer a page's title from its prose, nor mirror the tool catalog.
 constexpr PageLabel pageLabels[] = {
     {"page.home", "工作台", "导航与常用"},
+    {"page.network", "网络媒体 · 拾光", "专业工作台"},
     {"page.catalog", "文件工作台 · 全部工具", "导航与常用"},
     {"page.favorites", "编辑常用工具", "导航与常用"},
     {"page.presets", "常用预设", "导航与常用"},

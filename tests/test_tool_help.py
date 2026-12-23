@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HELP = ROOT / 'worker' / 'formabox' / 'help'
 QML = ROOT / 'desktop' / 'qml'
 PAGES = frozenset('page.' + name for name in (
-    'image reader pages viewer projects pdf video audio documents data files privacy '
+    'network image reader pages viewer projects pdf video audio documents data files privacy '
     'home catalog favorites automation history settings flowEditor flowRules flowPreview '
     'library studyArchive studyReview libraryReference results comparison draft engines update '
     'extension nativeExtension presets commandPalette applicationLog singleTaskLog executionLog taskDiagnostics'
