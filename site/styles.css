@@ -383,3 +383,8 @@ html:not(.still) .asleep *,html:not(.still) .asleep :before{animation-play-state
   html:not(.still) nav a:hover{text-shadow:0 0 14px #6ddcff94}
 }
 @media(forced-colors:active){.pointer-wake{display:none}}
+
+@media (pointer:coarse){
+  /* Keep scrolling independent of backdrop blending on touch screens. */
+  .pointer-wake{mix-blend-mode:normal;will-change:transform}
+}

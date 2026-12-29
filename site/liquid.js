@@ -210,9 +210,9 @@ function createSky(canvas) {
   };
 }
 
-// A bounded, transparent drawing surface follows the real mouse. Keep it
+// A bounded, transparent drawing surface follows the mouse or a single finger. Keep it
 // independent of the hero animation so it also works below the fold.
-function createPointerWake() {
+function createPointerWake(onDrag) {
   const layer = document.createElement('canvas');
   layer.className = 'pointer-wake';
   layer.setAttribute('aria-hidden', 'true');
@@ -220,8 +220,9 @@ function createPointerWake() {
   const ctx = layer.getContext('2d');
   if (!ctx) return () => {};
 
-  const radius = 280;
-  const scale = Math.min(devicePixelRatio, 1.5);
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const radius = coarse ? 200 : 280;
+  const scale = Math.min(devicePixelRatio, coarse ? 1.15 : 1.5);
   layer.width = layer.height = Math.round(radius * 2 * scale);
   layer.style.width = layer.style.height = radius * 2 + 'px';
   ctx.setTransform(scale, 0, 0, scale, radius*scale, radius*scale);
@@ -233,10 +234,14 @@ function createPointerWake() {
   let enabled = false, frame = 0, last = 0, moved = 0;
   let over = null, tint = base, interactive = false;
   let dx = 0, dy = 0;
+  let finger = null, touchStyle = false, released = null;
+  let pendingTouch = null;
 
   function reset() {
     cancelAnimationFrame(frame);
     frame = 0;
+    finger = pendingTouch = released = null;
+    touchStyle = false;
     layer.hidden = true;
     rings.length = 0;
     over = null;
@@ -310,15 +315,23 @@ function createPointerWake() {
 
   function draw(now) {
     frame=0;
+    // Sample at most once per rendered frame. Touch targets stay pinned to
+    // the first element during scrolling, so hit-test the current position.
+    if (pendingTouch) {
+      const {x,y,pressed}=pendingTouch;
+      pendingTouch=null;
+      place(x,y,document.elementFromPoint(x,y),pressed,true);
+    }
     const elapsed=Math.max(0,now-moved);
-    if (elapsed>=1000) {
+    const fade=Math.min(1,(1000-elapsed)/560,
+      released===null ? 1 : 1-(now-released)/380);
+    if (fade<=0) {
       layer.hidden=true;
       rings.length=0;
       return;
     }
     const dt=Math.max(1,Math.min(now-last,50));
     last=now;
-    const fade=Math.min(1,(1000-elapsed)/560);
     // Small substeps keep the trail length similar at 60 and 120 Hz.
     const steps=Math.ceil(dt/8);
     const follow=1-Math.exp(-dt/(steps*12));
@@ -343,9 +356,10 @@ function createPointerWake() {
     ribbon(now,fade);
     ctx.save();
     ctx.rotate(Math.atan2(dy,dx));
-    const stretch=Math.min(.55,Math.hypot(dx,dy)*.018);
+    const stretch=Math.min(touchStyle ? .34 : .55,Math.hypot(dx,dy)*.018);
     ctx.scale(1+stretch,1-stretch*.48);
-    const size=interactive ? 20 : 13;
+    // Keep the rim visible beyond the finger pad.
+    const size=touchStyle ? 28 : (interactive ? 20 : 13);
     arc(0,0,size,tint,1,.52*fade);
     arc(0,0,size,'#dbffff',1.65,.85*fade,-2.7,1.12);
     arc(0,0,size+4,tint,1,.48*fade,.4,1.4);
@@ -361,14 +375,8 @@ function createPointerWake() {
     frame=requestAnimationFrame(draw);
   }
 
-  function track(event) {
-    if (!enabled) return;
-    if (event.pointerType!=='mouse') {
-      if (!layer.hidden) reset();
-      return;
-    }
-    const x=event.clientX, y=event.clientY;
-    const hit=event.target.closest('a,button,summary,.hash');
+  function place(x,y,target,pressed,touch) {
+    const hit=target?.closest('a,button,summary,.hash');
     if (hit!==over) {
       over=hit;
       const module=hit?.closest('[data-module]');
@@ -376,7 +384,7 @@ function createPointerWake() {
       tint=/^#[a-f\d]{6}$/i.test(beam) ? beam : base;
       interactive=!!hit;
     }
-    if (over?.matches('.btn,.satellite,.module,.hash,summary')) {
+    if (!touch && over?.matches('.btn,.satellite,.module,.hash,summary')) {
       const rect=over.getBoundingClientRect();
       const u=(x-rect.left)/rect.width, v=(y-rect.top)/rect.height;
       over.style.setProperty('--x',u*100+'%');
@@ -395,23 +403,74 @@ function createPointerWake() {
     head.x=x;
     head.y=y;
     moved=performance.now();
-    if (event.type==='pointerdown' && event.button===0) {
+    if (pressed) {
       if (rings.length===3) rings.shift();
       rings.push({x,y,time:moved,color:tint});
     }
     layer.style.transform='translate3d('+(x-radius)+'px,'+(y-radius)+'px,0)';
+    layer.hidden=false;
+  }
+
+  function trackMouse(event) {
+    if (!enabled || event.pointerType!=='mouse' || finger!==null) return;
+    if (touchStyle) reset();
+    place(event.clientX,event.clientY,event.target,
+      event.type==='pointerdown' && event.button===0,false);
     if (!frame) {
       last=moved;
       draw(moved);
-      layer.hidden=false;
     }
   }
 
+  // Native scrolling cancels Pointer Events. Passive Touch Events continue
+  // to supply coordinates without capturing input or delaying native actions.
+  function trackTouch(event) {
+    if (!enabled) return;
+    if (event.touches.length!==1) {
+      reset();
+      return;
+    }
+    const point=event.touches[0];
+    const first=event.type==='touchstart';
+    if (first) {
+      reset();
+      finger=point.identifier;
+      touchStyle=true;
+    }
+    // A pinch never resumes the trail midway through the same gesture.
+    if (point.identifier!==finger) return;
+    if (!first) onDrag();
+    pendingTouch={x:point.clientX,y:point.clientY,pressed:first || !!pendingTouch?.pressed};
+    if (!frame) {
+      last=performance.now();
+      frame=requestAnimationFrame(draw);
+    }
+  }
+
+  function endTouch(event) {
+    if (finger===null) return;
+    if (event.type==='touchcancel' || event.touches.length) {
+      reset();
+      return;
+    }
+    const end=event.changedTouches[0];
+    if (end?.identifier===finger && frame) {
+      pendingTouch={x:end.clientX,y:end.clientY,pressed:!!pendingTouch?.pressed};
+    }
+    finger=null;
+    released=performance.now();
+  }
+
   const passive={passive:true};
-  document.addEventListener('pointermove',track,passive);
-  document.addEventListener('pointerdown',track,passive);
-  document.addEventListener('pointercancel',reset);
-  document.documentElement.addEventListener('pointerleave',reset);
+  document.addEventListener('pointermove',trackMouse,passive);
+  document.addEventListener('pointerdown',trackMouse,passive);
+  const leaveMouse=event=>{ if (event.pointerType==='mouse') reset(); };
+  document.addEventListener('pointercancel',leaveMouse,passive);
+  document.documentElement.addEventListener('pointerleave',leaveMouse,passive);
+  document.addEventListener('touchstart',trackTouch,passive);
+  document.addEventListener('touchmove',trackTouch,passive);
+  document.addEventListener('touchend',endTouch,passive);
+  document.addEventListener('touchcancel',endTouch,passive);
   window.addEventListener('blur',reset);
   window.addEventListener('pagehide',reset);
   document.addEventListener('keydown',reset);
@@ -440,7 +499,8 @@ function activateLiquid() {
   const target={...pointer};
   const splash={x:0,y:0,u:0,start:-10};
   const drawSky=createSky(sky);
-  const wake=createPointerWake();
+  let dragUntil=0;
+  const wake=createPointerWake(()=>{ dragUntil=performance.now()+180; });
   let glass=canvas.clientWidth ? createGlass(canvas) : null;
 
   function paint() {
@@ -464,7 +524,8 @@ function activateLiquid() {
   }
   function animate(now) {
     frame=requestAnimationFrame(animate);
-    if (now-last<1000/32) return;
+    // During a swipe prioritize scrolling and the small fingertip canvas.
+    if (now-last<1000/(now<dragUntil ? 12 : 32)) return;
     const dt=Math.min((now-last)*.001,.06);
     last=now;
     time+=dt;
@@ -502,7 +563,7 @@ function activateLiquid() {
   }
   hero.addEventListener('pointermove',locate,{passive:true});
   hero.addEventListener('pointerdown',e=>{
-    if (!running) return;
+    if (!running || !e.isPrimary) return;
     locate(e);
     const k=Math.max(1,Math.hypot(target.x,target.y)/.93);
     Object.assign(splash,{x:target.x/k,y:target.y/k,u:target.u,start:time});
