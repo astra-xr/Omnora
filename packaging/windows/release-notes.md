@@ -1,15 +1,24 @@
-## 万象 3.1.2
+## 万象 3.1.3
 
-- **新增「网络媒体」**。在万象里使用拾光 1.1.0，粘贴抖音分享文案、短链接或完整链接，也可以导入 UTF-8 TXT。程序识别作品并去重，每批最多 100 条。
-- **搜索和选择**。按关键词查找作品，预览封面、作者、标题与时长。支持全选、反选、加载更多和批量下载，可在「画质优先」与「兼容优先」之间选择。
-- **接续处理**。在下载任务中查看进度、取消或重试。完成后可直接转到视频转码、音频提取和视频压缩。
+本版为 Windows x64 完整版。日常文件处理仍在本机进行，采集、分享和录制由你主动开启。
 
-仅保存自己的作品或已获得授权的内容。主动搜索和下载时会访问平台，动态页面可能需要 Edge、Chrome 或 Chromium。平台验证、访问权限和可用播放源会影响结果。离线使用其他工具无需启动浏览器。
+### 工作窗口
 
-### 下载与升级
+- **拾光 2.0.8** 支持 B 站和抖音。可选分 P、字幕和批量下载，支持暂停续传、失败重试、历史校验及补齐，实际选项取决于平台和作品。默认使用 Edge，可在拾光中切换浏览器。
+- **飞渡 0.9.0** 在局域网内发送、接收文件，支持配对、目录打包与断点续传。
+- **掠影 0.9.0** 提供截图、标注、长图拼接、屏幕录制、视频选段和 GIF 导出。
+- **摘星 0.9.0** 用于提取网页正文、表格和字段，整理离线内容并导出 CSV 或 Excel。
 
-[Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.2/Omnora-3.1.2-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.2/Omnora-3.1.2-Windows-x64-Full-Setup.exe.sha256)
+从侧栏或 Ctrl+K 打开工作台。拾光可在「下载设置 → 下载后处理」中启用「生成万象交接清单」。下载成功后导入清单，选择下载目录、预览并确认追加，再手动转码、提取音频或压缩。只处理自己拥有或获授权的内容。
 
-支持 Windows 10（1809 及以上）和 Windows 11 x64。退出万象后用原 Windows 账户运行安装器，沿用原安装目录，无需卸载。安装包已包含 Python 运行环境和拾光引擎，无需另装 Python 或 Go。安装器未做 Authenticode 签名，请核对校验值。
+### 修复
 
-[网络媒体使用指南](https://github.com/astra-xr/Omnora/blob/v3.1.2/docs/NETWORK-MEDIA.md) · [安装与升级](https://github.com/astra-xr/Omnora/blob/v3.1.2/docs/INSTALL.md) · [依赖与许可](https://github.com/astra-xr/Omnora/blob/v3.1.2/docs/DEPENDENCIES.md)
+- 保留原生抖音面板和任务记录。改进批量文案分隔、重复结果合并和末页封面加载，避免无效 TXT 或搜索断开后沿用失效的勾选。
+- 拾光增加「退出」，等待本机服务确认。修复关闭后不能及时重开的问题。
+- 调整 Windows 首次启动时的 Office 转换自检，并增加关于页版本核验。
+
+### 安装与升级
+
+下载 `Omnora-3.1.3-Windows-x64-Full-Setup.exe` 和同名 `.sha256`。已有安装请先保存工作、暂停下载、结束共享与录制，退出独立窗口及万象，再用原 Windows 账户运行安装器。无需另装 Go 或 Python。安装器未签名，SHA-256 用于核对文件完整性。
+
+[安装与升级](https://github.com/astra-xr/Omnora/blob/v3.1.3/docs/INSTALL.md) · [拾光指南](https://github.com/astra-xr/Omnora/blob/v3.1.3/docs/NETWORK-MEDIA.md) · [三个工作窗口](https://github.com/astra-xr/Omnora/blob/v3.1.3/docs/WORK-WINDOWS.md)

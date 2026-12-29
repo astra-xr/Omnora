@@ -4,7 +4,7 @@ param(
   [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version
 )
 $ErrorActionPreference = 'Stop'
-$fixtures = New-Item -ItemType Directory -Force -Path build/upgrade-fixtures
+$fixtures = New-Item -ItemType Directory -Force -Path (Join-Path $env:TEMP 'Omnora-upgrade-fixtures')
 $legacy = @{
   '0.9.0' = @('FormaBox-0.9.0-Windows-x64-Full-Setup.exe', '4a071286003863138fca327aaf6a88e77fedfbaab8c8ca581b1837b4f63ed4b1')
   '0.9.3' = @('Omnora-0.9.3-Windows-x64-Full-Setup.exe', '15612f4b40298d56a88994cd3bc08c394104fd8115de59e93852113430b4f1a9')
@@ -31,7 +31,7 @@ try {
   if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $previous).Hash -ne $digest) {
     throw "Invalid published installer fixture $version"
   }
-  $env:OMNORA_VERIFY_EXCERPT_CLIPBOARD = '1'
+  if ($env:GITHUB_ACTIONS -eq 'true') { $env:OMNORA_VERIFY_EXCERPT_CLIPBOARD = '1' }
   ./scripts/test-windows-upgrade.ps1 -Setup $setup -PreviousSetup $previous -PreviousVersion $version
 } finally {
   if (Test-Path -LiteralPath $previous -PathType Leaf) { Remove-Item -LiteralPath $previous }

@@ -10,6 +10,10 @@ function(add_omnora_desktop_test name source)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
+if(WIN32)
+    add_omnora_desktop_test(verify_workspaces verify_workspaces.cpp "${DESKTOP}/workspaces.cpp" "${DESKTOP}/workspaces.h")
+endif()
+
 add_omnora_desktop_test(verify_job_preflight verify_job_preflight.cpp "${DESKTOP}/jobpreflight.cpp")
 add_omnora_desktop_test(verify_rule_activity verify_rule_activity.cpp
     "${DESKTOP}/flowschedule.cpp" "${DESKTOP}/taskstore.cpp" "${DESKTOP}/committedoutput.cpp")

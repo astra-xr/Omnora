@@ -1,8 +1,49 @@
 # 实际测试记录
 
-[发布验收索引](releases/README.md) · [当前验收摘要](maintenance/RELEASE-3.1.2.md) · [当前待办](maintenance/NEXT.md)
+## 2026-12-28 · 本机拾光 2.0.8
+
+[完整命令、产物及限制](maintenance/SHIGUANG-2.0.8.md)。Windows 11 上后端 2,126 通过、26 跳过。清单专项 26 项、JavaScript 63 项、CTest 30 组全部通过。拾光引擎 119 通过、1 项联网用例跳过。Qt 100% 和 150% 各通过 407 项，另跑清单界面与最终提示文字。真实本地样例验收与平台在线采集分开记录。
+
+[发布验收索引](releases/README.md) · [当前验收摘要](maintenance/RELEASE-3.1.3.md) · [当前待办](maintenance/NEXT.md)
 
 本文是逐轮追加的测试证据档案；历史候选段落中的未验收、跳过、失败和工具数量仅代表记录当时的情况。保留原有命令及结果，不将历史测试自动视为当前通过。
+
+## 2026-12-28 · 三模块本地集成
+
+万象 3.1.3 集成飞渡、掠影、摘星 0.9.0。后端全量复测 2,126 通过、26 跳过，CTest 30 通过，Qt Quick 100% 与 150% 各 406 通过。独立窗口由日常程序实测启动、退出和重开。工具链、命令、首次失败、业务检查、未验证项和哈希见[完整验收记录](maintenance/MODULES-3.1.3.md)。
+
+## 2026-12-26 · 3.1.3 本地验收
+
+- 基于本地提交 `9e59387`，Windows x64、Visual Studio 2022、Qt 6.8.3、Go 和 Python 3.13 打包环境。应用、命令行、启动器、卸载器和本地安装包均为 3.1.3，拾光协议仍为 1。
+- 旧界面复现两项失败。导入有效 TXT 后再导入无效 TXT，仍能选择上一批作品，服务断开后仍保留空列表中的选中项。修复后 `tst_network_media.qml` 在 100% 和 150% 各 7 项通过（含初始化和清理）。完整 Qt Quick 测试两档各 402 项通过，0 失败、0 跳过。离屏 Fusion 测试有字体警告，未人工评估外观。`node --test` 运行前端 59 项通过。
+- `go test -mod=vendor -buildvcs=false ./...` 复现达到 100 项后漏掉末页封面。修复后 30 项通过，`go vet` 通过。封面、分隔符和搜索隔离用例各重复 20 次通过。离线实测 9 组分享文本、中文路径 TXT、101 项拒绝及本机 Edge、Chrome 检测。未访问真实平台或下载作品。
+- `scripts/build-windows.ps1 -TestOnly` 在配置本地引擎后通过 2,125 项，0 失败，26 跳过，包括 Windows 平台和符号链接限制、外部图像样本、可选 HEIC、ffprobe 与 ONNX。发布脚本离线测试 42 项通过。以上全量测试在最后一次 Office 等待时间调整前完成。
+- Word 转 PDF 自检两次在 25 秒超时。单独放宽诊断时限后同一样本耗时 28.03 秒，页数和正文正确。Windows 探针改为 60 秒，调整界面总时限，保留实际正文检查。改后重跑 `test_subtitle_health_and_bundled.py`、`test_workspaces.py`、`test_office_result_boundary.py`，19 项通过，符号链接权限不足跳过 1 项。最终包 `omnora-cli.exe check-bundled-engines` 通过 FFmpeg 音频生成、Tesseract 字库和文字识别、LibreOffice 的 Word 转 PDF、Whisper 本地模型校验及一秒静音推理。未评估语音识别准确率。
+- 增加“关于”页版本核对后，旧二进制首次启动检查失败。`cmake --build` 重编后通过，确认“关于”页显示 `万象 · Omnora 3.1.3`。首次 PowerShell 命令将版本目录截断，启动测试失败后恢复旧入口。用带引号的完整路径重编启动器，复核缓存与二进制。最终 `ctest -C Release --output-on-failure` 28 项通过。
+- `scripts/package-windows.ps1 -LocalNative` 生成本机 Windows x64 完整包，SHA-256 为 `ee4cfad63bca188507de6dae154c7f75f9a16878e4d19e5ce1dc41672cf86d82`。使用 `--side-by-side --directory` 部署到独立项目目录，未改系统安装登记。从该目录启动 `Omnora.exe`，依次执行 `--verify-install`、`--verify-network-media`、`--verify-help`、`--verify-queue`、`--verify-review-workflow`，均返回 0。根目录启动器再跑安装检查和网络媒体检查，均返回 0，实际子进程路径为 `build/Omnora-3.1.3/Omnora.exe`。Qt 日志有 Windows 剪贴板访问警告。
+- 未做正式 NSIS 打包、注册安装、历史版本升级及回滚矩阵、跨应用剪贴板和线上发布验证。本轮没有更改远程仓库、标签、Release 或 Pages。
+
+## 2026-12-25 · 3.1.2 本地修复验收
+
+- 原项目的 `OmnoraNetworkMedia.exe --session` 在 9 组离线输入中有 7 组结果不符。用英文逗号、分号、竖线、全角空格和不换行空格分隔时会漏读，超长或多段短链接会被截断。新程序 9 组均符合预期。带 BOM 的中文路径 TXT 保留首次出现顺序，101 项请求被拒绝，识别到 Edge、Chrome。
+- `go test -count=1 -mod=vendor -buildvcs=false -v ./...` 在修复前复现了批量识别、短链接截断、重复结果挤占名额及广告卡片漏过滤。修复后 29 项通过，`go vet` 通过。搜索结果用离线响应样本，未使用真实账号或发起作品下载。
+- Windows x64 下用 CMake 构建 `OmnoraMediaWorker`，`ctest -C Release -R ^network_media_engine$` 通过。项目内新引擎的 SHA-256 为 `43640b83973cbd9c6cec8849e0e326fe56c0cf4b4d2e957230ccedd40c6efbe1`。未改 Qt 主程序、启动器或已发布的安装包。
+- 从项目根目录启动器运行 `--verify-network-media`、`--verify-install` 和 `--verify-help` 返回 0。离屏直接运行主程序的网络媒体、队列和复习自检通过。离屏运行 `--verify-runtime` 时原生边框检查未通过。改用 Windows 原生窗口复验，首次等待 200 秒超时，继续跟踪同一进程直至退出码 0。未验证四项跨应用剪贴板操作，未提供签名插件测试样本。
+- `node --test --test-concurrency=3` 运行前端用例，59 项通过。新建 Qt Quick 测试宿主运行 `tst_network_media.qml`，100% 和 150% 各 5 项通过，含初始化和清理。离屏宿主报告字体或系统主题警告，未人工比对视觉效果。
+- `scripts/build-windows.ps1 -TestOnly` 用日常开发环境运行，2,079 项通过，0 项失败，64 项跳过。启动测试时开发虚拟环境里的旧 worker 3.0.3 随构建脚本更新到当前 3.1.2。指定项目自带的引擎和 FSRCNN 样本，对依赖不足的测试函数做补测，含同一函数其他参数共 68 项通过，4 项跳过，两组数字不累加。补测仍缺 librav1e、pillow-heif、ffprobe 和 ONNX。初轮另有 Windows 链接权限、平台文件名、POSIX 管道及外部图像样本等跳过项。
+- `omnora-cli.exe check-bundled-engines` 首次 Word 转 PDF 超时，语音探针也未找到按运行时名称存放的模型。单独复测时使用已有样本并核对摘要，将模型按 `ggml-tiny.bin` 放入隔离目录，Word 转 PDF、中英文 OCR、音频生成、1 秒静音推理全部通过。未评估语音识别准确率。
+- 单独使用 Python 3.13 执行 `python -m pytest -q tests/test_windows_release.py tests/test_local_release.py`，42 项通过。使用模拟的 GitHub 回应覆盖附件延迟显示、列表反复缺项、重试及拒绝覆盖。用临时文件验证完整下载恢复、部分续传及损坏拦截。没有实际上传、发布或部署。
+
+## 2026-12-23 · Windows 本地直发环境
+
+使用 Windows 11 x64、Visual Studio 2022、Qt 6.8.3、Go 1.27.5、CMake 3.23.1、Python 3.13.17 x64、7-Zip 26.06 和 NSIS 3.13。从 3.1.2 源码及已核对的公开引擎演练，应用版本没有变化。
+
+- `scripts/release-local.ps1 doctor -Offline` 及 `pip check` 通过。Windows PowerShell 可转交 PowerShell 7。GitHub CLI 通过 Windows 凭据存储登录，已确认写权限。`git push --dry-run` 通过，实际读取远端主分支、标签和发行数据，已发布的 v3.1.2 被重复发布保护拦截。
+- `cmake --build build/release --config Release --parallel 6` 成功。初次 CTest 的任务交付用例使用了未准备好的 Python 环境。明确指定独立虚拟环境后运行 `ctest --test-dir build/release -C Release --output-on-failure --no-tests=error`，28 项通过。
+- `scripts/build-windows.ps1 -TestOnly` 通过 2,114 项，跳过 26 项。跳过项包括平台文件名、文件链接权限、外部图像样本、可选编码器和模型。另跑 `python -m pytest -q tests/test_local_release.py tests/test_windows_release.py`，34 项通过。两份工作流通过 actionlint。
+- 运行 `scripts/package-windows.ps1` 使用 NSIS 生成隔离演练包，共 433,452,436 字节，文件版本已核对，SHA-256 为 `4779d5da795bbb1925ded97795189d979d54e97f4cab1574d4fbb9cca306d899`。演练包没有上传，不可用它替换已发布的同版本安装包。
+- 专用标准账户初次安装测试读取中文路径报告时 JSON 解析失败。改用显式 UTF-8 读取后，已公开的安装包通过注册、启动、引擎和卸载检查。通过 `scripts/run-release-test.ps1 -Setup <安装包> -Case smoke` 对本机新包完成注册安装、启动、发送到文件导入、快捷操作、内置工具和卸载验证。两个安装包各 182 项通过，0 项失败，HEIC 导出和 ONNX 人声分离因可选依赖不足受阻。卸载后专用账号无安装登记、任务库和收藏记录。匿名访问上一版正式包的下载入口返回 HTTP 200，公开摘要匹配。
+- 本轮未上传新附件，未创建草稿、标签或发行版。没有用旧版验收记录代替新候选的升级矩阵，下一版需重新执行。
 
 ## 3.1.2 · Windows x64 正式发布验收 · 2026-12-23
 
@@ -15,6 +56,60 @@
 - 最终提交的 4 个 CI 作业均通过。Windows 后端 2,080 项通过、56 项跳过，Ubuntu 后端 2,120 项通过、14 项跳过。正式包另用 Windows Server 2022 和 Python 3.13.17 运行 `scripts/test-release-worker.ps1`，2,126 项通过、10 项跳过。跳过项涉及平台、权限、外部图像样本、HEIC、ffprobe 和 ONNX。CTest 28 项通过，包含拾光引擎测试。
 - 正式包经 `scripts/test-windows-installer.ps1` 和 16 组 `scripts/check-release-upgrade.ps1` 验证。184 个工具中 182 项通过，HEIC 导出和 ONNX 人声分离缺少可选组件，2 项受阻，0 项失败。真实平台联网与授权作品下载仍待人工复验。
 - 从公开地址续传完整安装包，使用 PowerShell 的 `Get-FileHash` 和 Python 的 `hashlib.file_digest` 分别计算 SHA-256。两次均与校验文件和正式候选包摘要一致。
+
+## 2026-12-23 · 本地直发入口
+
+- Windows 上运行 `python -B -X utf8 -m pytest -q -ra -p no:cacheprovider tests/test_local_release.py tests/test_windows_release.py tests/test_update_check.py tests/test_update_download.py`，使用项目内短临时目录。170 通过、0 失败、5 项因链接权限跳过。退出时 pyreadline3 控制台句柄清理警告，进程返回 0。发布使用模拟响应，覆盖缺失或过期的验收记录、重试跳过成功项、远端提交变化、并发发布、标签确认和个人账号草稿。日常开发目录运行 `python scripts/local_release.py verify` 因缺少独立 Git 工作树被拦截。
+- 两份工作流的 YAML 与 18 个命令块、4 份打包和测试 PowerShell 脚本通过语法解析。受限环境启动 NSIS 报系统 DLL 重定位，正常 Windows 环境 `makensis.exe /VERSION` 返回 v3.13。CMake 配置 VS 2022 x64、Qt 6.8.3，`cmake --build <临时构建目录> --config Release --target OmnoraInstallTransaction --parallel` 成功。用现有拾光版主程序与新编译的安装事务组件对正式模板执行 `makensis.exe /INPUTCHARSET UTF8 /WX`，最小测试包 2,746,053 字节，产品名「万象（Omnora）」、版本 3.1.1。未运行或安装该最小测试包。
+- 未在 PATH 找到 GitHub CLI。未重建完整应用、未运行全量后端和 CTest、注册安装、16 组升级或真实上传。未推送、创建标签、发布或部署。已有本地并排安装包与公开 3.1.1 均未改动。
+
+## 2026-12-23 · 本机同步预览与发布流程
+
+[3.1.1 构建日志](https://github.com/astra-xr/Omnora/actions/runs/50983105552/job/157395663368)中，构建任务约 56 分 35 秒，含 OCR 构建及源码整理约 6 分 15 秒、安装冒烟约 13 分 13 秒。[发布任务](https://github.com/astra-xr/Omnora/actions/runs/50983105552/job/157438591376)最后创建和上传约 88 秒。自构建开始到发布任务结束约 86 分钟，未计入前两次失败。上述为旧流程观测值。
+
+- 在本机源码根目录执行 `python -B -X utf8 scripts/preview_sync.py .dev/ef311-r13/pub311`，基线 `3bbb875`，识别 352 个纯换行差异、3 个本地缺失模板和 2 个官网文件。未改 Git 暂存区。
+- 在 Windows 使用较短的临时目录 `.dev/release-checks`，运行 `python -B -X utf8 -m pytest -q -ra -p no:cacheprovider tests/test_windows_release.py tests/test_update_check.py tests/test_update_download.py`。160 通过、0 失败，5 项因无法创建链接跳过。默认的较长临时路径下首次运行有 4 项更新文件复用或区域标记测试失败。短路径复测通过。退出时本机 pyreadline3 报控制台句柄清理警告，进程返回 0。
+- 发布用例使用本地样本与模拟响应，覆盖版本不一致、已有标签、重复或冲突草稿、摘要不符、部分上传、响应丢失和重试上限。用 YAML 和 PowerShell 解析器检查两份工作流及引擎脚本。用临时样本验证 OCR 缓存缺清单、内容变化或多出文件时拒绝复用，同时检查正常命中及复制目录结构。
+- 未推送、未触发 Actions、未创建草稿或发布。未重新构建安装包或跑全量回归。实际并发、缓存命中、GitHub 附件补传和总耗时待下次获授权发布时确认。
+
+## 2026-12-23 · 本地版本清理与启动复验
+
+在 Windows 上用临时配置分别运行根目录 `Omnora.exe --verify-network-media` 和 `build/Omnora-3.1.1-local/Omnora.exe --verify-install`。清理前后各执行一次，四次均返回 0。用 `Get-FileHash` 复核根目录启动器、两个主程序及拾光引擎，摘要均未变化。3.1.1 拾光版完整安装包的 SHA-256 和随包文件一致。
+
+本地两批清理共移除 785 个文件或目录，逐项复查已不存在。9 个 Git 工作树均保留。旧版 3.1.0 没有可正常关闭的主窗口，保留 `dist` 和占用中的旧启动器副本。清单及返回码见本机 `.dev/retention/`。本轮未重新编译、安装、运行全量回归或在线下载测试。
+
+## 2026-12-22 · 根目录启动器
+
+在 Windows 上用 MSVC x64 将根目录启动器重新编译为 3.1.1，目标为相对路径 `build/Omnora-3.1.1-Shiguang`。从不同工作目录运行根目录 `Omnora.exe --verify-network-media` 和 `Omnora.exe --verify-install`，通过父子进程关系核实两次都启动了目标程序，均退出 0。无参数实测启动了同一份 3.1.1，主窗口显示「万象 · Omnora」并响应，正常关闭后返回 0。记录在本地 `.dev/sg110/launcher/result.log`。此次只重建启动器，未改动完整包或已运行的旧版进程。
+
+## 2026-12-22 · 3.1.1 本地网络媒体
+
+本轮仅更新本机开发版，保留原发布记录。原始附件 `Shiguang-1.1.0-source.zip` 的 SHA-256 为 `e1a9a63dc033372862753f20634fc25a0e358dc73642d9705adb12ec37765a13`。以本地 3.1.1 源码快照为准，逐文件核对变更。日志放在本机 `.dev/sg110/`。见[操作说明](NETWORK-MEDIA.md)。
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 后端 | 在隔离源码中运行 `scripts/build-windows.ps1 -TestOnly`，2,088 通过，21 跳过。平台文件名、FIFO、链接权限等逐项原因见 `testonly.log`。帮助文字调整后 `pytest -q tests/test_tool_help.py` 3 通过，退出时 pyreadline3 报控制台句柄警告。 |
+| Go | Windows x64，Go 1.27.5。`go test -mod=vendor -buildvcs=false -count=1 -v ./...` 25 通过，`go vet -mod=vendor -buildvcs=false ./...` 退出 0。含短链重定向、文案去重、TXT 限制、来源与画质、错误媒体、搜索隔离、JPEG 和 WebP 缩略图、浏览器路径、取消、回执及防覆盖。WebP 依赖由 Go 校验后随源码提供。 |
+| 桌面 | MSVC 2022、Qt 6.8.3、Ninja、Release。`cmake --build .dev/sg110/fresh` 和 `ctest --test-dir .dev/sg110/fresh -C Release --output-on-failure` 完成，28 项通过。更新检查首次失败，改用项目内的独立 TEMP 与 TMP 后通过。控制器头文件改动后增量构建的帮助和工作台自检一度异常退出，从空目录重编解决。 |
+| 前端 | `node --test` 运行 tests 下的 33 个 mjs 文件，59 通过。Qt Quick Test 的既有用例在 1.0 和 1.5 缩放各 395 通过，单独运行 `tst_network_media.qml` 各 5 通过（含初始化、清理）。独立测试宿主有组织名、字体和主题绑定警告，正式主程序单独检查。 |
+| 主程序 | `Omnora.exe --verify-network-media` 检查原生页面、打包子进程、链接去重、反选、TXT 导入及未入队。帮助自检覆盖 184 项工具、39 篇页面指南。离屏 100% 和 Windows D3D11 150% 的工作台测试见 `offline-summary.log`、`win-clean-status.log`。 |
+| 对照样本 | 单独编译 QA 程序，用受控搜索与网络响应替代抖音服务。实际使用 Qt 工作台、队列、Go 传输代码和 FFmpeg 生成的带音轨 MP4，验证结果、封面、勾选、翻页、一个成功一个失败、只重试失败项、成功文件不变、取消及三个处理入口。浅色、684×510 深色和自定义壁纸均复测。隔离临时目录后调整测试标记位置并复跑通过。QA 子进程未打入安装包。 |
+| 后续加工 | 对受控下载的 MP4 分别运行 `video.convert`、`audio.convert`、`video.target_size`，并由 FFmpeg 解码对应视频或音频流。输出 141653、112402、125198 字节，压缩结果符合 0.12 MiB 限制。 |
+| 真实平台 | 本机自动检测到 Edge、Chrome。真实公开搜索打开平台验证页，未登录，结果数 0。单独的 Edge 管道启动探测曾失败，改为优先直接启动 Chrome，保留其他浏览器回退。最终测试离开页面后搜索停止，进程退出后临时配置残留为 0。未验证真实账号下的搜索结果、续页、封面、授权下载、网站画质可用性、仅装 Edge 或 Chromium 时的完整链路。 |
+
+### 本地完整包与独立启动
+
+使用 `scripts/package-windows.ps1 -LocalNative`，指定全新 Release 构建、Qt 6.8.3、Python 与已有 Windows x64 引擎包。前一份安装包生成期间更新了临时目录清理逻辑，文件比对拒绝了过期版本。重新构建的完整安装器共 517,373,901 字节，SHA-256 为 `65448afce27fd012b5f8f3df24672213eb27fb77dc20f1b6521431378ef53b71`。独立解出 17,225 个文件，核对主程序、网络媒体子进程、CLI、配套 worker 和相关许可证。用其中的 Python、FFmpeg 和 worker 重跑三项后续媒体加工，全部解码通过。
+
+安装器执行 `--side-by-side --quiet --directory <项目>/build/Omnora-3.1.1-Shiguang`，返回 0。确认安装注册路径、版本和卸载命令未改变，实际落盘程序和引擎与测试构建一致。CLI 为 3.1.1，网络媒体引擎为 Shiguang 1.1.0 / Omnora IPC 1。未执行注册安装、覆盖升级或卸载。详见 `final-portable.log`、`setup-final.log`、`downstream-final.log`。
+
+实际从 `build/Omnora-3.1.1-Shiguang/Omnora.exe` 运行 `--verify-install`、`--verify-network-media`、`--verify-help` 和 `--verify-review-workflow`，均返回 0。配套 `omnora-cli.exe check-bundled-engines` 通过音频生成、中英文 OCR 和 Word 转 PDF。空配置没有语音模型，首次未执行推理。测试进程用 `FORMABOX_MODEL_DIR` 指向项目已有模型后通过 1 秒静音推理，未评估识别准确率，未下载或打包可选模型。结果见 `installed-model.log` 及 `installed-model/summary.txt`。
+
+平台改版、验证码、登录要求、作品权限和 CDN 返回格式都可能影响可用性。未经核实不得宣称所有作品都能下载或无可见水印。
+
+[发布验收索引](releases/README.md) · [当前验收摘要](maintenance/RELEASE-3.1.1.md) · [当前待办](maintenance/NEXT.md)
+
+本文是逐轮追加的测试证据档案；历史候选段落中的未验收、跳过、失败和工具数量仅代表记录当时的情况。保留原有命令及结果，不将历史测试自动视为当前通过。
 
 ## 3.1.1 · 正式发布验收 · 2026-12-22
 
@@ -334,11 +429,138 @@ Windows 发布构建的 Worker 回归 632 项通过、6 项跳过，CTest 11 项
 Windows x64，MSVC、Qt 6.8.3、Ninja Release。CTest 11 项，Qt Quick 两档缩放各 17 项，Node 24 项，均通过。D3D11 视觉与工作台自检通过。运行时自检在 PDF 摘录阶段因剪贴板不可用返回 3，换环境重试仍未通过。[命令和分项结果](maintenance/RELEASE-3.0.6.md)
 
 
-## 3.0.5 Windows
+## 3.0.5 工具目录滚动图标 · 2026-12-14
+
+旧版在 11 个滚动位置中，浅色 9 个、深色 6 个位置的图标或星标 SVG 地址与起点不同，观察到加载中状态。修复后 Windows x64 Release 运行 .dev/buttons-305/build.cmd，CTest 11 通过。OmnoraVisualLabTests.exe 在 100% 和 150% 缩放各 17 通过，覆盖深浅主题下的隐私工具列表。D3D11 下 --verify-visual-ui 与 --verify-ui 均通过，图片分类上下滚动 9 帧，294 个可见图标样本均有笔画。最终 47 次通过，0 失败，0 跳过。未跑 worker 全量回归。dist 与验收程序 SHA-256 一致，备份位于 .dev/buttons-305/pre-icon。
+
+## 3.0.5 分类悬停与工作台背景 · 2026-12-14
+
+Windows x64 Release 运行 .dev/buttons-305/build.cmd，CTest 11 通过。Qt Quick 先复现旧版分类凸镜悬停不移动，修复后 OmnoraVisualLabTests.exe 在 100% 和 150% 缩放各 16 通过。D3D11 下 --verify-visual-ui 与 --verify-ui 均通过。用隔离设置与临时 PNG 比较右栏换图前后的像素，并检查深浅主题截图。共 45 次通过，0 失败，0 跳过。未重跑 worker 全量回归。项目 dist 与验收程序 SHA-256 相同。备份和截图分别位于 .dev/buttons-305/pre-tray 与 .dev/buttons-305/tray-captures。
+
+## 3.0.5 工具目录折叠与凸镜回弹 · 2026-12-14
+
+Windows x64 Release 运行 .dev/buttons-305/build.cmd，CTest 11 通过。Qt Quick 离屏测试先复现原版收起办公文档后的空白。修复后运行 OmnoraVisualLabTests.exe，100% 和 150% 缩放各 15 通过，覆盖连续两轮折叠、间距和内容高度、途中转向与减少动态效果。150% 初测跨帧取样误差已改为核对转向时的实际起点。D3D11 下 --verify-visual-ui 和 --verify-ui 均通过，增加分类凸镜停稳后位置和宽度偏差小于 1 逻辑像素的检查。最终 0 失败、0 跳过。未重跑 worker 全量回归。项目 dist 文件与验收程序哈希一致，备份位于 .dev/buttons-305/pre-fold。
+
+## 3.0.5 凸镜悬停修正 · 2026-12-13
+
+旧版 Qt Quick 测试复现设置行间隙回退，按钮中心单独停留未复现。Windows Release 构建运行 .dev/buttons-305/build.cmd，CTest 11 通过。隐藏窗口 QuickTest 首次无法显示，改为 Qt offscreen 运行 OmnoraVisualLabTests.exe，100% 和 150% 各 13 通过，覆盖横纵间隙、中心、文字、点击与移出。D3D11 下 --verify-visual-ui 和 --verify-ui 均通过。最终 0 失败、0 跳过。dist/Omnora.exe 与验收文件哈希相同。旧版本和原文件备份在 .dev/buttons-305/pre-hover。
+
+## 3.0.5 本地玻璃按钮与窗口壁纸 · 2026-12-13
+
+- Windows x64、Qt 6.8.3 MSVC、Ninja Release。运行 `.dev/buttons-305/build.cmd`，构建成功。`ctest --test-dir build/windows-buttons-305 -C Release --output-on-failure` 11 通过，0 失败，0 跳过。初次预构建缺少 Qt DLL 搜索路径，在临时脚本补齐 PATH 后重跑。
+- `.dev/buttons-305/quick.cmd` 和 `.dev/buttons-305/quick.ps1 software` 以 offscreen 软件渲染在 100% 和 150% 缩放各 11 通过，0 失败，0 跳过。含凸镜坐标和对话框角色断言。离屏环境有 Windows 主题及字体目录警告。
+- 在隔离设置下用 D3D11 运行 `Omnora.exe --verify-visual-ui` 和 `Omnora.exe --verify-ui`，2 通过，0 失败，0 跳过。中途一次继承 offscreen 环境变量导致两个程序未启动，独立 Windows 环境复跑正常。截图发现并修复宽窗口导入凸镜错位，复查深浅主题、窄窗口、导航、设置及壁纸。覆盖临时中文 PNG、无效路径保留原选择和恢复默认。未人工操作系统文件对话框或跨重启验证。
+- 本地 dist/Omnora.exe 与验收文件 SHA-256 一致。项目启动器 `Omnora.exe --verify-visual-ui` 另返回 0，未输出日志，不重复计数。备份及日志在 `.dev/buttons-305`。本轮未改 worker，未跑后端全量回归、安装或发布。
+
+## 3.0.5 安装包发布结果 · 2026-12-13
+
+已把「发送到」实测与完整运行时自检拆为两个发布检查。本机用实际快捷方式启动，两个测试文件导入耗时 5.1 秒，缺一个文件时按预期退出 3。本机后续两次直接运行完整自检遇到 Windows 剪贴板不可用，失败在 PDF 摘录校验。GitHub Windows 安装态的完整自检和「发送到」验证均通过。
 
 v3.0.5 指向 `5e46b0d`。发布构建 Worker 632 项通过、6 项跳过，CTest 11 项通过。安装态 170 个工具实跑通过，HEIC 和 ONNX 分轨因缺少可选组件跳过，0 项失败。从 0.9.0 到 3.0.4 的 12 组历史版本升级与回滚均通过。公开安装包的 SHA-256 为 `713a55806cd40ac7bea96108a9af9b200bde50e2af81710f7a0e68b04d141991`。[GitHub Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.5) · [Windows 发布验收](https://github.com/astra-xr/Omnora/actions/runs/49080004565) · [GitHub Pages](https://astra-xr.github.io/Omnora/download/)
 
-正式玻璃界面、工作台、运行时和 3 项实际任务通过本机验收。Worker 去重汇总 629 通过、7 跳过。[3.0.5 验收记录](maintenance/RELEASE-3.0.5.md)
+## 3.0.5 本地替换与公开发布 · 2026-12-13
+
+- 用 `.dev/publish-305/rollout.py prepare` 和 `apply` 备份并核对项目启动器与 dist，共 40 个替换或新增文件。通过更新后的启动器运行 `--verify-visual-ui`、`--verify-ui`、`--verify-runtime`，均退出 0。引擎目录和用户数据保留。
+- 发布副本的 Node 测试首次发现一处 PDF 测试依赖 CRLF。统一换行后，`node --test` 24 项通过。
+- GitHub Windows Python 3.12 首轮 Worker 13 项失败，路径与句柄的 `st_ctime_ns` 含义不同。统一 Windows 文件创建时间后，Windows 和 Linux 的 Worker CI 通过。本机运行文件快照、CSV、图片拼回、JSON、文本和哈希清单专项测试，132 项通过、1 项符号链接权限跳过。另用本机 Python 3.13.18 复现旧时间戳差异，确认修复后读取结果一致。源码与 dist 的 6 个 Worker 文件摘要均已核对。
+- GitHub Pages 部署完成，线上首页、下载页与 3.0.5 新截图均返回 200。后端修正后的线上构建见 [Windows 安装包工作流](https://github.com/astra-xr/Omnora/actions/runs/49068818995)、[常规 CI](https://github.com/astra-xr/Omnora/actions/runs/49068819057)。
+- 该轮线上安装包验证因旧冒烟脚本缺少 31 个新增工具而停止。补齐实际输入与输出断言后，用项目 dist 运行 `python -B tests/smoke_tools.py --scratch <临时目录> --report <报告>`，170 通过、0 失败、2 缺模型。使用本机已校验的 FSRCNN 模型补跑图片超分通过，去重后 171 通过，ONNX 分轨 1 项缺模型。补齐样本后的 [Windows 发布工作流](https://github.com/astra-xr/Omnora/actions/runs/49072921709)。
+
+## 3.0.5 正式玻璃界面 · 2026-12-13
+
+Windows x64，MSVC 19.44，Qt 6.8.3，Intel Iris Xe D3D11，Python 3.11。以下验收资料位于 `.dev/glass-305/`。当前目录 `git status -sb` 无 Git 元数据。已备份 385 个源码树文件到 `before.zip`，摘要见 `before.json`。交接包的 67 份最终摘要、当前包的 34 份校验和及 01 的 27 份 LF 基线均匹配。补丁 SHA-256 为 `25d82ec72c1b7892156786f86c38cd3e387df816b8f2b43dcc1cbb6835a611de`。在隔离副本及开发树依次执行 `git -c core.whitespace=cr-at-eol apply --check <01绝对路径>`、正式应用和反向预检。27 项修改、38 项新增，无冲突。除本节等维护记录外，开发树全部原有文件及补丁内容已逐项核对。
+
+- Release 在隔离源码上运行 `cmake -S .dev/glass-305/source -B build/windows-glass-305 -G Ninja -DCMAKE_BUILD_TYPE=Release -DOMNORA_BUILD_TESTS=ON`，另指定本机 Qt、Ninja。执行 `cmake --build build/windows-glass-305 --parallel 6` 和 `cmake --install build/windows-glass-305 --config Release --prefix <stage绝对路径>`。Qt 部署初用相对路径失败，改绝对路径通过。`ctest --test-dir build/windows-glass-305 -C Release --output-on-failure` 11 项通过，`node --test` 传入 tests/test_*.mjs，24 项通过。未生成安装包。
+- 独立暂存版分别运行 `--verify-visual-ui`（100% 和 150%）、`--verify-ui` 及 `--verify-runtime`。均通过。运行时自检在沙箱内创建 AppContainer 失败，沙箱外重跑退出 0，签名插件生命周期通过。截图在 `captures/` 及 `captures-100/`。首页、全部工具、图片分类及外观设置实拍可见纹理，未见实验室入口。独立 tests/visual QuickTest 隐藏窗口未能曝光，改用 Qt offscreen 软件渲染，100% 和 150% 各 9 项通过。
+- 只在隔离副本增加临时指针与位置采样。初次固定等待 520 ms 未能覆盖完整动画，另一次缩放试验未捕获第二个悬停点。默认 D3D11 连续采样确认光斑随指针从 272.625 移至 690.65，帧差限定在分类条。凸镜横坐标自 0 越过目标到 171.03，最终回到 168.75。观察到 14 次位置变化，采样首帧 1023 ms，结束 1239 ms，尚不能据此判断常态流畅性。见 `new-d3d11-motion4/1--verify-visual-ui.log`。探针已移出暂存目录，标准源码已还原并重建。
+- 后端离线建环境时先后遇到 LibreOffice 内置 Python、缺少构建依赖的问题，改用 Python 3.11 和本机已有依赖。全量 `python -m pytest -q -ra tests` 在沙箱内 626 通过、2 项目录联接创建失败、8 跳过。沙箱外 `scripts/build-windows.ps1 -TestOnly -Python <Python311> -Wheelhouse <本机离线目录>` 配合 `PYTEST_ADDOPTS` 选取新增模块和 junction 用例，67 通过、2 跳过、567 未选。另运行 `python -B -m pytest -q -ra -p no:cacheprovider tests/test_project_search.py tests/test_tree_inventory.py tests/test_batch_handoff.py -k "link or incremental"`，7 通过、3 跳过、9 未选，硬链接通过。按用例去重 629 通过、0 遗留失败、7 跳过（5 项符号链接权限，2 项 Windows 不支持的文件名）。参见 `pytest.log`、`native-selected.log` 和 `links.log`。
+
+## 3.0.5 本地交接累计补丁 · 2026-12-13
+
+Windows x64，MSVC 19.44、Qt 6.8.3、Python 3.11。开发目录缺少 Git 元数据。交接 ZIP 的 SHA-256 为 `09cf20803d97f90574bf566e44a11012c4a0e0eaae24ad653fb3ffe5d6c5c3e2`。核对 PDF 复习包代码、现有清单和 LF 指纹后，仅使用 `01-仅已装PDF稳定性批次.patch`。先在隔离副本执行 `git -c core.whitespace=cr-at-eol apply --check <补丁绝对路径>`，应用、反向检查和 67 个目标文件摘要校验通过，再检查并应用至开发树。原文件及维护文档备份在 `.dev/handoff-305/before/`，新增列表为 `added.txt`，两处 Windows 修正前的补丁文件在 `patch-original/`，最终补丁范围摘要在 `final.json`。
+
+- 隔离副本执行 `scripts/build-windows.ps1 -TestOnly -Python <本机 Python> -Wheelhouse <离线依赖目录>`，首轮 562 通过、2 失败、5 跳过。CSV 异常引号测试因 Windows 文本模式重复写入回车，改用字节写入固定 CRLF。目录树清单在 Windows 读到缓存的设备号和文件标识均为 0，改用不跟随链接的 os.stat 获取真实子目录标识，保留扫描期间目录变更检查。
+- 在同一环境运行 `python -B -m pytest -q -ra -p no:cacheprovider --tb=short tests/test_csv_compare.py tests/test_csv_compare_options.py tests/test_tree_inventory.py`，24 通过、0 失败、2 跳过。首轮两项失败均已通过。按用例去重汇总 564 通过、0 遗留失败、5 跳过，修复后只回归相关模块。3 项缺少符号链接权限，2 项使用 Windows 不支持的文件名字符。日志见 `.dev/handoff-305/testonly-final.log` 与 `retest.log`。
+- `cmake -S .dev/handoff-305/source -B build/windows-handoff-305 -G Ninja -DCMAKE_BUILD_TYPE=Release -DOMNORA_BUILD_TESTS=ON` 另指定本机 Qt 和 Ninja。执行 `cmake --build build/windows-handoff-305 --config Release --parallel 6`、`ctest --test-dir build/windows-handoff-305 -C Release --output-on-failure`，10 通过。Node 传入全部 19 个 mjs 文件运行 `node --test`，19 通过。独立暂存版 `--verify-ui`、`--verify-runtime`、`--verify-install`、`--verify-recovery`、`--verify-queue`、`--verify-pdf-soak` 均退出 0。最终 `cmake --install` 暂存树检查 244 个文件，未发现项目测试文件或测试程序。本轮未生成安装包。
+- 隔离 Qt 验收入口调用实际 QML 的 chooseTool、setParam 和 submitSelected，经预检、队列和 worker 提交四个作业。工具目录 167 项。137 × 91 RGBA 图切为两行三列，乱序拼回后 49868 字节一致。SRT 三段起点为 0、12.5 和 70.125 秒，ffprobe 读到首句时间 250、12750、70375 毫秒，各持续 1500 毫秒。混合纸型 PDF 原第 1、2 页后插入空白页，PDFium 确认新第 2、4 页全白，尺寸、裁切框和 0°、90° 方向与各自前页一致。五份原件 SHA-256 全部一致。详见 `.dev/handoff-305/new-software-tasks/1--verify-ui.log`、`task-validation.log` 和 `cases/output/`。验收入口只用于独立副本，标准构建已还原。
+
+## 3.0.5 · 本机 PDF 复习包与导出权限回归
+
+2026-12-12，Windows 11 x64，MSVC 19.44、Qt 6.8.3、Python 3.11。根目录没有 Git 元数据。核对累计补丁 41 项合入摘要后使用独立源码目录 `.dev/pdf-review-305/source` 及 Release 构建目录 `build/windows-pdf-review-305`。日志均在 `.dev/pdf-review-305/`。
+
+- 执行 `cmake -S .dev/pdf-review-305/source -B build/windows-pdf-review-305 -G Ninja -DCMAKE_BUILD_TYPE=Release -DOMNORA_BUILD_TESTS=ON`，另指定本机 Qt、Ninja 路径。执行 `cmake --build build/windows-pdf-review-305 --config Release --parallel 6` 和 `ctest --test-dir build/windows-pdf-review-305 -C Release --output-on-failure`，10 通过、0 失败、0 跳过。首次部署时 Qt 拒绝相对前缀，改用 `cmake --install build/windows-pdf-review-305 --config Release --prefix <stage 绝对路径>` 后成功。用 `node --test` 传入全部 19 份 mjs 测试，19 通过。
+- 从隔离源目录执行 `scripts/build-windows.ps1 -TestOnly -Python <Python 3.11> -Wheelhouse <离线依赖目录>`，初次 348 通过、0 失败、3 跳过。修复拒写后用 `python -B -m pytest -q -p no:cacheprovider tests/test_pdf_review_bundle.py tests/test_pdf_match_pages_export.py tests/test_pdf_reading_notes.py` 复验 34 项全部通过。再跑完整 TestOnly，351 通过、0 失败、3 跳过。两项缺符号链接创建权限，另一项要求 Windows 禁用的文件名字符。专项已包含在全量统计中。
+- 独立暂存程序软件模式执行 `--verify-install`、`--verify-recovery`、`--verify-queue`、`--verify-ui`、`--verify-runtime`、`--verify-pdf-soak`、`--verify-native-plugins`、`--verify-library-workflow`、`--verify-image-privacy` 和 `--verify-tray`，10 项退出 0。覆盖旧响应拒收、同名文件续读隔离、固定页缩放和交换、搜索范围、按键、摘录、批注撤销重做、预检、书签去重、选页和复习 ZIP。双渲染对照和内存序列见[性能记录](maintenance/PDF-READER-BASELINE.md)。
+- `reading.py` 用本机 Tesseract 识别三页中文合成扫描件，关键词「复习」命中第 1、3 页，标题附近有误识别字符。系统 LongPathsEnabled 为 0，最初测试夹具创建长目录失败，改用项目 extended_path 创建夹具后，将未加前缀的 341 字符中文、空格及 emoji 路径交给阅读器。打开、搜索、批注另存、重新打开、导出复习包和核对源文件摘要通过。搜索和预检后替换测试副本，旧签名的渲染、PDF 导出和复习包导出均被拒绝。
+- 独立 Qt 验收副本仅修改自检入口，使用相同阅读器与后端。执行 `probe.ps1`，保存草稿后进程以 77 异常退出，第二进程重开时先提示，手动恢复后书签内容正确。六次渲染中关闭并切换同名异文档通过。另执行 `probe.ps1 -Modes ocr`，从阅读器确认 OCR、重开副本、搜索、按两条书签导出。重新解包核实 PDF 两页均含关键词，Markdown 保留便签和两条书签，CSV 将原 1、3 页映射为 1、2 页。导出后草稿仍标为未保存。日志目录为 `profile-2713c8` 和 `profile-d12ac5`。
+- `probe.ps1 -Modes output` 证明桌面写入被 Windows ACL 拒绝时显示错误，改用可写目录产生一个新结果，原有同名文件完整。直接调用后端时，沙盒内首次权限夹具未阻止写入，实机复测发现 Python 临时文件逻辑在拒写后持续重试，结束该测试子进程。修复为随机名称独占创建并直接返回权限错误。重新运行 `output.ps1`，拒写目录和文件锁均返回 Windows 错误 5，清理临时文件，重试后 ZIP 校验通过。仅在新建的测试目录设置 ACL，完成后已恢复。
+
+- 按 SHA-256 更新项目根启动器和 `dist` 共 7 个文件。`final/manifest.json` 包含原始及部署后摘要，`final/before/` 保存备份。使用项目启动器运行 `--verify-install`、`--verify-ui`、`--verify-runtime`、`--verify-recovery`、`--verify-queue`、`--verify-pdf-soak`，6 通过、0 失败、0 跳过。`dist/omnora-cli.exe --version` 输出 3.0.5。
+- 最终后端的 D3D11 复测中，界面和 PDF 压力测试均通过。一次 `--verify-runtime` 在图片隐私混合批次队列检查处返回 3，当时安装测试也在运行。独立 `--verify-image-privacy` 与完整 `--verify-runtime` 复跑均退出 0，详见 `new-d3d11-final/` 和 `new-d3d11-retest/`。首次失败原因未确定。
+- 用 `scripts/package-windows.ps1 -LocalNative`、现有 Qt、MSVC 运行库和 `dist/engines` 生成本机 x64 完整测试包。最终文件在 `final/native-installers/`，大小 511548406 字节，SHA-256 为 `304c2625c64e3dc386dcb387357d6b63e4fa26607fa534f330f0defeb287386c`。校验包内桌面程序、CLI、PDF 后端和 worker 版本文件与项目运行目录逐字节一致。执行 `scripts/test-windows-native-setup.ps1 -Setup <最终包> -PreviousSetup <3.0.4 Native 基线>`，在未注册的独立目录完成旧版安装、锁定文件回滚、解锁重试、CLI 版本核对及卸载，夹具个人文件保留。结果见 `final/native-migration.log`。
+
+## 3.0.5 后续候选 · 云端 PDF 稳定性与复习
+
+- 页面请求身份、旧回调拒收、撤销、草稿、复习包和实际扫描件英文 OCR 在 Linux 验证；Windows 实体交互、长路径与本机崩溃恢复待验。
+
+## 3.0.5 后续候选 · 云端 PDF 阅读与选页增强
+
+- 用实际 PDF 测搜索本地预览与剪贴板、整页适配切换和阅读键、手工重叠范围与书签另存，核对原 PDF 及未保存状态不变。Windows 实机待验。
+
+## 3.0.5 后续候选 · 云端 PDF 命中页另存
+
+- 实际生成 PDF 测范围页码复制、确认前不保存、新 PDF 保存、过期结果拒绝；后端验证非连续页复制、正文、裁切和旋转保留，原文件及已有副本不被覆盖。Windows 实机待验。
+
+## 3.0.5 后续候选 · 云端 PDF 复习书签
+
+- 在多页真实生成 PDF 中覆盖书签重命名、搜索命中批量书签、去重，以及 Markdown 导出时文件名的单次明确选择。Windows 实机待验。
+
+## 3.0.5 后续候选 · 云端 PDF 搜索范围与导航
+
+- 多页真实生成 PDF 实测包含式范围、起始大于结束拒绝、整词搜索、恢复全文及结果范围校验。独立 JS 覆盖历史上限、会话续读边界和源版本失效；Windows 实机待验。
+
+## 3.0.5 后续候选 · 云端 PDF 阅读笔记
+
+- 使用实际生成 PDF 验证中文和注释类型筛选、书签大小写不敏感、本页／整份文档 Markdown 导出、路径与原文件名未混入。不清除原 PDF 的未保存状态。Windows 实机待验。
+
+## 3.0.5 后续候选 · 云端 PDF 批注整理与导出预检
+
+- 真实生成 PDF 覆盖跨页批注、预检计数、正式导出与原件保留。Windows 实机待验。
+
+## 3.0.5 后续候选 · 云端 PDF 搜索与摘录
+
+- 32 页合成 PDF 由桌面打开，实际读取本页、复制选区／整页附来源，空白页禁用复制；后台测试覆盖 Unicode、长度边界、空页和页码。Windows 键盘、输入法和剪贴板交互待验。
+
+## 3.0.5 后续候选 · 云端 PDF 会话内续读
+
+- 两份 32 页 PDF 走桌面工作台普通打开、关闭和重开，分别保持第 14、22 页；指定第 1 页优先，文件变动后回到第 1 页；跳转记录和固定页不恢复。原件保持不变。Windows 实机待验。
+
+## 3.0.5 后续候选 · 云端对读换页
+
+- 使用 32 页合成 PDF 强制淘汰已固定页的预览文件。覆盖候选预览解码失败后保留原参考与主阅读位置，成功交换后按需重渲染，以及主阅读区前进／后退与原件不变。Windows 实体输入待验。
+
+## 3.0.5 后续候选 · 云端固定页缩放
+
+- 32 页合成 PDF 实际渲染验收固定侧适合／150%／200%，水平窗格位置可独立移动，主阅读区页码和宽度不变；预览淘汰后保留缩放，替换固定页恢复适合窗口。Windows 实体输入待验。
+
+## 3.0.5 后续候选 · 云端 PDF 固定对读
+
+- Linux Qt 6.8 Release ：使用 32 页 PDF 验证固定第 3 页、逐段跳到第 32 页并使第 3 页缓存文件移除、左侧对照仍已加载、替换及取消对照、源文件保持一致。Windows 键鼠验收待做。
+
+## 3.0.5 后续候选 · 云端 PDF 阅读跳转历史
+
+- Linux Qt 6.8 Release 构建通过；CTest 10 通过，Node 8 通过（含跳转历史和原 PDF 恢复回归），Python 后端 260 通过、7 跳过。
+- `--verify-ui` 和 `--verify-runtime` 返回 0；真实 PDF 第 1→3→1→3 页均取得有效预览文件，按钮触发回退与前进；批注导出副本且原件不变。Windows 实体快捷键与交互仍待验。
+
+## 3.0.5 · 本地 PDF 阅读恢复与签名插件复验
+
+Windows x64，MSVC 19.44、Qt 6.8.3、Ninja、Python 3.11。项目根目录缺少 Git 元数据，使用 `.dev/local-305/source` 隔离构建。构建后逐文件核对主目录与副本的 219 份源码和测试文件。随后在主目录新增 `tests/test_pdf_reader_recovery.mjs`。本轮日志、修改前备份与部署文件摘要见 `.dev/local-305/`。
+
+- 在隔离副本运行 `scripts/build-windows.ps1 -TestOnly -Python <本机 Python 3.11> -Wheelhouse <本地依赖目录>`。首次调用因离线依赖目录指向旧路径而中止。修正后安装 3.0.5 worker，后端 267 通过、0 失败、2 跳过。`tests/test_batch_handoff.py:97` 两项均因 Windows 账户缺创建符号链接权限跳过。
+- 执行 `cmake -S .dev/local-305/source -B build/windows-local-305 -G Ninja -DCMAKE_BUILD_TYPE=Release -DOMNORA_BUILD_TESTS=ON`，另指定本地 Qt 与 Ninja 路径。`cmake --build build/windows-local-305 --config Release --parallel 6` 成功，`ctest --test-dir build/windows-local-305 -C Release --output-on-failure` 10 通过、0 失败、0 跳过。`node --test` 传入 `tests/test_*.mjs` 的七个实际文件，7 通过、0 失败、0 跳过。另用 Node 调用 QML 源函数验证滚动防抖、未缓存跳页和缓存命中。
+- `cmake --install build/windows-local-305 --config Release --prefix .dev/local-305/stage` 完成。独立暂存版 `Omnora.exe` 的 `--verify-pdf-soak`、`--verify-native-plugins`、`--verify-runtime`、`--verify-recovery`、`--verify-queue`、`--verify-ui`、`--verify-install`、`--bench-pdf-pages` 共 8 项全部退出 0。运行态和插件专项均提供本地签名夹具，实际验证审核更新、回退、撤权、重新授权、旧重试拒绝与失败输出清理。恢复专项覆盖旧历史、运行中取消、子进程清理和同编号重试，运行态另验证 PDF 搜索、批注、副本导出和源页跳转。
+- 软件渲染及 `QSG_RHI_BACKEND=d3d11`（Intel Iris Xe）各执行一次 `--verify-pdf-soak`，均完成 240 页 PDF 的 20 轮打开、渲染、关闭。首轮在临时预览目录用同名子目录阻挡第 62 页图片写入。第 61 页批次执行中跳到第 121 页可正常显示，半成品已清除，首页缓存仍在。重访第 61 页能单页恢复，第 62 页恢复可写后通过「重试本页」的回调重新显示。Node 另验证单页失败后连续 10 次调度均未自动重试。软件模式 12 组测量首次打开 1015.25 ms，跳页中位数 599.66 ms，相邻页中位数 0.33 ms。
+- `manifest.json` 记录项目启动器与 `dist` 共 7 个变更文件，部署前后及备份 SHA-256 均已核对。`dist/omnora-cli.exe --version` 返回 3.0.5。从项目根目录 `Omnora.exe` 复跑 `--verify-install`、`--verify-ui`、`--verify-recovery`、`--verify-queue`、`--verify-pdf-soak`，5 通过、0 失败、0 跳过，退出码见 `.dev/local-305/project/desktop-summary.log`。物理滚轮、触控板、实机休眠和干净 Windows 注册式安装未验。
 
 ## 3.0.4 · GitHub 正式发布验收
 
@@ -346,11 +568,26 @@ v3.0.5 指向 `5e46b0d`。发布构建 Worker 632 项通过、6 项跳过，CTes
 
 正式 Windows x64 完整安装包的 SHA-256 为 `c28927e5c456b346982117273ba091d554bbc8264684c3b8d51daa606fb481e4`。官网已部署 3.0.4 下载说明，Release 提供正式安装包、校验文件、对应引擎源码和 Whisper 小模型。[公开 Release](https://github.com/astra-xr/Omnora/releases/tag/v3.0.4) · [Pages 部署](https://github.com/astra-xr/Omnora/actions/runs/48822309671)
 
-## 3.0.4 · 生命周期与性能 Windows 验收
+## 3.0.4 · 生命周期与性能优化 Windows 回归
 
-Windows x64、MSVC 与 Qt 6.8.3 的 Release 构建通过，`ctest --test-dir <构建目录> -C Release --output-on-failure` 10 通过、0 失败。后端命令 `scripts/build-windows.ps1 -TestOnly` 和直接的 `python -m pytest -q -ra tests` 复跑各为 267 通过、0 失败、2 项因符号链接权限跳过。Node 回归 6 通过。
+仅使用「Omnora-3.0.3-生命周期与性能优化-累计源码补丁.zip」（SHA-256 `f69d9686319dcd3007f546fd843ab11159b8ef2776832483af64627a78ee61b6`）。源目录无 Git 元数据。主补丁基线为 `cb2b538`，直接 `git apply --check` 因 `docs/TESTING.md` 与 `docs/maintenance/STATUS.md` 的本地记录而失败。隔离副本对照补丁的逐文件基线哈希，经排除三份维护记录、CI 和已有安装验收脚本后，累计补丁应用及反向检查均成功。备份、校验清单和逐项日志在 `.dev/stability-304/`。原有安装验证脚本和 CI 保留，未使用条件增量。
 
-`--verify-recovery`、`--verify-queue`、`--verify-runtime` 和 `--verify-ui` 全部退出 0。Windows 子进程退出、运行中取消后无已提交产物、同编号重试、旧 SQLite 历史与回执恢复均通过。PDF 搜索、编辑及另存通过，软件渲染及 D3D11 各完成 240 页、20 轮打开和释放。滚动调度另走 QML 函数回归。独立 Native 3.0.2 升级、回滚、卸载以及真实哈希任务历史与原件保留通过。[3.0.4 验收记录](maintenance/RELEASE-3.0.4.md)
+- Windows x64、MSVC 19.44、Qt 6.8.3、Ninja Release。先以 `cmake -S .dev/stability-304/source -B build/windows-stability-qa -G Ninja -DCMAKE_BUILD_TYPE=Release -DOMNORA_BUILD_TESTS=ON` 配置（同时指定已有 Qt 和 Ninja），执行 `cmake --build build/windows-stability-qa --config Release --parallel 6` 和 `ctest --test-dir build/windows-stability-qa -C Release --output-on-failure`。首次编译发现 Windows 休眠恢复过滤器没有随自检移出，复用同一头文件后 Release 构建通过。CTest 10 通过、0 失败、0 跳过。
+- 使用已安装的引擎和本地固定样本，在隔离目录执行 `python -m pytest -q -ra -p no:cacheprovider tests`。沙盒首轮 264 通过、2 失败、3 跳过，失败来自 NTFS 联接夹具无法创建，另有硬链接权限跳过。移出沙盒在同一 Windows 机器复验为 267 通过、0 失败、2 跳过，剩余均缺符号链接创建权限。Node 运行 `node --test` 和 6 份 `tests/test_*.mjs`，6 通过。
+- 从独立暂存目录运行 `Omnora.exe --verify-recovery`、`--verify-queue`、`--verify-runtime`、`--verify-ui`、`--verify-pdf-soak` 和 `--bench-pdf-pages`，六项均退出 0。恢复覆盖旧设置与 SQLite v1/v2、已提交或异常回执、审批重开、运行态取消后无正式半成品、同一任务编号重试成功、取消和销毁后的 Windows 子进程退出、队列顺序。运行态复验原件第 2 页跳转、PDF 正文搜索、高亮、删除已有批注、另存且原件字节不变。
+- PDF 软件渲染模式 240 页、20 轮打开和释放通过。独立 Node 滚动回归读取实际 QML 函数，验证滚动更新页码并保留防抖、主动跳转未缓存页立即请求以及缓存命中。同一轮 12 组跳页及相邻页测量，首次打开为 693.95 ms、未缓存跳页中位数 482.05 ms、相邻页中位数 0.33 ms。未用旧版同配置做时延对照。
+
+使用候选源码的独立虚拟环境和现有离线依赖执行 `scripts/build-windows.ps1 -TestOnly -Python <Python 3.11> -Wheelhouse <本地 wheel 目录>`，267 通过、0 失败、2 跳过。可选的 `-WithHeic` 安装预检因现有 `pillow-heif 1.9.0` 声明 `Pillow>=13` 与项目 `Pillow<13` 冲突。常规测试可在已有固定 HEIC 样本与运行时下通过。本轮保留项目依赖约束。
+
+另用实际 Intel Iris Xe 的 D3D11 后端执行 `Omnora.exe --verify-pdf-soak`，同一 240 页样本完成 20 轮渲染和释放，退出码 0。
+
+从同一 Release 构建生成离线验收用 Native 完整安装包，SHA-256 为 `8358dd7d098ab0bcc43daf1a577031588169f78f5e0e3e966ce94e8f004c5b6c`。执行 `scripts/test-windows-native-setup.ps1 -Setup <独立 3.0.4 测试包> -PreviousSetup <已核验的 3.0.2 Native 夹具>`，隔离新装、锁定文件回滚、解锁重试、CLI 版本、卸载及个人文件保留通过。
+
+随后用 `.dev/stability-304/run-upgrade.ps1` 在独立的中文路径中，从 3.0.2 安装态实际运行哈希任务并用 TaskStore 建立历史夹具。锁定升级按预期退出 1，回滚保留旧程序、任务、原件和产物；解锁后升级、安装态 `--verify-install`、`--verify-recovery` 和卸载均退出 0。同一任务编号、两条历史事件、哈希报告及个人文件在回滚、升级和卸载后均可读取，重跑哈希得到同一报告摘要。
+
+合入主目录后另用 `cmake -S . -B build/windows-stability-final` 配置 Release，编译时将生成的 Qt 扫描参数限定到实际 QML 源目录，跳过历史构建和夹具。再次执行 `cmake --build build/windows-stability-final --config Release --parallel 6` 与 `ctest --test-dir build/windows-stability-final -C Release --output-on-failure`，构建通过、CTest 10 通过、0 失败、0 跳过。主目录 Python 后端复测 267 通过、0 失败、2 跳过，6 项 Node 回归和 PDF 滚动函数专项再次通过。
+
+项目启动器与 `dist` 已另外就地更新至 3.0.4。部署仅替换 28 个校验值不同的文件，保留 `dist/engines` 和其余本地文件。实际项目启动器的 `--verify-install`、`--verify-recovery`、`--verify-queue`、`--verify-runtime`、`--verify-ui` 均退出 0。仅使用系统 PATH 复跑启动自检通过，`dist/omnora-cli.exe --version` 返回 3.0.4。备份和运行日志见 `.dev/project-runtime-304/`。现用注册安装和用户配置未参与部署。
 
 ## 3.0.3 · GitHub 发布验收
 
@@ -370,7 +607,7 @@ Windows x64、MSVC 与 Qt 6.8.3 的 Release 构建通过，`ctest --test-dir <�
 
 ## 3.0.3 · 旧资料库与原生选择器续验
 
-2026-12-11 本机日志。Windows x64、MSVC、Qt 6.8.3。运行 `build/windows-3.0.3-pdf-qa/catalog_qa.exe`，**275 个断言通过**，覆盖 v1–v7 目录、收藏命名和重新定位。v5 只保存路径且原文件可读取时，可以核验内容后重新定位，原件已缺失时保持原有收藏。运行 `node .dev/merge-303-cumulative/qa/qml_rules.mjs .`，**67 个回调断言通过**，使用桩控制器覆盖选择器绑定原资料库、候选拒绝和防止隐式运行。两组日志在 `.dev/verify-303-native-picker/`。
+2026-12-11 本机日志。Windows x64、MSVC、Qt 6.8.3。运行 `build/windows-3.0.3-pdf-qa/catalog_qa.exe`，**275 个断言通过**，覆盖 v1–v7 目录、收藏命名和重新定位。v5 只保存路径且原文件可读取时，可以核验内容后重新定位，原件已缺失时保持原有收藏。运行 `node .dev/merge-303-cumulative/qa/qml_rules.mjs D:/tool/FormaBox`，**67 个回调断言通过**，使用桩控制器覆盖选择器绑定原资料库、候选拒绝和防止隐式运行。两组日志在 `.dev/verify-303-native-picker/`。
 
 运行 `build-picker.ps1` 和 `run-picker.ps1`，在隔离源码副本编译并启动带原生选择器验收入口的 3.0.3 Qt 程序。`LibraryWorkbench.qml` 摘要与当前源码一致。测试使用临时资料库、中文文件名及 704 × 540 逻辑像素窗口。首次等待操作超时，测试返回 14。重试把测试程序停在文件选择器，Windows 电脑操作工具返回黑屏且报 `failed to activate captured window`，已结束隔离进程。系统对话框取消、确认选择和窄窗可见布局均未完成验收。
 
@@ -446,11 +683,143 @@ Windows 实际载入 `OmnoraExplorerCommand.dll` 并通过 COM 工厂创建 `IEx
 2026-12-10 在本机 Windows x64（10.0.26300）、Python 3.11.3、MSVC 19.44.35230、Windows SDK 10.0.26100 与 Qt 6.8.3 验收。`git apply --check` 发现两份文档的历史段落重叠，在隔离副本按段合并，源文件差异中另核对了换行和工具清单内容。备份、合并清单、原始日志和脚本均在 `.dev/merge-303-cumulative/`。
 
 - `scripts/build-windows.ps1 -TestOnly` 合并前 207 通过、2 跳过。合并后首轮在隔离源码运行 pytest 得到 253 通过、1 失败、7 跳过。Windows 扩展路径前缀导致误判复制包输出目录，统一比较已校验的路径表示后，复制计划三项专项通过。最终在开发树离线运行 `scripts/build-windows.ps1 -TestOnly` 得到 **254 通过、0 失败、7 跳过（88.31 秒）**。跳过对应符号链接权限两项、硬链接权限、固定 HEIC 样本、固定 Fujifilm 元数据样本、librav1e 编码器和缺少 Python `onnx`。
-- `cmake -S .dev/merge-303-cumulative/src -B build/windows-3.0.3-cumulative -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release` 使用本机 Qt、Ninja 和 MSVC。初次用 CMake 默认的调试探测遇到 PDB 管理器 `C1902`，改用 Release 探测后配置成功。`cmake --build build/windows-3.0.3-cumulative --config Release --parallel 4` 完成 135 步。`cmake --install build/windows-3.0.3-cumulative --config Release --prefix build/Omnora-3.0.3-cumulative` 最终返回 0，暂存版 EXE 实际启动，EXE、CLI 和 worker 版本均为 3.0.3。一次重暂存遇到运行中的 Qt DLL 锁定，进程退出后重试成功。
+- `cmake -S .dev/merge-303-cumulative/src -B build/windows-3.0.3-cumulative -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release` 使用本机 Qt、Ninja 和 MSVC。初次用 CMake 默认的调试探测遇到 PDB 管理器 `C1902`，改用 Release 探测后配置成功。`cmake --build build/windows-3.0.3-cumulative --config Release --parallel 4` 完成 135 步。`cmake --install build/windows-3.0.3-cumulative --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.3-cumulative` 最终返回 0，暂存版 EXE 实际启动，EXE、CLI 和 worker 版本均为 3.0.3。一次重暂存遇到运行中的 Qt DLL 锁定，进程退出后重试成功。
 - 暂存版使用独立用户数据目录。`--verify-install`、`--verify-ui`、`--verify-library-workflow`、`--verify-queue`、`--verify-tray`、`--verify-image-privacy` 均返回 0。带签名插件夹具的 `--verify-runtime` 和 `--verify-native-plugins` 分别返回 3 和 11，AppContainer profile 创建错误为 `0x80070057`。原有 3.0.2 暂存版运行 `--verify-native-plugins` 也返回 11 和同一错误。省略该夹具后复跑 `--verify-runtime` 返回 0，签名插件子场景明确跳过。复跑确认样本实际等待人工审批、产物进入会话目录、所选两项诊断没有私密字段且拒绝覆盖、报告打开原 PDF 第 2 页且拒绝已修改原件、动态集合按当前成员与日期范围更新且跨库隔离。
 - `ctest --test-dir build/windows-3.0.3-cumulative-qa -C Release --output-on-failure` 通过四项，覆盖资料库目录、规则暂停、提交前检查和历史对比。提交前检查也通过 Qt UI 用例，覆盖输出位置是文件、只读磁盘检查及输入大小。四组项目自带 Node 测试脚本通过，ZIP 附带 QA 回调检查另有 67 个断言通过。
 - `ctest --test-dir build/windows-3.0.3-explorer-command -C Release --output-on-failure` 与 `ctest --test-dir build/windows-3.0.3-plugin-sdk -C Release --output-on-failure` 各过一项。将 COM 导出改用 SDK 匹配的签名及模块定义文件，修复初次 MSVC 构建的 `C2375`，`dumpbin /exports` 确认两个导出名。未注册 Explorer。
 - 在暂存目录放入本机现有随包引擎，运行暂存 worker 的 `python -m formabox check-bundled-engines`。四项均完成短样本，覆盖 LibreOffice 转 PDF、FFmpeg 生成音频、Tesseract 中英文字库与识别、Whisper 固定模型静音推理。Whisper 短样本成功，版本字段为空。正式安装升级、卸载、真实休眠、实体打印以及完整跨引擎归档保留为待验。
+
+## 3.0.2 后续开发 · 12 项效率与自检（未发布）
+
+2026-12-10，云端 Linux x64、GCC 14.2 / Qt 6.8.2。实际桌面 `--verify-runtime`、`--verify-library-workflow`、`--verify-ui` 和 `--verify-queue` 均返回 0。界面自检先等离屏收藏窗口布局稳定，再实测拖放、使用统计和保存排序。验证工作流样本实际提交且同样等待人工审批，产物不进正式输出、原样本不改；验收两份指定任务的脱敏导出与拒绝重名；PDF 报告打开真实第 2 页并拒绝已改写的原件；动态集合走实际保存查询、近期范围及库间隔离。离线自检入口区分四个缺失随包引擎，没有回退到系统可执行文件。
+
+`PYTHONPATH=worker python -m pytest -q -p no:cacheprovider tests`：254 通过、7 跳过。通过实际 pypdfium2 渲染和 Tesseract OSD 识别英文倒置测试页；验证 TIFF 多帧页序、字幕重叠和空字幕、实际 FFmpeg 和 Tesseract 短样本。不把系统引擎检测用例视作 Windows 安装态通过；未测试有真实模型的 Whisper 随包安装和实体打印。两个独立 Qt Core 测试和 Node 工作流结构／预设回调通过，旧签名插件生命周期继续因缺专用包跳过。
+
+## 3.0.2 后续开发 · 16 项文件工作流与资料库体验（未发布）
+
+2026-12-10，云端 Linux x64 GCC 14.2 / Qt 6.8.2，桌面构建通过。实际 Qt `--verify-runtime`、`--verify-library-workflow`、`--verify-ui`、`--verify-queue` 返回 0；用真实 PNG 重跑了选择超标原图、产出新副本且不修改上次结果，用两个真实临时库复验引用交集与只读差异。原有签名插件生命周期无测试包跳过。
+
+在项目约束依赖和可用可选模块（含经校验的两份相机样本）下，`PYTHONPATH=worker python -m pytest -q -p no:cacheprovider tests` 246 通过、7 跳过。覆盖校验 ZIP、目录增量竞争回滚、真实 PDF 双版本及分卷建议、批注和 CSV 报告、双语字幕、FFmpeg 章节验证、PDF 精确页面与裁切线。实体打印和 Windows 实机未验。
+
+`tests/library-comparison` 的实际 Qt CTest 通过配置差异、交集及明确来源链接；`tests/verify_rule_activity.cpp` 通过持久化活动、暂停恢复、新鲜稳定检查和任务 ID 不变。新功能保持只读预览／明确提交间隔。上一批次的 Windows 11 一级菜单和真实训练模型质量仍未验收。
+
+## 3.0.2 后续开发 · 14 项体验、格式与平台批次（未发布）
+
+2026-12-10，云端 Linux x64、GCC 14.2 / Qt 6.8.2。桌面 `--verify-runtime`、`--verify-library-workflow`、`--verify-ui`、`--verify-queue` 均返回 0。另在隔离云端用 `OMNORA_VERIFY_TEST_CLIPBOARD=1 ... --verify-ui` 验证真实 Qt 剪贴板中的 UTF-8 文本和 PNG 原样生成临时输入，不创建任务（会更改测试环境剪贴板，不要在日常桌面开启）。签名插件生命周期缺专用测试包跳过，原有引用检查布局警告仍存在。
+
+`PYTHONPATH=worker python -m pytest -q -p no:cacheprovider tests` 在按项目约束装好核心依赖、另提供 OpenCV 以外的实际 HEIC 和 ONNX 测试运行依赖以及已核对摘要的两份相机样本的环境中，224 项通过、7 项跳过。分离以生成模型验证 ONNX/FFmpeg CPU 推理链，未验证训练模型的分离质量。PGS 使用合成但真实封装的 MKV / PGS，由 FFmpeg 和 Tesseract 解码识别并验证 SRT 时间。XLSX 脱敏、逐行改名、文件夹批处理暂停续跑、分享副本 Node 回归、Qt 自动规则暂停跨重启及原任务 ID 保留均有专项验证。
+
+[HEIC、可编辑 Word 与资料库基准](../tests/HEIC_PDF_LIBRARY_VALIDATION.md)：同一条件下 10k/50k 快照打开中位数约 35.7→20.7 ms / 407.8→136.0 ms，仅代表 Qt 目录读取，不是整套桌面启动。元数据搜索继续保留扫描上限。未附第三方照片。
+
+[声明式插件 SDK](../examples/plugin-sdk/README.md) 本机验证通过，真实 worker 执行两步示例并核对统计。Windows 11 一级菜单原型通过 Linux 转义测试，MinGW-w64 交叉编译 x64 DLL 并检查 COM 导出；未做 MSVC/Windows SDK 正式构建、MSIX 签名、Explorer 激活或新版安装器集成。既定考后 Windows 实机与完整跨引擎验收未提前执行。
+
+## 3.0.2 后续开发 · 收藏命令、预演摘要和图片隐私样本（未发布）
+
+2026-12-10 在云端 Linux x64、GCC 14.2、Qt 6.8.2 下编译。桌面程序离屏复跑 `--verify-library-workflow`、`--verify-ui` 和 `--verify-runtime`，均返回 0。收藏专项搜索中文别名及文件名，命中正确资料库且不预演、不创建任务；预演摘要验证随勾选从两份输入变为一份，只有显式执行才创建真实输出并入库。签名插件生命周期因未提供测试包而跳过。原有引用检查对话框仍出现布局警告，没有阻断运行。
+
+云端之前误装 `pypdf 7.3.1`，到删除原批注并导出时触发已移除的 `remove_identicals` 参数；项目在 `worker/pyproject.toml` 已声明 `pypdf>=5.9,<7`。按声明恢复整个云端 Python 环境（pypdf 6.21.4）后原失败点及全套桌面运行检查通过。没有改变 PDF 生产逻辑。
+
+`node tests/test_workflow_favorite_commands.mjs` 通过。按声明安装的 worker 环境上，对 `test_workflow_graph.py`、`test_library_file_search.py`、`test_library_origins.py`、`test_image_privacy.py` 和 `test_image_privacy_encoder_samples.py` 执行 pytest：51 项通过、3 项跳过。新增的双 AV1 编码器、真实 Fujifilm MakerNote、BigTIFF/Group 4 正确拒绝共五项均通过；[样本与复跑步骤](../tests/IMAGE_PRIVACY_SAMPLES.md)。HEIC/HEIF 和 Windows 实机验收未执行。
+
+## 3.0.2 后续开发 · 自定义工作流收藏名（未发布）
+
+2026-12-10 在云端 Linux x64 使用 GCC 14.2、Qt 6.8.2 构建。真实桌面程序离屏运行 `Omnora --verify-library-workflow` 返回 0；打开收藏改名界面、保存失效收藏的显示名、重新定位保留名称、恢复默认文件名后继续预演和确认执行。改名不改原文件、不触发任务。通用 `--verify-ui` 通过。
+
+独立 Qt/C++ 275 个断言、QML 回调 67 个断言、相关 Python 22 项通过。全量 `--verify-runtime` 在上一版与本次代码均停在相同的图像工作台/PDF 阅读与导出用例，日志一致；不作全量通过结论。未测试 Windows 原生选择器与安装包。
+
+## 3.0.2 后续开发 · 重新定位常用工作流（未发布）
+
+2026-12-10 在云端 Linux x64 使用 GCC 14.2、Qt 6.8.2 构建。实际桌面程序离屏运行 `Omnora --verify-library-workflow` 返回 0：失效收藏选错了另一份有效工作流时不修改记录；选中搬走的原工作流后仅更新本库收藏，不预演、不创建任务或产物；明确重开、预演并确认后执行，验证真实 JPG 和文本产物入库。
+
+独立 Qt/C++ 回归通过 217 个断言（v1–v6、同名异内容、候选被改写、重复路径、跨库及重启），用桩控制器的 QML 回调检查通过 44 个断言，相关 Python 回归 22 项通过。未验证 Windows 原生文件选择器或安装包。
+
+## 3.0.2 后续开发 · 资料库工作流收藏（未发布）
+
+2026-12-10 基于 `69f1bb8` 在 Linux x64 用 GCC 14.2、Qt 6.8.2 构建并实际启动桌面程序。离屏运行 `Omnora --verify-library-workflow` 返回 0：从资料库预演和收藏，重新打开按当前勾选项预演；验证收藏只出现在本库、文件改动需要重新预演、工作流或输入移走时拒绝提交。明确点击运行后验证真实 JPG 和文本产物，再确认入库并检查来源记录。
+
+独立 Qt/C++ 兼容回归通过 150 个断言（包括旧 v1–4 目录、重启、库间隔离和失效路径）；有桩控制器的 QML 回调检查通过 34 个断言。用 `PYTHONPATH=worker python -m pytest -q -p no:cacheprovider tests/test_workflow_graph.py tests/test_library_file_search.py tests/test_library_origins.py` 测得 22 项通过。未运行 Windows 原生界面、打包或安装升级验收。
+
+## 3.0.2 · 发布前本机复验
+
+2026-12-10 在 Windows x64 复跑 `python -m pytest -q -ra tests`。首次在受限执行环境运行，207 项通过，FSRCNN 模型目录未指向固定版本，另有一项测试因硬链接访问被拒绝而跳过。改用现有校验模型和允许创建测试硬链接的环境后，209 项通过、零失败、零跳过。
+
+以现有 MSVC、Windows SDK 和 Qt 6.8.3 工具链运行 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3`，并执行 `cmake --install` 到独立的发布复验目录。暂存版的 `--verify-install` 返回 0。首次运行自检在真实语音转写样本缺少对应 Whisper 模型时失败，改用固定语音模型后 `--verify-runtime`、`--verify-ui` 均返回 0。构建及运行日志存于 `.dev/sync-302-build-temp/`。[公开验收摘要](maintenance/RELEASE-3.0.2.md)
+
+## 3.0.2 · 资料库工作流预演
+
+2026-12-08 在 Windows x64 使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。使用本机引擎、中文 OCR 语言包和模型离线执行 `scripts/build-windows.ps1 -TestOnly`。**209 项通过，零失败、零跳过**。执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3` 构建，并用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.2-library-workflow-local` 暂存。日志见 `.dev/verify-302-library-workflow/`。
+
+首轮自检在预演后的运行步骤未通过，点击目标改为资料库预演弹窗自己的运行控件后复跑。使用确实保存到磁盘的工作流 JSON，勾选中文路径下的 PNG 和 TXT，核对各节点的来源路径与分支范围，以及预演阶段的任务数和输出目录。移走 PNG 后拒绝提交，恢复并重新预演后实际运行。读回生成的 JPG 和去重 TXT，通过任务结果选择两份产物确认入库，复核任务编号与产物身份。首轮输出见 `first-staged-runtime.log`。
+
+暂存版在独立用户数据目录执行 `--verify-runtime`、`--verify-ui`、`--verify-install`、`--verify-queue`、`--verify-tray`、`--verify-image-privacy` 和 `--verify-native-plugins`，均返回 0。
+
+执行 `pwsh -NoProfile -File .dev/verify-302-library-workflow/deploy-local.ps1` 备份并覆盖 `dist/Omnora.exe` 与 `dist/worker/formabox/flow_preview.py`。两份文件的 SHA-256 与暂存版一致。通过根目录启动器复跑 `--verify-install`、`--verify-runtime` 和 `--verify-ui`，退出码均为 0。CLI 返回 `3.0.2`。备份在 `deploy-backup-20261208-202847/`，校验与退出码见同目录的 `deployment.txt`。干净 Windows 安装升级、实机休眠和约定的完整跨引擎工作流留待现场验收。
+
+## 3.0.2 · 载入所选资料库成员
+
+2026-12-08 在 Windows x64 使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。使用本机引擎、中文 OCR 语言包和模型离线执行 `scripts/build-windows.ps1 -TestOnly`。**209 项通过，零失败、零跳过**。用 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3` 构建，并用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.2-library-selected-inputs-local` 暂存。日志见 `.dev/verify-302-library-selected-inputs/`。
+
+首轮和第二轮自检中，PDF 合并引擎拒绝了界面提交的路径值。将所选路径转成文本数组后，复跑从三个中文名 PDF 中勾选两份，核对实际工具输入及其顺序，再执行合并并读取生成的 PDF。复验了共享资产跨库切换、筛选切换、文件移走、引用改到新路径和任务产物被改写。异常时显示对应路径，当前工具保留原输入。初次与第二次的输出见 `first-staged-runtime.log`、`second-staged-runtime.log`。
+
+暂存版在独立用户数据目录执行 `--verify-runtime`、`--verify-ui`、`--verify-install`、`--verify-queue`、`--verify-tray`、`--verify-image-privacy` 和 `--verify-native-plugins`，均返回 0。
+
+执行 `pwsh -NoProfile -File .dev/verify-302-library-selected-inputs/deploy-local.ps1` 备份并覆盖 `dist/Omnora.exe`。本机版和暂存版的 SHA-256 一致。通过根目录启动器复跑 `--verify-install`、`--verify-runtime` 和 `--verify-ui`，退出码均为 0。CLI 返回 `3.0.2`。备份为 `Omnora-before-selected-inputs-20261208-135337.exe`，校验和退出码见同目录的 `deployment.txt`。干净 Windows 安装升级、实机休眠和完整跨引擎工作流留待现场验收。
+
+## 3.0.2 · 资料库批量导入预演
+
+2026-12-08 在 Windows x64 使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。使用本机引擎、中文 OCR 语言包和模型离线执行 `scripts/build-windows.ps1 -TestOnly`。**209 项通过，零失败、零跳过**。执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3` 构建，并用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.2-library-intake-preview-local` 暂存。日志见 `.dev/verify-302-library-intake-preview/`。
+
+桌面运行自检用中文路径构造同名文件、已有成员、批次重复和缺失文件，核对预演只读、每条记录的状态，以及确认仅加入勾选项。原有标签和保存查询复验通过。从真实扫描任务选择产物，在预演后移走其中一项，确认整批被拒绝。重新预演标出缺失项，恢复后两项均成功加入，并保留任务及原件来源。重复预演不会新增同一批产物。
+
+暂存版在独立用户数据目录执行 `--verify-runtime`、`--verify-ui`、`--verify-install`、`--verify-queue`、`--verify-tray`、`--verify-image-privacy` 和 `--verify-native-plugins`，均返回 0。
+
+执行 `pwsh -NoProfile -File .dev/verify-302-library-intake-preview/deploy-local.ps1` 备份并覆盖 `dist/Omnora.exe`，核对覆盖版与暂存版的 SHA-256 一致。通过根目录启动器复跑 `--verify-install`、`--verify-runtime` 和 `--verify-ui`，均返回 0。CLI 返回 `3.0.2`。备份为 `Omnora-before-intake-preview-20261208-104858.exe`，校验结果与退出码见同目录的 `deployment.txt`。干净 Windows 安装升级、实机休眠和完整跨引擎工作流留待现场验收。
+
+## 3.0.2 · 资料库引用维护报告
+
+2026-12-08 在 Windows x64 使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。使用本机引擎、中文 OCR 语言包和模型离线执行 `scripts/build-windows.ps1 -TestOnly`。**209 项通过，零失败、零跳过**。执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3` 构建，并用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.2-library-reports-local` 暂存。日志见 `.dev/verify-302-library-reports/`。
+
+桌面自检从检查、预演和成功搬迁三个入口导出并重新解析实际 JSON 文件。验证摘要省略路径、文件名和内部标识，手动勾选路径后保留中文并区分不同目录下的同名文件。确认时发现候选改写会拒绝整批关联，预演报告的已应用数为 0，复跑提交后的报告显示实际应用两项与阻塞三项。尝试用详细报告覆盖已有摘要时，原摘要逐字节保留。
+
+暂存版在独立用户数据目录执行 `--verify-runtime`、`--verify-ui`、`--verify-install`、`--verify-queue`、`--verify-tray`、`--verify-image-privacy` 和 `--verify-native-plugins`，均返回 0。运行自检同时复跑了共用保存逻辑的脱敏任务诊断。
+
+执行 `pwsh -NoProfile -File .dev/verify-302-library-reports/deploy-local.ps1` 备份并覆盖 `dist/Omnora.exe`，校验覆盖版与暂存版的 SHA-256 一致。通过根目录启动器复跑 `--verify-install`、`--verify-runtime` 和 `--verify-ui`，均返回 0。CLI 返回 `3.0.2`。备份为 `Omnora-before-reports-20261208-013606.exe`，摘要与退出码见同目录的 `deployment.txt`。此前约定的干净 Windows 安装升级、实机休眠和完整跨引擎工作流留待现场验收。
+
+## 3.0.2 · 资料库整目录搬迁
+
+2026-12-07 在 Windows x64 使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。使用本机引擎、中文 OCR 语言包和模型离线执行 `scripts/build-windows.ps1 -TestOnly`。**209 项通过，零失败、零跳过**。用 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3` 构建，并用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.2-library-relocation-local` 暂存。日志见 `.dev/verify-302-library-relocation/`。
+
+桌面自检实际搬迁含中文子目录的样本。通过对话框预演，核对相对路径、遗漏文件、已占用位置和改写过的任务产物。预演后改写一项可关联的候选，确认时整批被拒绝。重新预演后提交两个选中项，跨库引用、标签和保存查询均复验通过。样本里的其他文件保留。
+
+暂存版在独立用户数据目录通过七项桌面自检，`--verify-runtime`、`--verify-ui`、`--verify-install`、`--verify-queue`、`--verify-tray`、`--verify-image-privacy` 和 `--verify-native-plugins` 均返回 0。
+
+执行 `pwsh -NoProfile -File .dev/verify-302-library-relocation/deploy-local.ps1` 备份并覆盖 `dist/Omnora.exe`。覆盖版与暂存版的 SHA-256 一致。通过根目录启动器复跑 `--verify-install`、`--verify-runtime` 和 `--verify-ui`，退出码均为 0。CLI 返回 `3.0.2`。备份为 `Omnora-before-relocation-20261207-222339.exe`，校验和退出码见同目录的 `deployment.txt`。此前约定的现场安装升级、实机休眠和完整跨引擎工作流验收按原安排暂缓。
+
+## 3.0.2 · 资料库引用检查与修复
+
+2026-12-07 在 Windows x64 使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。使用本机引擎、中文 OCR 语言包和模型，离线运行 `scripts/build-windows.ps1 -TestOnly`。**209 项通过，零失败、零跳过**。
+
+执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3`，用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.2-library-references-local` 暂存。在 Qt 桌面自检中打开「检查引用」，用中文路径区分缺失的文件和目录、被改写的任务产物。验证拒绝不匹配的产物替换、确认后同步两个库的共享项目输入并保留标签与保存查询、整批拒绝已恢复的引用、移出异常引用后磁盘上的文件仍可用。访问拒绝分支未用独立 ACL 样本复测。日志存于 `.dev/verify-302-library-references/`。
+
+暂存版在隔离用户数据目录中启动，`--verify-runtime`、`--verify-ui`、`--verify-install`、`--verify-queue`、`--verify-tray`、`--verify-image-privacy` 和 `--verify-native-plugins` 均返回 0。
+
+执行 `pwsh -NoProfile -File .dev/verify-302-library-references/deploy-local.ps1`，备份并覆盖 `dist/Omnora.exe`。覆盖版的 SHA-256 与暂存版一致。通过根目录启动器执行 `--verify-install`、`--verify-runtime` 和 `--verify-ui`，均返回 0，CLI 返回 `3.0.2`。旧二进制保存在 `Omnora-before-references-20261207-215352.exe`，详见同目录的 `deployment.txt`。干净 Windows 安装升级、实机休眠和完整「学习资料归档」按原安排暂缓。
+
+## 3.0.2 · 任务结果归档与批量标签
+
+2026-12-07 在 Windows x64 使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。执行 `scripts/build-windows.ps1 -TestOnly`。首轮禁用包索引时无法创建隔离构建环境。使用本机已安装的构建依赖、FFmpeg、LibreOffice、Tesseract 中文语言包和 FSRCNN 模型重跑，确认 worker 版本为 3.0.2，**209 项通过、零失败、零跳过**。
+
+执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3` 和 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.2-library-flow-local`，在独立目录暂存。首轮桌面运行自检在从任务结果打开资料库时失败。将资料库窗口移到主窗口层后重新编译。复跑扫描专项使用带中文名称的两页 PDF，验证快选避开索引和扫描报告、错选外部文件被拒绝、文件移走时整批不写入、恢复后重试和重复引用、批量标签原子增删。校验来自项目和独立任务的扫描副本仍能找到原 PDF 的第 2 页。
+
+暂存版使用本地引擎和独立用户数据目录启动，`--verify-install`、`--verify-runtime`、`--verify-queue`、`--verify-tray`、`--verify-image-privacy`、`--verify-ui` 和 `--verify-native-plugins` 均返回 0。详细输出见 `.dev/verify-302-library-flow/staged-verify-*.log`，首轮桌面结果见 `first-staged-runtime.log`。
+
+执行 `pwsh -NoProfile -File .dev/verify-302-library-flow/deploy-local.ps1` 备份并覆盖本地启动器、五个 `dist` 可执行文件和 worker 版本文件。七个文件的 SHA-256 与构建产物一致。覆盖后通过根目录启动器复跑七项自检，全部返回 0，CLI 返回 `3.0.2`。摘要及退出码见 `.dev/verify-302-library-flow/deployment.txt`，旧文件备份在同目录下的 `deploy-backup-20261207-173453`。本次验收为开发机本地运行。干净 Windows 安装升级、实机休眠和完整「学习资料归档」均留待现场验收。
+
+## 中文产品官网
+
+2026-12-06 用 Chrome 在 `/Omnora/` 子路径渲染 1440 × 960 和 390 × 844 两种视口。首轮检查后拉近主下载按钮与说明，抬高桌面截图并重新裁剪手机图。末轮确认首屏显示下载入口、链接触摸高度至少 44 像素、图片解码正常且页面没有横向滚动。用已核对的 GitHub 最新正式 Release 数据验证实际安装资产直链，并覆盖限流、多个匹配、异常主机、预览版和禁用 JavaScript 时的回退。工作台文档、工作流说明和 MIT 许可链接均在 GitHub 核对。
+
+Chrome 再用 GitHub 的真实公开响应复核两个宽度的下载目标，均指向当时最新正式版的完整安装包。公开提交 `5e699ab` 仅包含官网静态源和专用 Pages 工作流。首次工作流在 `configure-pages` 返回 404。启用 GitHub Actions 发布源后重跑，第 2 次部署通过。公开首页、CSS、下载脚本与六张图片均返回 HTTP 200。使用 `OMNORA_LIVE_URL=https://astra-xr.github.io/Omnora/` 和 `OMNORA_REAL_API=1` 执行本地 Chrome 验收脚本，桌面 1440 × 960 和手机 390 × 844 均读取公开站点并识别到 v3.0.1 完整安装包。公开预览保存在 `.dev/omnora-site-preview/live-desktop-full.png` 和 `.dev/omnora-site-preview/live-mobile-full.png`。[部署记录](https://github.com/astra-xr/Omnora/actions/runs/47660374856/attempts/2)
 
 ## 3.0.1 · GitHub Windows 发布验收
 
@@ -480,7 +849,7 @@ AVIF 样本包含 EXIF、GPS、MakerNote、XMP、方向、ICC、Alpha 和非零�
 
 2026-12-05 在 Windows x64 使用本机处理引擎和模型离线执行 `scripts/build-windows.ps1 -TestOnly`，得到 `207 passed in 99.05s`，零失败、零跳过。执行 `python -X utf8 -m pytest -q -ra tests/test_native_extension.py`，44 项通过。签发专项覆盖加密 PEM、错误密码、维护者指纹不匹配、包摘要或发行方不一致、已有输出保护和逐字节复现。
 
-执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora OmnoraCli --parallel 3`，用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-catalog-author-local` 暂存。原生 CLI 通过 stdin 读取测试私钥密码，使用真实签名包生成目录、签名和维护者公钥。第二次签发结果逐字节相同。确认已有目录仍保留且签发结果仅含三个公开文件。
+执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora OmnoraCli --parallel 3`，用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-catalog-author-local` 暂存。原生 CLI 通过 stdin 读取测试私钥密码，使用真实签名包生成目录、签名和维护者公钥。第二次签发结果逐字节相同。确认已有目录仍保留且签发结果仅含三个公开文件。
 
 用独立接收方路径与 Windows 用户数据目录复验复制后的目录和签名，分别核对维护者、发行方，再手动安装、启用并隔离运行，核对实际产物。暂存 Qt 版 `--verify-native-plugins` 使用本轮签发的公开文件复跑离线浏览与手动安装，返回 0。日志位于 `.dev/verify-301-catalog-author/`。正式维护者、公钥交接和公开发布渠道待确认。
 
@@ -490,7 +859,7 @@ AVIF 样本包含 EXIF、GPS、MakerNote、XMP、方向、ICC、Alpha 和非零�
 
 2026-12-05 在 Windows x64 用本机引擎及模型离线执行 `scripts/build-windows.ps1 -TestOnly`，得到 `201 passed in 125.38s`，零失败、零跳过。新增 10 项社区目录用例，覆盖维护者与发行方分别确认、已签名目录替换、包改写、坏签名、重复版本、同编号不同发行方、无效来源和大小限制。
 
-使用 MSVC 19.44、Qt 6.8.3 构建 `Omnora` 目标，81 个步骤完成。执行 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-native-catalog-local` 暂存。用独立测试维护者签名目录，并引用已编译的真实签名插件。暂存桌面 `--verify-native-plugins` 验证错误维护者指纹无法浏览、目录阅读不会增加安装记录、正确发行方指纹才可手动安装且默认禁用。
+使用 MSVC 19.44、Qt 6.8.3 构建 `Omnora` 目标，81 个步骤完成。执行 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-native-catalog-local` 暂存。用独立测试维护者签名目录，并引用已编译的真实签名插件。暂存桌面 `--verify-native-plugins` 验证错误维护者指纹无法浏览、目录阅读不会增加安装记录、正确发行方指纹才可手动安装且默认禁用。
 
 暂存版 CLI 依次执行 `native-plugin catalog-list`、`catalog-check`、`catalog-install`，再手动启用并隔离运行样本，核对真实输出及临时目录清理。目录读取阶段确认独立测试用户目录尚未建立注册库。未接入公开目录或分发渠道。验收和原始日志在 `.dev/verify-301-native-catalog/`。
 
@@ -500,7 +869,7 @@ AVIF 样本包含 EXIF、GPS、MakerNote、XMP、方向、ICC、Alpha 和非零�
 
 2026-12-05 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3 和 Python 3.11。以本机处理引擎和模型离线执行 `scripts/build-windows.ps1 -TestOnly`，最终得到 `191 passed in 50.53s`，零失败、零跳过。执行 `python -X utf8 -m pytest -q -ra tests/test_native_extension.py`，28 项通过。验证旧注册库兼容、撤销与提交的事务互斥、快照保留、旧授权阻止运行及重新授权后仍默认禁用。
 
-执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora --parallel 3`，完成 79 步。使用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-native-revocation-local` 暂存。暂存版 `--verify-native-plugins` 返回 0。实际启动一个隔离任务并排队另一个，确认撤销后两项报告权限拒绝、没有提交产物且隔离目录已回收。复验重新授权需要核对指纹与手动启用，旧任务重试依旧被拒绝。
+执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora --parallel 3`，完成 79 步。使用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-native-revocation-local` 暂存。暂存版 `--verify-native-plugins` 返回 0。实际启动一个隔离任务并排队另一个，确认撤销后两项报告权限拒绝、没有提交产物且隔离目录已回收。复验重新授权需要核对指纹与手动启用，旧任务重试依旧被拒绝。
 
 暂存及覆盖后 CLI 使用独立 Windows 用户数据目录，运行原有签名样本，并由第二个进程撤销授权。均验证运行进程停止、临时工作区清理、已提交产物保留、撤销期间拒绝更新和回退、重新授权后新任务可运行。覆盖版同时复跑原签名更新验收，更新中已开始的旧任务仍按原快照完成。独立执行 `dist/OmnoraExtensionIsolation.exe --verify`，10 项 LPAC 探针通过。日志位于 `.dev/verify-301-native-revocation/`。
 
@@ -514,7 +883,7 @@ AVIF 样本包含 EXIF、GPS、MakerNote、XMP、方向、ICC、Alpha 和非零�
 
 ### Windows 构建与隔离运行
 
-使用 MSVC 19.44、Qt 6.8.3 和 Windows SDK 10.0.26100.0，完成 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora --parallel 3`，用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-native-updates-local` 暂存。以实际编译的大小写转换程序制作七个签名样本，测试签名私钥只在签名进程内存中生成和使用。
+使用 MSVC 19.44、Qt 6.8.3 和 Windows SDK 10.0.26100.0，完成 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora --parallel 3`，用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-native-updates-local` 暂存。以实际编译的大小写转换程序制作七个签名样本，测试签名私钥只在签名进程内存中生成和使用。
 
 暂存版的 CLI 通过 `native-plugin preview-update`、`update` 和 `rollback` 验证实际隔离执行。观察到旧版隔离工作区且旧进程仍在运行时提交更新，旧进程仍产出大写，新版产出小写，回退后重新产出大写。拒绝其它发行方、其它插件编号、审核后改写的候选与被篡改的回退快照。回退后拒绝同版或更低版本，接受更高版本。核对卸载后的快照清理及已提交产物与原件保留。见 `.dev/verify-301-native-updates/staged-cli.log`。
 
@@ -532,7 +901,7 @@ AVIF 样本包含 EXIF、GPS、MakerNote、XMP、方向、ICC、Alpha 和非零�
 
 ### 构建与界面实测
 
-使用 MSVC 19.44、Qt 6.8.3 和 Windows SDK 10.0.26100.0，执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora --parallel 3`，最后一轮完成 11 步。执行 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-ui-local`。首轮专项用 Qt 复读 WebP 时发现本机 Qt 暂存目录未带 WebP 读取插件。桌面专项改用 JPEG 并独立读回复验，WebP 仍由后端实际转换和解码回归覆盖。修复了首次自动化拖动测试揭示的收藏拖动问题，并修正一次字体属性重复设置导致的 QML 编译失败。
+使用 MSVC 19.44、Qt 6.8.3 和 Windows SDK 10.0.26100.0，执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora --parallel 3`，最后一轮完成 11 步。执行 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-ui-local`。首轮专项用 Qt 复读 WebP 时发现本机 Qt 暂存目录未带 WebP 读取插件。桌面专项改用 JPEG 并独立读回复验，WebP 仍由后端实际转换和解码回归覆盖。修复了首次自动化拖动测试揭示的收藏拖动问题，并修正一次字体属性重复设置导致的 QML 编译失败。
 
 `Omnora.exe --verify-ui` 在实际 Qt 窗口中发出本地文件拖放和鼠标事件。确认 123 个注册条目可从各自类别访问，中文需求、英文关键词、拼写误差和方向键选择生效。拖入两张 PNG，预览输入后转换，读回两张 JPEG，核对尺寸，并从历史结果取一张作为下次输入。还检查了收藏拖动保存、工作流模板画布、自动触发规则、设置生效以及 688 × 525 窗口中的执行区。
 
@@ -558,7 +927,7 @@ AVIF 样本包含 EXIF、GPS、MakerNote、XMP、方向、ICC、Alpha 和非零�
 
 ### Windows 实际运行
 
-使用 MSVC 19.44、Qt 6.8.3 和 Windows SDK 10.0.26100.0 执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora --parallel 3`。用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-image-privacy-local` 暂存。首次覆盖把新工具放在隐私分类首位，导致既有工作台默认项的回归检查失败，脚本回滚。保留原分类默认项并接通新工具的专用工作台后，重新构建完成 13 个步骤。暂存版 `--verify-image-privacy` 和 `--verify-runtime` 均返回 0。专项从隐私分类打开工作台，检测实际 PNG 的作者信息，提交含一张损坏图片的批次，打开已持久化的报告，核对副本像素，最后复验确认覆盖和备份恢复。
+使用 MSVC 19.44、Qt 6.8.3 和 Windows SDK 10.0.26100.0 执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora --parallel 3`。用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-image-privacy-local` 暂存。首次覆盖把新工具放在隐私分类首位，导致既有工作台默认项的回归检查失败，脚本回滚。保留原分类默认项并接通新工具的专用工作台后，重新构建完成 13 个步骤。暂存版 `--verify-image-privacy` 和 `--verify-runtime` 均返回 0。专项从隐私分类打开工作台，检测实际 PNG 的作者信息，提交含一张损坏图片的批次，打开已持久化的报告，核对副本像素，最后复验确认覆盖和备份恢复。
 
 备份并覆盖了本地桌面程序及六个 worker 文件，七个部署文件的 SHA-256 与暂存版一致。原文件备份在 `.dev/verify-301-image-privacy/deploy-backup-20261204-184544/`。根目录启动器的 `--verify-install`、`--verify-image-privacy`、`--verify-runtime`、`--verify-queue`、`--verify-tray` 全部返回 0，原生 CLI 返回 `3.0.1`。校验和及退出码见 `.dev/verify-301-image-privacy/deployment.txt`。只指定独立临时目录、不覆盖 Python 和引擎路径，再从根目录启动器执行 `--verify-image-privacy`，同样返回 0。
 
@@ -570,7 +939,7 @@ AVIF 已实测检查，当前仅提供元数据检查。Windows 开发机缺少 
 
 2026-12-04 在 Windows x64 用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11 验收。离线运行 `scripts/build-windows.ps1 -TestOnly`，得到 `158 passed in 86.25s`，0 失败、0 跳过。新增回归用例确认同公钥签署的替换包无法沿用旧审核摘要。原始输出见 `.dev/verify-301-native-desktop/windows-testonly.log`。
 
-执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora OmnoraExtensionIsolation --parallel 3`，再用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-native-desktop-local` 暂存。首次暂存版通过四项桌面自检，最终暂存版补跑 `--verify-native-plugins`，退出码为 0。真实签名的三个夹具分别转换文件、长时间运行和主动失败。桌面验收打开签名插件页、拒绝错误指纹、安装后默认禁用、启用生成产物、读取持久化执行记录、禁用和卸载。慢任务在隔离工作区已存在时取消，保留「已取消」状态并回收工作区。失败任务记录错误且没有新提交目录，已有产物和原件保留。
+执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target Omnora OmnoraExtensionIsolation --parallel 3`，再用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-native-desktop-local` 暂存。首次暂存版通过四项桌面自检，最终暂存版补跑 `--verify-native-plugins`，退出码为 0。真实签名的三个夹具分别转换文件、长时间运行和主动失败。桌面验收打开签名插件页、拒绝错误指纹、安装后默认禁用、启用生成产物、读取持久化执行记录、禁用和卸载。慢任务在隔离工作区已存在时取消，保留「已取消」状态并回收工作区。失败任务记录错误且没有新提交目录，已有产物和原件保留。
 
 暂存版 `OmnoraExtensionIsolation.exe --verify` 的 10 项隔离专项全部通过。最终暂存版同时复跑 `omnora-cli.exe native-plugin` 的完整安装和隔离执行流程。桌面、隔离及命令行输出均在 `.dev/verify-301-native-desktop/`。
 
@@ -580,7 +949,7 @@ AVIF 已实测检查，当前仅提供元数据检查。Windows 开发机缺少 
 
 2026-12-04 在 Windows x64 用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11 验收。离线执行 `scripts/build-windows.ps1 -TestOnly`，基线 153 项通过，改动后 `157 passed in 86.42s`，0 失败、0 跳过。`python -X utf8 -m pytest -q -ra tests/test_native_extension.py` 的 18 项专项全部通过。
 
-执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target OmnoraExtensionIsolation --parallel 3`，以 x64 MSVC 单独编译 `examples/extensions/native-uppercase.cpp`。`cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-native-lifecycle-local` 暂存。直接查询 LPAC 令牌类别的尝试在本机未通过。改用挂起进程的令牌分别核对单独授权和所有应用包授权的读取结果，暂存版 `OmnoraExtensionIsolation.exe --verify` 的 10 项全部通过。首次失败和最终结果见 `final-staged-protocol.log` 与 `acl-staged-protocol.log`。[Windows 访问检查文档](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-accesscheck)
+执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target OmnoraExtensionIsolation --parallel 3`，以 x64 MSVC 单独编译 `examples/extensions/native-uppercase.cpp`。`cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-native-lifecycle-local` 暂存。直接查询 LPAC 令牌类别的尝试在本机未通过。改用挂起进程的令牌分别核对单独授权和所有应用包授权的读取结果，暂存版 `OmnoraExtensionIsolation.exe --verify` 的 10 项全部通过。首次失败和最终结果见 `final-staged-protocol.log` 与 `acl-staged-protocol.log`。[Windows 访问检查文档](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-accesscheck)
 
 使用独立编译和签名的 ASCII 大写转换插件，以暂存版 `omnora-cli.exe native-plugin` 在独立用户目录验收。17 项顺序命令用例和两次并发提交均符合预期。验证指纹确认、默认禁用、启用、真实产物字节、1 MiB 边界、原件保留、同名产物保护、包快照篡改拒绝、禁用和卸载。安装后移走初始包和公钥文件仍能使用已保存快照。临时工作区清理完毕。原始日志在 `.dev/verify-301-native-lifecycle/`。
 
@@ -590,13 +959,13 @@ AVIF 已实测检查，当前仅提供元数据检查。Windows 开发机缺少 
 
 2026-12-04 在 Windows x64 用本机 Python 3.11、离线引擎和模型运行 `scripts/build-windows.ps1 -TestOnly`。改动前 139 项通过。改动后得到 `153 passed in 79.91s`，0 失败、0 跳过。另用 `python -X utf8 -m pytest -q -ra tests/test_native_extension.py` 执行 14 个专项用例，全部通过，覆盖签名与公钥、改写、协议、ZIP 结构、大小限制和程序架构。日志在 `.dev/verify-301-native-signing/`。
 
-使用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-native-signing-local` 暂存。实际运行 `omnora-cli.exe verify-native-plugin <包> --trusted-key <公钥>`，使用已编译的 Windows x64 随包探针作为可执行文件。匹配公钥的包返回 0，生成三个核对用摘要。不匹配的公钥、缺签、改写清单、改写程序及签名有效但协议不兼容的五个包均返回 1。试验公钥和包带中文文件名，私钥仅在生成夹具的进程内存中存在。输出见 `staged-cli.log`。
+使用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-native-signing-local` 暂存。实际运行 `omnora-cli.exe verify-native-plugin <包> --trusted-key <公钥>`，使用已编译的 Windows x64 随包探针作为可执行文件。匹配公钥的包返回 0，生成三个核对用摘要。不匹配的公钥、缺签、改写清单、改写程序及签名有效但协议不兼容的五个包均返回 1。试验公钥和包带中文文件名，私钥仅在生成夹具的进程内存中存在。输出见 `staged-cli.log`。
 
 本地 `dist/worker/formabox` 的两项文件与暂存版 SHA-256 一致。原 `__main__.py` 备份在 `.dev/verify-301-native-signing/deploy-backup-20261204-120403/`。从本地 CLI 复跑 6 个签名包用例，全部符合预期。复跑 Windows LPAC 10 项专项以及根目录启动器的 `--verify-install`、`--verify-runtime`、`--verify-queue` 和 `--verify-tray`，全部返回 0。CLI 版本为 `3.0.1`，摘要和退出码见 `deployment.txt`。原生插件安装与运行待开发，三项现场及工作流验收按原安排暂缓。
 
 ## 3.0.1 · Windows 原生插件请求与产物协议
 
-2026-12-04 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。以本机引擎和模型离线执行 `scripts/build-windows.ps1 -TestOnly`，得到 `139 passed in 102.29s`，0 失败、0 跳过。运行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target OmnoraExtensionIsolation --parallel 3`，完成宿主和探针的 4 个编译及链接步骤。使用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-extension-protocol-local` 暂存。
+2026-12-04 在 Windows x64 上使用 MSVC 19.44、Qt 6.8.3、Windows SDK 10.0.26100.0 和 Python 3.11。以本机引擎和模型离线执行 `scripts/build-windows.ps1 -TestOnly`，得到 `139 passed in 102.29s`，0 失败、0 跳过。运行 `cmake --build build/windows-3.0.1-scan-retry --config Release --target OmnoraExtensionIsolation --parallel 3`，完成宿主和探针的 4 个编译及链接步骤。使用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-extension-protocol-local` 暂存。
 
 暂存版执行 `OmnoraExtensionIsolation.exe --verify`，10 个用例全部通过，退出码为 0。正向用例重验请求只读、管道只写、文件访问拒绝、回环拒绝和子进程拒绝，并读取已提交的实际产物。负向用例覆盖不兼容版本、声明配额超限、实际写入超限、截断、多余字节、内容不符、完整响应后子进程退出 19、收到部分响应后超时，以及目标已存在时保留旧文件并移除暂存文件。每个用例核对临时目录清理。原始日志在 `.dev/verify-301-extension-protocol/`。
 
@@ -608,7 +977,7 @@ AVIF 已实测检查，当前仅提供元数据检查。Windows 开发机缺少 
 
 以 `python -X utf8 -m pytest -q -ra tests/test_scan_library.py` 运行专项，6 项通过。用实际 PDF 验证原件不变、已移动、改写后大小和修改时间仍相同、报告相同大小替换及旧报告兼容。确认原件不可核对时副本及索引仍可搜索，报告摘要不符时没有提交新结果。中文扫描样本调用本机 Tesseract，命中第 2 页。
 
-使用 Ninja 配置 `build/windows-3.0.1-scan-retry`，执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3`，首次完整构建完成 117 步。初次编译器探测遇到 MSVC C1902，改用 Release 探测并在本机重跑。Qt 暂存用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix build/Omnora-3.0.1-scan-retry-local`，使用绝对路径生成 `qt.conf`。首轮桌面运行自检返回 3，重新编译包含资料库成员范围修正的自检后，扫描专项成功从任务结果拒绝替换报告，并在恢复原报告后从两份副本定位各自原件的第 2 页。首轮及复跑输出见 `first-runtime.log` 和 `staged-verify-runtime.log`。
+使用 Ninja 配置 `build/windows-3.0.1-scan-retry`，执行 `cmake --build build/windows-3.0.1-scan-retry --config Release --parallel 3`，首次完整构建完成 117 步。初次编译器探测遇到 MSVC C1902，改用 Release 探测并在本机重跑。Qt 暂存用 `cmake --install build/windows-3.0.1-scan-retry --config Release --prefix D:/tool/FormaBox/build/Omnora-3.0.1-scan-retry-local`，使用绝对路径生成 `qt.conf`。首轮桌面运行自检返回 3，重新编译包含资料库成员范围修正的自检后，扫描专项成功从任务结果拒绝替换报告，并在恢复原报告后从两份副本定位各自原件的第 2 页。首轮及复跑输出见 `first-runtime.log` 和 `staged-verify-runtime.log`。
 
 暂存版和覆盖后的根目录启动器分别执行 `--verify-install`、`--verify-runtime`、`--verify-queue` 和 `--verify-tray`，退出码均为 0。暂存运行自检同时复跑了真实 OCR 和语音转写的原件定位。备份并覆盖 `dist/Omnora.exe` 和 `dist/worker/formabox/scan_library.py`，两份文件的 SHA-256 与暂存版相同。备份位于 `.dev/verify-301-scan-retry/deploy-backup-20261204-011239/`，摘要和退出码见 `deployment.txt`。本地 CLI 返回 `3.0.1`。干净 Windows 普通用户安装升级、实机休眠和完整「学习资料归档」依原安排暂缓。
 
@@ -779,8 +1148,8 @@ AVIF 已实测检查，当前仅提供元数据检查。Windows 开发机缺少 
 ```powershell
 ./scripts/package-windows.ps1 -LocalNative -BuildDirectory build/windows-2.2.2 `
     -Python (Resolve-Path '.venv/Scripts/python.exe').Path `
-    -QtPrefix '<QtPrefix>' `
-    -CompilerRuntime '<CompilerRuntime>' `
+    -QtPrefix 'D:/Assembler/Qt/6.8.3/msvc2022_64' `
+    -CompilerRuntime 'D:/Assembler/VS/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT' `
     -EngineBundleDirectory dist/engines -OutputDirectory build/installers-2.2.2
 ```
 
@@ -1174,13 +1543,13 @@ Windows x64 的 `python -m pytest -q -ra tests` 通过 59 项。新增用例使�
 
 在 Windows x64、Qt 6.8.3 和 MSVC 2022 上编译。使用 Windows 平台插件和 Qt 软件渲染测试实际绘制。鼠标在同一按钮内从左侧移至右侧时，两处采样亮度按光斑所在位置切换。移出后光斑渐隐，点击“重载引擎”仍按原逻辑工作。项目根目录的启动器及主程序使用多分辨率 ICO，Windows 安装包同时为安装与卸载程序提供应用图标。
 
-本机编译使用 `./.dev/build-msvc-release.cmd`，根目录 `FormaBox.exe --verify-runtime` 返回 0，已部署的工作进程报告版本 0.1.5。原版本文件保存在 `.dev\pointer-v015-cb890838`。
+本机编译使用 `./.dev/build-msvc-release.cmd`，根目录 `FormaBox.exe --verify-runtime` 返回 0，已部署的工作进程报告版本 0.1.5。原版本文件保存在 `D:\tool\FormaBox\.dev\pointer-v015-cb890838`。
 
 ## 本机按钮光感与 EXE 图标（2026-11-25）
 
 普通按钮、侧栏和工具卡使用三段渐变及更亮的顶部反光。悬停、选中和键盘聚焦有外圈光晕。增大深色模式输入提示和选中文字的对比度。蓝紫色「万」字图标同时用于界面、窗口及两份 Windows EXE。
 
-用 `./.dev/build-msvc-release.cmd` 在 Windows 编译并部署。用 Windows 平台插件抓取浅色和深色界面，确认按钮和文字可辨。校验启动器及主程序的 PE 图标资源和源 ICO 一致，含 16 到 256 像素的 10 档尺寸。项目根目录 `FormaBox.exe --verify-runtime` 启动回归返回 0。替换前的二进制位于 `.dev\glass-icon-668d9174\before`。
+用 `./.dev/build-msvc-release.cmd` 在 Windows 编译并部署。用 Windows 平台插件抓取浅色和深色界面，确认按钮和文字可辨。校验启动器及主程序的 PE 图标资源和源 ICO 一致，含 16 到 256 像素的 10 档尺寸。项目根目录 `FormaBox.exe --verify-runtime` 启动回归返回 0。替换前的二进制位于 `D:\tool\FormaBox\.dev\glass-icon-668d9174\before`。
 
 ## 0.1.4 本机 Windows 更新（2026-11-25）
 
@@ -1188,7 +1557,7 @@ Windows x64 的 `python -m pytest -q -ra tests` 通过 59 项。新增用例使�
 
 ```powershell
 .\.dev\build-msvc-release.cmd
-cmake --install build/windows-msvc-release --config Release --prefix '.dev\local-v014-3a543314\dist'
+cmake --install build/windows-msvc-release --config Release --prefix 'D:\tool\FormaBox\.dev\local-v014-3a543314\dist'
 .\FormaBox.exe --verify-runtime
 ```
 
@@ -1202,7 +1571,7 @@ cmake --install build/windows-msvc-release --config Release --prefix '.dev\local
 
 ## 0.1.3 Windows Office 转 PDF 回归验收（2026-11-25）
 
-测试复用 worker 的 LibreOffice 查找逻辑，覆盖默认位置、PATH 和 `FORMABOX_SOFFICE` 指定程序。在用户的 Windows x64 环境使用 `LibreOffice/program/soffice.com`（26.8.3.1），实测 DOCX 和 RTF 转 PDF。DOCX 通过桌面使用的 JSONL worker 入口转换，验证了中文和空格路径、PDF 页数与可提取正文、原文件保留。随 0.1.3 桌面程序部署的 Python worker 也独立完成 DOCX 转 PDF，`build/windows-release-check/FormaBox.exe --verify-runtime` 启动检查返回 0。
+测试复用 worker 的 LibreOffice 查找逻辑，覆盖默认位置、PATH 和 `FORMABOX_SOFFICE` 指定程序。在用户的 Windows x64 环境使用 `D:\Assembler\LibreOffice\program\soffice.com`（26.8.3.1），实测 DOCX 和 RTF 转 PDF。DOCX 通过桌面使用的 JSONL worker 入口转换，验证了中文和空格路径、PDF 页数与可提取正文、原文件保留。随 0.1.3 桌面程序部署的 Python worker 也独立完成 DOCX 转 PDF，`build/windows-release-check/FormaBox.exe --verify-runtime` 启动检查返回 0。
 
 ```powershell
 $env:FORMABOX_SOFFICE = [Environment]::GetEnvironmentVariable('FORMABOX_SOFFICE', 'User')
@@ -1235,8 +1604,8 @@ pytest **36 通过、0 跳过**。逐项工具试跑 **56 通过、0 跳过、0 
 ```powershell
 cmake -S . -B build/windows-msvc-release -G Ninja `
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release `
-  '-DCMAKE_PREFIX_PATH=<QtPrefix>' `
-  '-DCMAKE_MAKE_PROGRAM:FILEPATH=<NinjaPath>'
+  '-DCMAKE_PREFIX_PATH=D:/Assembler/Qt/6.8.3/msvc2022_64' `
+  '-DCMAKE_MAKE_PROGRAM:FILEPATH=D:/C++/CLion 2023.3.6/bin/ninja/win/x64/ninja.exe'
 cmake --build build/windows-msvc-release --parallel 2
 cmake --install build/windows-msvc-release --config Release --prefix dist
 .\dist\FormaBox.exe
@@ -1255,7 +1624,7 @@ Windows Qt 自动化检查使用实际的 `Main.qml`、控制器及已部署 Pyt
 ```powershell
 $env:PYTHONUTF8 = '1'
 $ffmpeg = (Resolve-Path '.dev/ffmpeg-9.1-essentials_build/bin').Path
-$env:PATH = "$ffmpeg;<TesseractBin>;" + $env:PATH
+$env:PATH = "$ffmpeg;D:\tool\ocr;" + $env:PATH
 $env:TESSDATA_PREFIX = (Resolve-Path '.dev/tessdata').Path
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
 tesseract --list-langs
@@ -1274,7 +1643,7 @@ Windows 虚拟环境可从项目内的 `.dev/test-dependency-source` 加载 pyte
 ```powershell
 $env:PYTHONPATH = (Resolve-Path worker).Path
 $ffmpeg = (Resolve-Path '.dev/ffmpeg-9.1-essentials_build/bin').Path
-$env:PATH = "$ffmpeg;<TesseractBin>;" + $env:PATH
+$env:PATH = "$ffmpeg;D:\tool\ocr;" + $env:PATH
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
 .\.venv\Scripts\python.exe -m pytest -q -ra tests
 ```
@@ -1290,7 +1659,7 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
 ```powershell
 $env:PYTHONPATH = (Resolve-Path worker).Path
 $ffmpeg = (Resolve-Path '.dev/ffmpeg-9.1-essentials_build/bin').Path
-$env:PATH = "$ffmpeg;<TesseractBin>;" + $env:PATH
+$env:PATH = "$ffmpeg;D:\tool\ocr;" + $env:PATH
 .\.venv\Scripts\python.exe -m formabox doctor
 .\.venv\Scripts\python.exe tests\smoke_tools.py --scratch .dev --report .dev\smoke-tools-0.1.2.json
 ```
@@ -1308,12 +1677,12 @@ tesseract --list-langs
 
 ## 0.1.1 Windows 开发验收（2026-11-25）
 
-在 `.` 运行真实文件用例。环境使用 Python 3.11.3、Pillow 12.3.0、pypdf 5.9.0、cryptography 43.0.1、FFmpeg 9.1 essentials、Tesseract 5.4.0 和 CMake 3.23.1。此次使用现有环境中的 cryptography 43.0.1 实测，项目声明的 `>=44` 安装组合仍待验证。
+在 `D:\tool\FormaBox` 运行真实文件用例。环境使用 Python 3.11.3、Pillow 12.3.0、pypdf 5.9.0、cryptography 43.0.1、FFmpeg 9.1 essentials、Tesseract 5.4.0 和 CMake 3.23.1。此次使用现有环境中的 cryptography 43.0.1 实测，项目声明的 `>=44` 安装组合仍待验证。
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path worker).Path
 $ffmpeg = (Resolve-Path '.dev/ffmpeg-9.1-essentials_build/bin').Path
-$env:PATH = "$ffmpeg;<TesseractBin>;" + $env:PATH
+$env:PATH = "$ffmpeg;D:\tool\ocr;" + $env:PATH
 .\.venv\Scripts\python.exe -m formabox doctor
 .\.venv\Scripts\python.exe tests\smoke_tools.py --scratch .dev --report .dev\smoke-tools.json
 ```

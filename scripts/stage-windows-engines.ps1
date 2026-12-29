@@ -49,6 +49,9 @@ $upstream = 'https://github.com/Reubencfernandes/Open-Video-Craft/releases/downl
 $container = Join-Path $work 'ffmpeg-container.exe'
 Save-Verified "$upstream/Open-Video-Craft-Portable-1.0.3-win-x64.exe" $container '135d9b986c5dbdae20d042d4012de3b7595e0961504d11e4fc2a0d8aa13559ad'
 $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+if (!(Test-Path -LiteralPath $sevenZip -PathType Leaf)) {
+    $sevenZip = (Get-Command 7z.exe -CommandType Application -ErrorAction Stop).Source
+}
 $outer = Join-Path $work 'ffmpeg-container'
 Invoke-Checked $sevenZip @('x', $container, "-o$outer", '-y', '-ir!app-64.7z')
 $embedded = @(Get-ChildItem -LiteralPath $outer -Filter 'app-64.7z' -File -Recurse)

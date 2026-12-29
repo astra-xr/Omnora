@@ -6,7 +6,12 @@ OmnoraNetworkMedia embeds the Go runtime and standard library.
 The Go authors' BSD license is included in network-media/GO-LICENSE.txt.
 golang.org/x/image v0.49.0 is included for WebP thumbnails. See
 network-media/x-image for LICENSE and PATENTS.
-The Shiguang 1.1.0 core is distributed with Omnora under the MIT license.
+Shiguang 2.0.8, Feidu 0.9.0, Lueying 0.9.0 and Zhaixing 0.9.0 are included
+under the Omnora MIT license. See modules/ for module notices.
+Shiguang 2.0.8 includes the existing Omnora Douyin adapter derived from
+the MIT-licensed Shiguang 1.1.0 core. See network-media/Shiguang.txt for
+the module's dependency notices. github.com/Eyevinn/mp4ff v0.50.0 is
+distributed under the MIT license in network-media/mp4ff/LICENSE.
 
 Qt 6.8.3 — LGPL-3.0. FormaBox dynamically loads the Qt libraries supplied in
 the application directory. These files can be replaced with ABI-compatible

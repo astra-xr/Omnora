@@ -57,6 +57,7 @@ class Controller final : public QObject {
  Q_PROPERTY(bool keepInTray READ keepInTray WRITE setKeepInTray NOTIFY keepInTrayChanged)
 public:
  QObject *networkMedia() { return &mediaService; }
+ Q_INVOKABLE void checkHandoff(int request, QString manifest, QString folder);
  Q_INVOKABLE QVariantMap submitNetworkMedia(const QVariantList &entries, bool compat, QString output);
  explicit Controller(const QString &taskDirectory, QObject *parent=nullptr);
  ~Controller() override;
@@ -302,6 +303,7 @@ public:
  Q_INVOKABLE void openFolder(QString path);
  Q_INVOKABLE void clearHistory();
 signals:
+ void handoffChecked(int request, QVariantMap result);
  void libraryReferencesChecked(const QString &id, const QVariantMap &result);
  void libraryImportPreviewed(const QString &id, const QVariantMap &result);
  void libraryRelocationPreviewed(const QString &id, const QVariantMap &result);
@@ -343,6 +345,7 @@ private:
   bool heavy = false;
   bool cancelTimedOut = false;
  };
+ QProcess *handoffProcess = nullptr;
  NetworkMedia mediaService;
  QQueue<QJsonObject> mediaAdmissions;
  void admitNetworkMedia();

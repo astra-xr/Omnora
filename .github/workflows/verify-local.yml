@@ -1,0 +1,99 @@
+name: Verify locally built installer
+on:
+  workflow_dispatch:
+    inputs:
+      draft_id:
+        description: Numeric ID of the existing draft on main
+        required: true
+        type: string
+      installer_sha:
+        description: SHA-256 of the tested local installer
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formabox-release-windows
+  cancel-in-progress: false
+
+env:
+  DRAFT_ID: ${{ inputs.draft_id }}
+  EXPECTED_SHA: ${{ inputs.installer_sha }}
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    outputs:
+      versions: ${{ steps.matrix.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check the draft and the original NSIS package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/check_local_draft.py installer
+      - id: matrix
+        name: Reuse the standard upgrade list
+        shell: bash
+        run: |
+          python -m pip install PyYAML
+          python -c 'import json; from scripts import local_release as r; print("versions="+json.dumps(r.cases(r.release.read_version())[:-1]))' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-local-installer
+          path: build/installers
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  upgrade:
+    needs: candidate
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        previous: ${{ fromJSON(needs.candidate.outputs.versions) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-local-installer
+          path: build/installers
+      - name: Verify upgrade and rollback
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_VERSION: ${{ matrix.previous }}
+        run: |
+          $setup = (Get-ChildItem build/installers -Filter '*-Full-Setup.exe' -File).FullName
+          if ((Get-FileHash -LiteralPath $setup).Hash -ne $env:EXPECTED_SHA) { throw 'Installer changed' }
+          ./scripts/check-release-upgrade.ps1 -Setup $setup -Version $env:PREVIOUS_VERSION
+  sources:
+    needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify and attach unchanged sources and model to the same draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/check_local_draft.py sources

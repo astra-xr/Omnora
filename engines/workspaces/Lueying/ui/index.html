@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>掠影 · 截图与录屏</title
+  ><link rel="icon" href="/icon.svg" /><link
+    rel="stylesheet"
+    href="base.css"
+  /><link rel="stylesheet" href="app.css" />
+  <link rel="stylesheet" href="omnora.css" />
+  <script defer src="base.js"></script>
+  <script defer src="precision.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="lib/fflate.js"></script>
+  <script defer src="batch-core.js"></script>
+  <script defer src="masks.js"></script>
+  <script defer src="batch.js"></script>
+  <script defer src="stitch-core.js"></script>
+  <script defer src="stitch.js"></script>
+  <script defer src="clip-core.js"></script>
+  <script defer src="clip.js"></script>
+  <script defer src="frames-core.js"></script>
+  <script defer src="frames.js"></script>
+  <body>
+    <header>
+      <div class="brand">
+        <img src="icon.svg" alt="" /><b>掠影</b><small>LUEYING · 0.9.0</small>
+      </div>
+      <div class="spacer"></div>
+      <span class="pill">截图与录屏</span
+      ><a href="help.txt" target="_blank" rel="noopener" style="font-size: 14px"
+        >帮助</a
+      ><button id="quit">退出</button>
+    </header>
+    <div id="toast" role="status" hidden></div>
+    <main>
+      <div class="bar top">
+        <button class="primary" id="shot">＋ 截取画面</button
+        ><select id="delay">
+          <option value="0">立即截图</option>
+          <option value="3">延时 3 秒</option>
+          <option value="5">延时 5 秒</option></select
+        ><label class="button"
+          >导入图片<input
+            type="file"
+            accept="image/*"
+            hidden
+            id="file" /></label
+        ><label class="button"
+          >拼长图<input type="file" accept="image/*" hidden multiple id="stack"
+        /></label>
+        <div class="spacer"></div>
+        <button id="batchOpen">批量处理</button
+        ><button id="record">● 屏幕录制</button>
+      </div>
+      <section id="batchPanel" hidden>
+        <div class="bar">
+          <h2 class="grow">批量处理截图</h2>
+          <span id="batchTotal" class="pill">未选图片</span
+          ><button id="batchClose">收起</button>
+        </div>
+        <p>
+          原图和当前画布保持不变。可先统一裁剪，再等比缩小、添加文字并打包。动图仅处理静态帧。
+        </p>
+        <div class="batchLayout">
+          <div id="batchFields">
+            <div class="bar">
+              <label class="button"
+                >选择图片<input
+                  hidden
+                  multiple
+                  type="file"
+                  accept="image/*"
+                  id="batchInput" /></label
+              ><button id="batchClear">清空</button>
+            </div>
+            <div class="bar">
+              <label
+                >格式
+                <select id="batchType">
+                  <option>PNG</option>
+                  <option>JPEG</option>
+                  <option>WebP</option>
+                </select></label
+              >
+              <label
+                >最长边
+                <select id="batchLimit">
+                  <option value="0">原尺寸</option>
+                  <option>3840</option>
+                  <option>2560</option>
+                  <option>1920</option>
+                  <option>1280</option>
+                  <option>800</option>
+                </select></label
+              >
+              <label id="batchQualityBox" hidden
+                >质量
+                <input
+                  type="number"
+                  id="batchQuality"
+                  value="92"
+                  min="5"
+                  max="100"
+                />
+                %</label
+              >
+            </div>
+            <div class="bar">
+              <label><input type="checkbox" id="batchCrop" /> 统一裁剪</label
+              ><button id="useBounds">读取精确裁剪参数</button>
+            </div>
+            <div id="batchRect" hidden>
+              <label>X<input type="number" id="bx" min="0" value="0" /></label>
+              <label>Y<input type="number" id="by" min="0" value="0" /></label>
+              <label
+                >宽度<input type="number" id="bw" min="1" value="640"
+              /></label>
+              <label
+                >高度<input type="number" id="bh" min="1" value="480"
+              /></label>
+            </div>
+            <div class="bar">
+              <input
+                class="grow"
+                id="batchNote"
+                maxlength="64"
+                placeholder="文字水印（可选）"
+              /><select id="batchPlace" aria-label="水印位置">
+                <option value="br">右下角</option>
+                <option value="bl">左下角</option>
+                <option value="tr">右上角</option>
+                <option value="tl">左上角</option>
+                <option value="cc">居中</option>
+              </select>
+            </div>
+            <div class="bar">
+              <button id="maskEdit">框选遮挡区域</button
+              ><button id="maskClear" hidden>清除遮挡</button
+              ><label
+                ><input type="checkbox" id="maskAnon" />隐藏原文件名</label
+              >
+            </div>
+            <small id="maskSummary">未设置遮挡</small><br />
+            <small
+              >最多 100
+              张。超出选区的图片将跳过，具体原因会写入处理报告。</small
+            >
+          </div>
+          <div class="batchSample">
+            <div id="batchView">选图后可预览处理效果</div>
+            <div class="bar">
+              <button id="batchPrev">上一张</button
+              ><small id="batchCaption" class="grow"></small
+              ><button id="batchNext">下一张</button>
+            </div>
+          </div>
+        </div>
+        <div class="bar">
+          <button id="batchGo" class="primary">打包下载 ZIP</button
+          ><button id="batchRedo" hidden>仅重试失败项</button
+          ><button id="batchStop" hidden>取消</button
+          ><small class="grow" role="status" id="batchInfo"></small>
+        </div>
+        <progress hidden id="batchMeter" max="1"></progress>
+        <div id="batchErrors"></div>
+      </section>
+      <section hidden id="studio">
+        <div class="bar">
+          <select id="fps">
+            <option>30 FPS</option>
+            <option>60 FPS</option>
+            <option>15 FPS</option></select
+          ><select id="quality">
+            <option value="6">标准 · 6 Mbps</option>
+            <option value="12">高清 · 12 Mbps</option>
+            <option value="3">小体积 · 3 Mbps</option></select
+          ><label><input type="checkbox" id="system" checked />共享音频</label
+          ><label><input type="checkbox" id="mic" />麦克风</label
+          ><button id="begin" class="primary">开始录制</button
+          ><button hidden id="pause">暂停</button
+          ><button hidden id="finish">结束录制</button><b id="clock"></b>
+        </div>
+        <small>共享音频需在选择器中勾选。长时间录屏建议开启边录边存。</small>
+        <div class="bar" style="margin: 12px 0">
+          <label
+            >定时停止
+            <input
+              id="limit"
+              type="number"
+              min="0"
+              max="86400"
+              step="1"
+              value="0"
+              style="width: 105px"
+            />
+            秒</label
+          ><small>0 为不限时，暂停不计时</small
+          ><label><input type="checkbox" id="disk" />边录边存</label
+          ><button id="openFolder">录像目录</button
+          ><label class="button"
+            >打开视频<input
+              hidden
+              type="file"
+              id="localVideo"
+              accept="video/*,.part"
+          /></label>
+        </div>
+        <small style="overflow-wrap: anywhere" id="trackStatus"
+          >默认使用内存，约 450 MB 时停止。边录边存会写入用户视频目录的 Lueying
+          文件夹。</small
+        >
+        <div id="play" hidden>
+          <video controls playsinline id="video"></video>
+          <details id="clipPanel">
+            <summary>截取视频片段</summary>
+            <div class="bar">
+              <label
+                >起点（秒）<input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  id="clipStart"
+                  value="0"
+              /></label>
+              <button id="markIn">用当前时间作起点</button>
+              <label
+                >终点（秒）<input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  id="clipEnd"
+              /></label>
+              <button id="markOut">用当前时间作终点</button>
+            </div>
+            <div class="bar">
+              <label><input type="checkbox" id="clipSilent" />静音导出</label>
+              <button id="clipPreview">预览选段</button>
+              <button id="clipSave" class="primary">导出 WebM</button>
+              <button id="clipCancel" hidden>取消</button>
+              <small id="clipState" role="status"></small>
+            </div>
+            <progress id="clipProgress" max="1" hidden></progress>
+            <small
+              >按正常速度播放并重新编码，最长 10
+              分钟。请保持窗口在前台。切点可能有少量偏差，原录像保持不变。</small
+            >
+          </details>
+          <details id="framesPanel">
+            <summary>批量截帧与总览图</summary>
+            <div class="bar">
+              <label
+                >起点（秒）<input
+                  id="frameStart"
+                  type="number"
+                  min="0"
+                  step="0.001"
+                  value="0"
+              /></label>
+              <label
+                >终点（秒）<input
+                  id="frameEnd"
+                  type="number"
+                  min="0"
+                  step="0.001"
+              /></label>
+              <button id="frameUse">沿用上方选段</button>
+            </div>
+            <div class="bar">
+              <select id="frameMode" aria-label="截帧方式">
+                <option value="count">均匀取样（张）</option>
+                <option value="step">固定间隔（秒）</option>
+              </select>
+              <input
+                id="frameValue"
+                aria-label="张数或间隔"
+                type="number"
+                min="1"
+                value="6"
+                step="1"
+              />
+              <label
+                >长边
+                <select id="frameEdge">
+                  <option value="3840">≤ 3840 px</option>
+                  <option value="1920" selected>≤ 1920 px</option>
+                  <option value="1280">≤ 1280 px</option>
+                  <option value="640">≤ 640 px</option>
+                </select></label
+              >
+              <select id="frameFormat" aria-label="图片格式">
+                <option value="jpg">JPEG</option>
+                <option value="png">PNG</option>
+              </select>
+            </div>
+            <small
+              >包含起点，不含终点。每次最多 100 张、96
+              MiB。压缩包附带时间清单和总览图。</small
+            >
+            <div class="bar">
+              <button id="framesSave" class="primary">截帧并保存 ZIP</button
+              ><button id="framesStop" hidden>取消</button
+              ><small id="framesState" role="status"></small>
+            </div>
+            <progress id="framesProgress" max="1" hidden></progress>
+            <div id="sheetOutput" hidden>
+              <button id="sheetSave">单独保存总览图</button
+              ><canvas id="frameSheet"></canvas>
+            </div>
+          </details>
+
+          <div class="bar">
+            <button id="download" class="primary">保存录像</button
+            ><button id="frame">截取当前帧</button
+            ><label
+              >片段
+              <select id="gifLength">
+                <option value="1">1 秒</option>
+                <option value="3">3 秒</option>
+                <option value="5" selected>5 秒</option>
+                <option value="10">10 秒</option>
+              </select></label
+            >
+            <label
+              >长边
+              <select id="gifWidth">
+                <option>320</option>
+                <option>480</option>
+                <option selected>640</option>
+              </select></label
+            >
+            <label
+              >帧率
+              <select id="gifRate">
+                <option>5</option>
+                <option selected>10</option>
+                <option>15</option>
+              </select></label
+            >
+            <button id="gif">从当前帧导出 GIF</button
+            ><button id="gifCancel" hidden>取消导出</button>
+          </div>
+        </div>
+      </section>
+      <div class="layout">
+        <section id="board">
+          <div class="bar tools" id="tools"></div>
+          <div class="bar" id="viewTools" hidden>
+            <button id="zoomOut" title="缩小">−</button
+            ><small id="zoomLevel">100%</small
+            ><button id="zoomIn" title="放大">＋</button
+            ><button id="fitView">适应窗口</button
+            ><button id="actual">原始大小</button>
+            <div class="spacer"></div>
+            <small id="cursorInfo">Ctrl + 滚轮缩放，按住空格拖动</small>
+          </div>
+          <div class="stage" id="stage">
+            <div id="guide">
+              <svg
+                width="76"
+                height="76"
+                viewBox="0 0 48 48"
+                stroke="currentColor"
+                stroke-width="1.8"
+                fill="none"
+              >
+                <path
+                  d="M18 6H9Q6 6 6 9V18 M30 6H39Q42 6 42 9V18 M18 42H9Q6 42 6 39V30 M30 42H39Q42 42 42 39V30"
+                />
+                <circle cx="24" cy="24" r="10" />
+                <path d="M24 19V29M19 24H29" />
+              </svg>
+              <h2>截取一屏，或拖入一张图片</h2>
+              <p>支持 Ctrl + V 粘贴图片</p>
+              <span id="hot" class="pill">正在检测系统快捷键</span>
+            </div>
+            <canvas id="canvas" hidden></canvas>
+          </div>
+          <div class="bar">
+            <small id="dims" class="grow">画布为空</small
+            ><button id="undo">撤销</button><button id="redo">重做</button
+            ><button id="rotate">旋转</button>
+          </div>
+        </section>
+        <div class="stack">
+          <section>
+            <h2>标注样式</h2>
+            <div class="bar">
+              <input id="color" type="color" value="#ff483c" />
+              <div id="colors" class="bar"></div>
+            </div>
+            <hr />
+            <label>粗细 <span id="weight">5</span> px</label
+            ><input
+              id="width"
+              type="range"
+              min="1"
+              max="32"
+              value="5"
+            /><textarea
+              id="text"
+              placeholder="输入文字，可换行。点击画布放置。"
+              rows="3"
+            ></textarea>
+            <p id="tip"></p>
+            <details id="bounds" hidden>
+              <summary>精确裁剪</summary>
+              <small>以左上角为原点，单位为原图像素</small>
+              <div class="coords">
+                <label>X 坐标<input id="leftPx" type="number" min="0" /></label
+                ><label>Y 坐标<input id="topPx" type="number" min="0" /></label>
+                <label>宽度<input id="cutWidth" type="number" min="1" /></label
+                ><label
+                  >高度<input id="cutHeight" type="number" min="1"
+                /></label>
+              </div>
+              <div class="bar">
+                <button id="cropApply" class="primary">应用裁剪</button
+                ><button id="cropReset">重置</button>
+              </div>
+            </details>
+          </section>
+          <section>
+            <h2>导出与识别</h2>
+            <div class="bar" style="margin: 10px 0">
+              <label
+                >缩放
+                <select id="scale">
+                  <option value="100">100%</option>
+                  <option value="75">75%</option>
+                  <option value="50">50%</option>
+                  <option value="25">25%</option>
+                </select></label
+              >
+            </div>
+            <div id="lossy" hidden>
+              <label for="imageQuality"
+                >图像质量 <span id="qualityLabel"></span></label
+              ><input
+                style="width: 100%"
+                type="range"
+                id="imageQuality"
+                value="94"
+                min="5"
+                max="100"
+              />
+            </div>
+            <small
+              style="display: block; margin-bottom: 8px"
+              id="outputSize"
+            ></small>
+            <div class="bar">
+              <select id="format">
+                <option>PNG</option>
+                <option>JPEG</option>
+                <option>WebP</option></select
+              ><button class="primary grow" id="export">保存图片</button>
+            </div>
+            <div class="bar bottom">
+              <button id="copy">复制</button><button id="pin">贴图置顶</button
+              ><button id="ocr">文字识别</button>
+            </div>
+            <div id="result" hidden>
+              <textarea id="recognized" rows="6"></textarea
+              ><button id="copytext">复制文字</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+    <dialog id="maskDialog" aria-labelledby="maskTitle">
+      <div class="bar">
+        <h2 class="grow" id="maskTitle">批量遮挡</h2>
+        <button id="maskCancel">取消</button
+        ><button id="maskApply" class="primary">应用到整批</button>
+      </div>
+      <p>
+        在图上拖出矩形，以实色覆盖。区域按裁剪后画面的比例应用到每张图，请为敏感内容多留一些边缘，并逐张检查。
+      </p>
+      <div class="bar">
+        <label
+          >新区域颜色
+          <select id="maskColor">
+            <option value="#000000">纯黑</option>
+            <option value="#ffffff">纯白</option>
+            <option value="#666666">深灰</option>
+          </select></label
+        ><button id="maskUndo">撤销一处</button
+        ><button id="maskRemove">全部移除</button
+        ><small id="maskCount" role="status"></small>
+      </div>
+      <div class="maskStage"><canvas id="maskCanvas" hidden></canvas></div>
+      <small
+        >首次应用时会勾选“隐藏原文件名”，压缩包中的图片和报告只使用编号。不会修改原图。</small
+      >
+    </dialog>
+    <dialog id="stitch" aria-labelledby="stitchTitle">
+      <div class="bar">
+        <h2 class="grow" id="stitchTitle">拼长图</h2>
+        <small id="stitchSize"></small><button id="stitchCancel">取消</button
+        ><button id="stitchApply" class="primary" disabled>应用到画布</button>
+      </div>
+      <div id="stitchGrid">
+        <div>
+          <div class="bar">
+            <label class="button"
+              >继续添加<input
+                id="stitchAdd"
+                type="file"
+                hidden
+                multiple
+                accept="image/*" /></label
+            ><button id="stitchReset">重新识别全部</button>
+          </div>
+          <p class="sub">
+            可粘贴或拖入截图。选中一张图，调整它与上一张图的接缝。
+          </p>
+          <div id="stitchList"></div>
+          <div id="stitchEditor" hidden>
+            <div class="bar">
+              <label
+                >裁掉顶部<input
+                  type="number"
+                  value="0"
+                  min="0"
+                  id="trimTop" /></label
+              ><label
+                >底部<input
+                  type="number"
+                  value="0"
+                  min="0"
+                  id="trimBottom" /></label
+              ><small>像素</small>
+            </div>
+            <div class="bar">
+              <button id="stitchUp">上移</button
+              ><button id="stitchDown">下移</button
+              ><button id="stitchRemove">移除</button
+              ><button id="stitchAuto">自动去重</button>
+            </div>
+            <label
+              >宽度不同时
+              <select id="stitchAlign">
+                <option value="left">左对齐</option>
+                <option value="center">居中</option>
+                <option value="right">右对齐</option>
+              </select></label
+            >
+          </div>
+          <p id="stitchStatus" role="status"></p>
+        </div>
+        <div>
+          <div class="bar">
+            <b class="grow">效果预览</b
+            ><label><input id="stitchFocus" type="checkbox" /> 放大接缝</label
+            ><label
+              ><input id="stitchLines" type="checkbox" checked /> 接缝线</label
+            >
+          </div>
+          <div id="stitchView"><canvas id="stitchPreview" hidden></canvas></div>
+          <small
+            >虚线仅在预览中显示。自动识别不确定时保留原图，可逐张微调。</small
+          >
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>

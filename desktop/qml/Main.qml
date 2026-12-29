@@ -117,7 +117,9 @@ ApplicationWindow {
     ]
     readonly property var availableSections: toolSections.filter(section =>
         backend.tools.some(tool => sectionFor(tool) === section.title))
-    readonly property var workspaceCategoryEntries: [{title: "全部工具", icon: "grid"}].concat(availableSections, [{title: "网络媒体", icon: "video"}])
+    readonly property var workWindows: Array.from(workspaceHost.entries)
+    readonly property var currentWindowEntry: workWindows.find(item => item.title === category) || null
+    readonly property var workspaceCategoryEntries: [{title: "全部工具", icon: "grid"}].concat(availableSections, [{title: "网络媒体", icon: "video"}], workWindows)
     readonly property var defaultFavorites: [
         "doc.pdf", "pdf.merge", "pdf.split", "pdf.compress_target", "pdf.ocr", "image.compress",
         "image.convert", "image.ocr", "video.convert", "video.frames", "audio.convert", "file.rename"
@@ -125,8 +127,8 @@ ApplicationWindow {
     readonly property var featuredTools: backend.hasFavoriteOrder ? backend.favorites : defaultFavorites
     readonly property var recentToolIds: Array.from(new Set(backend.jobs.slice().reverse().map(job => job.toolId).filter(Boolean)))
     readonly property var workspaceCommands: ToolNavigation.workspaceCommands()
-    readonly property var commands: workspaceCommands.concat([
-        {id: "network", label: "网络媒体 · 拾光 · 抖音视频下载", category: "操作", glyph: "video", kind: "navigation"},
+    readonly property var commands: workspaceCommands.concat(workWindows, [
+        {id: "network", label: qsTr("拾光 · 视频采集"), keywords: qsTr("网络媒体 Shiguang BiliGlow B站 哔哩哔哩 抖音视频下载 BV 批量下载 分 P 分P 字幕 断点续传"), category: "操作", glyph: "video", kind: "navigation"},
         {id: "tasks", label: "任务中心", category: "操作", glyph: "tasks", kind: "navigation"},
         {id: "flow", label: "文件自动化工作流", category: "操作", glyph: "grid", kind: "navigation"},
         {id: "rules", label: "自动触发规则", category: "自动化", glyph: "clock", kind: "navigation"},
@@ -315,7 +317,7 @@ ApplicationWindow {
         if (page === "tool")
             saveToolDraft()
         category = name
-        page = name === "网络媒体" ? "network" : name === "常用" ? "home" : "catalog"
+        page = currentWindowEntry ? "workWindow" : name === "网络媒体" ? "network" : name === "常用" ? "home" : "catalog"
         if (page === "network") networkPage.enter()
         if (page === "catalog") inspectorHidden = false
         search.clear()
@@ -348,6 +350,7 @@ ApplicationWindow {
 
     function runCommand(entry) {
         if (entry.kind === "workflowFavorite") localLibrary.showFavoriteCommand(entry.libraryId, entry.path)
+        else if (entry.kind === "workWindow") showCategory(entry.title)
         else if (entry.kind === "workspace") openWorkspace(entry.id)
         else if (entry.kind === "tool") {
             chooseTool(entry.tool)
@@ -446,7 +449,33 @@ ApplicationWindow {
         return !!tool && inputs.length >= tool.minimum && (!tool.maximum || inputs.length <= tool.maximum)
     }
 
+    MediaHandoff {
+        id: mediaHandoff
+        controller: backend
+        onOrdinary: urls => root.addPlainUrls(urls)
+        onAppendFiles: files => {
+            const paths = Array.from(root.inputs)
+            const key = path => Qt.platform.os === "windows" ? path.replace(/\\/g, "/").toLowerCase() : path
+            const known = new Set(paths.map(key))
+            for (const path of files) {
+                if (!known.has(key(path))) {
+                    known.add(key(path))
+                    paths.push(path)
+                }
+            }
+            if (paths.length !== root.inputs.length) root.inputs = paths
+            root.showCategory("全部工具")
+        }
+    }
+
     function addUrls(urls) {
+        const manifests = Array.from(urls, url => backend.localPath(url)).filter(p => p.toLowerCase().endsWith(".omnora.json"))
+        if (!manifests.length) return addPlainUrls(urls)
+        mediaHandoff.begin(manifests[0], Array.from(urls), manifests.slice(1))
+        return true
+    }
+
+    function addPlainUrls(urls) {
         const paths = inputs.slice()
         // QV4's Set membership gets expensive on large string selections.
         // Keep exact, case-sensitive path identity and original order.
@@ -1848,8 +1877,19 @@ ApplicationWindow {
                         }
                         Navigator {
                             objectName: "openNetworkMedia"
-                            label: "网络媒体"; glyph: "video"; selected: root.page === "network"
+                            label: qsTr("拾光 · 视频采集"); glyph: "video"; selected: root.page === "network"
                             onClicked: root.showCategory("网络媒体")
+                        }
+                        Repeater {
+                            model: root.workWindows
+                            delegate: Navigator {
+                                required property var modelData
+                                objectName: "open" + modelData.name
+                                label: modelData.title
+                                glyph: modelData.icon
+                                selected: root.page === "workWindow" && root.category === modelData.title
+                                onClicked: root.showCategory(modelData.title)
+                            }
                         }
                         Navigator { label: "我的收藏"; glyph: "star"; selected: root.fileWorkspaceVisible && root.category === "收藏"; onClicked: root.showCategory("收藏") }
                         Navigator { label: "自动化"; glyph: "code"; selected: root.page === "automation"; onClicked: root.showAutomation() }
@@ -1871,7 +1911,7 @@ ApplicationWindow {
             Layout.minimumWidth: 0
             Layout.fillHeight: true
             clip: true
-            currentIndex: ({home: 0, catalog: 1, tool: 1, automation: 2, tasks: 3, settings: 4, network: 5})[root.page] ?? 0
+            currentIndex: ({home: 0, catalog: 1, tool: 1, automation: 2, tasks: 3, settings: 4, network: 5, workWindow: 6})[root.page] ?? 0
             ScrollView {
                 id: catalog
                 objectName: "cataloguePage"
@@ -2329,6 +2369,9 @@ ApplicationWindow {
             Item { id: settingsHost; objectName: "settingsPage"; Layout.fillWidth: true; Layout.fillHeight: true }
             NetworkMediaPage {
                 id: networkPage
+                manager: workspaceHost
+                onChooseManifest: mediaHandoff.choose()
+                onDroppedFiles: urls => root.addUrls(urls)
                 objectName: "networkPage"
                 Layout.fillWidth: true; Layout.fillHeight: true
                 controller: backend
@@ -2342,6 +2385,14 @@ ApplicationWindow {
                     if (job?.mediaKey && job.outputs?.length)
                         root.useWorkspaceOutputs(index, Array.from(job.outputs, item => item.path), tool)
                 }
+            }
+            WorkWindowPage {
+                objectName: "workWindowPage"
+                Layout.fillWidth: true; Layout.fillHeight: true
+                manager: workspaceHost
+                controller: backend
+                visuals: root.visualUi
+                entry: root.currentWindowEntry
             }
         }
         Visual.ProductionSurface {

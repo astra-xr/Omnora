@@ -54,8 +54,17 @@ try {
     if ($ExpectBundledEngines) {
         ./scripts/test-windows-ocr-sandbox.ps1 -Sandbox (Join-Path $target 'OmnoraOcrSandbox.exe')
         Invoke-CheckedProcess (Join-Path $target 'OmnoraExtensionIsolation.exe') '--verify'
-        $json = & $python -X utf8 -B -m formabox check-engines
-        if ($LASTEXITCODE) { throw 'Installed engine diagnostics failed' }
+        # The secondary logon session may have no UTF-8 console.
+        $info = [Diagnostics.ProcessStartInfo]::new($python)
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false, $true)
+        foreach ($arg in '-X','utf8','-B','-m','formabox','check-engines') { $info.ArgumentList.Add($arg) }
+        $diagnostics = [Diagnostics.Process]::Start($info)
+        $json = $diagnostics.StandardOutput.ReadToEnd()
+        $diagnostics.WaitForExit()
+        if ($diagnostics.ExitCode) { throw 'Installed engine diagnostics failed' }
         $checks = ($json | ConvertFrom-Json).result
         $engineFiles = @{
             ffmpeg = 'engines/ffmpeg/ffmpeg.exe'

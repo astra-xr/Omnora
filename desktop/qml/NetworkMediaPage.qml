@@ -17,6 +17,24 @@ Item {
     signal recordsRequested(var task)
     signal resultRequested(int index, string directory)
     signal continueRequested(int index, string tool)
+    property var manager: null
+    signal chooseManifest()
+    signal droppedFiles(var urls)
+    readonly property var launchState: manager?.states?.shiguang || ({phase: "idle"})
+    readonly property bool opened: ["opening", "running", "other"].includes(launchState.phase)
+    property bool encoderMissing: false
+    readonly property string issue: launchState.error || (encoderMissing ?
+        qsTr("缺少内置 FFmpeg。请修复完整安装包后重试。仍可采集无需转码的内容。") : "")
+    function refreshEncoder() { encoderMissing = manager && !manager.hasMediaEncoder() }
+    DropArea {
+        anchors.fill: parent
+        onDropped: drop => {
+            if (drop.hasUrls) {
+                pane.droppedFiles(drop.urls)
+                drop.acceptProposedAction()
+            }
+        }
+    }
     property int tab: 0
     property var links: []
     property var chosenLinks: []
@@ -43,10 +61,26 @@ Item {
     }
     FileDialog {
         id: txt
+        objectName: "mediaTxtDialog"
         nameFilters: ["UTF-8 文本 (*.txt *.TXT)"]
-        onAccepted: { shares.clear(); pane.service.importTxt(selectedFile) }
+        onAccepted: {
+            shares.clear()
+            // A previous TXT import can leave the text field empty already.
+            pane.clearLinks()
+            pane.service.importTxt(selectedFile)
+        }
+    }
+    function clearLinks() {
+        links = []
+        chosenLinks = []
+        notice = ""
+    }
+    function clearSearchSelection() {
+        covers = ({})
+        chosenHits = []
     }
     function enter() {
+        refreshEncoder()
         if (service && !busy) service.detect()
     }
     function key(item) { return item.URL || item.ID }
@@ -82,10 +116,13 @@ Item {
     onVisibleChanged: stopIfHidden()
     Connections {
         target: pane.service || null
-        function onSearchChanged() { pane.stopIfHidden() }
+        function onSearchChanged() {
+            if (!pane.service.items.length) pane.clearSearchSelection()
+            pane.stopIfHidden()
+        }
         function onPendingChanged() { if (!pane.busy) Qt.callLater(pane.stopIfHidden) }
         function onFailed(reason) { pane.submission = null; pane.notice = reason }
-        function onNewSearch() { pane.covers = ({}); pane.chosenHits = []; pane.notice = "" }
+        function onNewSearch() { pane.clearSearchSelection(); pane.notice = "" }
         function onCoverReady(id, data) {
             const update = Object.assign({}, pane.covers)
             update[id] = data
@@ -109,8 +146,14 @@ Item {
         anchors.margins: pane.narrow ? 10 : 18
         spacing: pane.height < 500 ? 5 : 10
         RowLayout {
-            Label { text: "网络媒体"; color: Theme.ink; font.pixelSize: 24; font.bold: true }
-            Label { text: "拾光  /  抖音"; color: Theme.secondary }
+            Image {
+                visible: !!pane.manager
+                source: visible ? "qrc:/modules/Shiguang/logo.svg" : ""
+                Layout.preferredHeight: 30; Layout.preferredWidth: 30
+                sourceSize: Qt.size(64, 64)
+            }
+            Label { text: qsTr("拾光 · 视频采集"); color: Theme.ink; font.pixelSize: pane.narrow ? 18 : 22; font.bold: true }
+            Label { text: "2.0.8"; color: Theme.secondary }
             Item { Layout.fillWidth: true }
             Label {
                 visible: !pane.narrow
@@ -120,6 +163,40 @@ Item {
             ToolHelpButton { provider: pane.controller; guideId: "page.network"; toolTitle: "网络媒体" }
         }
         RowLayout {
+            visible: !!pane.manager
+            GlowButton {
+                objectName: "openShiguang"
+                primary: true
+                compact: pane.narrow
+                enabled: !pane.opened
+                text: pane.launchState.phase === "opening" ? qsTr("正在连接…") : pane.opened ?
+                      qsTr("请切回拾光") : pane.launchState.error ? qsTr("重试打开拾光") : qsTr("打开拾光")
+                onClicked: { pane.refreshEncoder(); pane.manager.launch("shiguang", Theme.dark) }
+            }
+            GlowButton {
+                objectName: "importShiguang"
+                compact: pane.narrow
+                text: qsTr("导入拾光清单")
+                onClicked: pane.chooseManifest()
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !pane.narrow
+                color: Theme.secondary
+                elide: Text.ElideRight
+                text: pane.opened ? qsTr("请切回拾光，点「退出」后可重新打开。") : qsTr("B 站与抖音 · 仅采集获授权作品")
+            }
+        }
+        ErrorFeedback {
+            Layout.fillWidth: true
+            controller: pane.controller
+            feedback: pane.issue ? {reason: pane.issue, code: "shiguang_start", detail: pane.issue,
+                copyText: "Shiguang 2.0.8 · " + pane.issue} : null
+            fixLabel: pane.encoderMissing ? qsTr("重新检测") : ""
+            onFixRequested: pane.refreshEncoder()
+        }
+        RowLayout {
+            Label { text: qsTr("抖音"); color: Theme.secondary; visible: !pane.narrow }
             Repeater {
                 model: ["批量链接", "关键词搜索", "下载任务"]
                 GlowButton {
@@ -152,7 +229,7 @@ Item {
                     selectByMouse: true
                     color: Theme.ink; placeholderTextColor: Theme.secondary
                     background: Rectangle { radius: 9; color: Theme.surface; border.color: Theme.border }
-                    onTextChanged: { pane.links = []; pane.chosenLinks = []; pane.notice = "" }
+                    onTextChanged: pane.clearLinks()
                 }
             }
             ColumnLayout {

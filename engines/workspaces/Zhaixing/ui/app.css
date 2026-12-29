@@ -1,0 +1,393 @@
+#panel {
+  min-height: 565px;
+}
+#welcome {
+  max-width: 540px;
+  margin: 38px auto;
+}
+.stamp {
+  color: var(--a);
+  background: var(--tint);
+  font-size: 46px;
+  width: 76px;
+  height: 76px;
+  border-radius: 24px;
+  text-align: center;
+  margin-bottom: 22px;
+}
+.samples {
+  display: grid;
+  gap: 18px;
+  margin: 28px 0;
+}
+.samples div {
+  border-left: 3px solid var(--tint);
+  padding-left: 17px;
+}
+.samples p {
+  margin: 4px 0;
+  font-size: 14px;
+}
+#title,
+#source,
+#queue,
+#items,
+#body {
+  overflow-wrap: anywhere;
+}
+#urls {
+  margin-bottom: 9px;
+}
+#options input {
+  width: 100%;
+  margin-bottom: 9px;
+}
+.tabs {
+  margin: 18px 0;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 16px;
+}
+article {
+  font-size: 16px;
+  line-height: 1.95;
+  white-space: pre-wrap;
+  max-height: 56vh;
+  overflow: auto;
+  margin-top: 20px;
+  padding: 0 12px;
+}
+#queue,
+#items,
+#rows {
+  overflow: auto;
+  max-height: 55vh;
+}
+#queue button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-top: 10px;
+  word-break: break-all;
+}
+#queue .selected {
+  color: var(--a);
+  background: var(--tint);
+}
+.thumb {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+}
+table {
+  border-collapse: collapse;
+  font-size: 14px;
+  margin-top: 10px;
+}
+td {
+  padding: 9px;
+  border: 1px solid var(--line);
+  min-width: 100px;
+  max-width: 400px;
+  overflow-wrap: anywhere;
+}
+tr:nth-child(odd) {
+  background: var(--bg);
+}
+@media print {
+  header,
+  .stack,
+  .bar,
+  hr,
+  small,
+  #toast {
+    display: none !important;
+  }
+  body,
+  section {
+    background: white !important;
+    padding: 0;
+    box-shadow: none;
+    border: none;
+  }
+  .grid {
+    display: block;
+  }
+  article {
+    max-height: none;
+    overflow: visible;
+  }
+}
+.fieldLine {
+  display: grid;
+  grid-template-columns: minmax(60px, 1fr) minmax(70px, 1fr) auto;
+  gap: 7px;
+  margin: 12px 0;
+  padding: 10px;
+  background: var(--bg);
+  border-radius: 12px;
+}
+#fields .fieldLine > * {
+  font-size: 13px;
+  margin: 0;
+  padding: 8px;
+}
+.fieldLine input:last-child {
+  grid-column: 1/-1;
+}
+#fields {
+  max-height: 365px;
+  overflow: auto;
+}
+#options > .bar {
+  margin-top: 10px;
+}
+th {
+  position: sticky;
+  top: 0;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  text-align: left;
+  padding: 9px;
+  min-width: 96px;
+}
+
+@media screen and (min-width: 821px) and (min-height: 620px) {
+  #panel {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+  }
+}
+#stale {
+  overflow-wrap: anywhere;
+}
+#changes button,
+#changes select,
+#changes label {
+  font-size: 14px;
+  padding: 7px 10px;
+}
+#otherDoc {
+  margin-top: 12px;
+  width: 100%;
+}
+#diffBase {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: var(--tint);
+  color: var(--a);
+  overflow-wrap: anywhere;
+}
+#diffInfo {
+  margin: 12px 0;
+}
+#diffRows {
+  max-height: 42vh;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+#diffRows table {
+  table-layout: fixed;
+  width: 100%;
+  margin: 0;
+}
+#diffRows th {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  text-align: left;
+  padding: 7px;
+}
+#diffRows td {
+  white-space: pre-wrap;
+  vertical-align: top;
+  min-width: 0;
+}
+#diffRows th:nth-child(-n + 2) {
+  width: 55px;
+}
+#diffRows td:nth-child(2) {
+  color: var(--a);
+  font-weight: 600;
+}
+.projectTools {
+  margin: 14px 0 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.projectTools small {
+  display: block;
+  margin-top: 8px;
+}
+#projectStatus:not(:empty) {
+  color: var(--a);
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+:is(#findBox, #cleanBox) {
+  width: min(800px, 94vw);
+  border: none;
+  border-radius: 18px;
+  padding: 22px;
+  color: var(--ink);
+  max-height: 90vh;
+}
+:is(#findBox, #cleanBox)::backdrop {
+  background: #10233f91;
+}
+:is(#findBox, #cleanBox) > .bar {
+  margin-bottom: 12px;
+}
+:is(#findBox, #cleanBox) h2 {
+  margin: 0;
+}
+:is(#findBox, #cleanBox) button {
+  padding: 7px 11px;
+  font-size: 14px;
+}
+#findText {
+  min-width: min(240px, 100%);
+}
+#findResults {
+  max-height: 54vh;
+  overflow: auto;
+}
+#findResults button {
+  display: block;
+  width: 100%;
+  margin: 0 0 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#findResults .bar {
+  margin: 3px 0;
+}
+#findResults small:not(.pill) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#findPager {
+  text-align: center;
+  margin-top: 8px;
+}
+mark,
+.foundHere,
+.foundHere td {
+  background: #ffedac !important;
+  color: #482e07;
+  border-radius: 3px;
+}
+#rows > .bar {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  padding: 6px 0;
+}
+
+#cleanBox {
+  width: min(1120px, 96vw);
+}
+#cleanForm .bar {
+  margin: 12px 0;
+}
+#cleanForm select {
+  max-width: min(220px, 60vw);
+}
+#cleanForm label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#cleanTools {
+  margin-top: 18px;
+}
+#cleanStats {
+  font-size: 14px;
+}
+#cleanPreview {
+  overflow: auto;
+  max-height: 44vh;
+  margin: 10px 0 16px;
+}
+#cleanTable {
+  width: 100%;
+  margin: 0;
+}
+#cleanTable th {
+  position: sticky;
+  top: 0;
+  background: var(--tint);
+  text-align: left;
+  padding: 10px;
+  min-width: 100px;
+  overflow-wrap: anywhere;
+}
+#cleanTable td {
+  vertical-align: top;
+}
+#cleanTable td:nth-child(-n + 3) {
+  color: var(--dim);
+}
+#layoutTools {
+  background: var(--bg);
+  border-radius: 14px;
+  padding: 12px;
+  margin: 12px 0;
+}
+#layoutTools .button {
+  font-size: 14px;
+  padding: 7px 11px;
+}
+#layoutToggle[aria-expanded="true"] {
+  background: var(--tint);
+  color: var(--a);
+}
+#layoutPanel {
+  margin-top: 10px;
+}
+#layoutList {
+  max-height: 210px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: 8px;
+}
+.layoutField {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+}
+.layoutField label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.layoutField input {
+  padding: 6px 10px;
+  font-size: 14px;
+}
+.layoutField input[type="checkbox"] {
+  flex-shrink: 0;
+}
+#layoutStatus.error {
+  color: #ac2929;
+}
+#layoutNote:not(:empty) {
+  display: block;
+  margin-top: 8px;
+  color: var(--a);
+}
+@media (max-width: 620px) {
+  .layoutField {
+    grid-template-columns: 1fr auto auto;
+  }
+  .layoutField label {
+    grid-column: 1/-1;
+  }
+}

@@ -78,19 +78,26 @@ def powershell(name, *args, env=None):
 def build(version, commit, qt, nsis):
     if os.name != "nt" or sys.prefix == sys.base_prefix:
         raise ValueError("Use a dedicated Windows Python virtual environment")
+    if sys.version_info[:2] != (3, 13) or sys.maxsize <= 2**32:
+        raise ValueError("Use Windows x64 Python 3.13 for the pinned release runtime")
     if not qt or not (qt / "sbom").is_dir() or not nsis or not nsis.is_file():
         raise ValueError("Supply --qt pointing at the Qt MSVC SDK and --nsis pointing at makensis.exe")
     if (ROOT / "build").exists():
         raise ValueError("Build in a fresh checkout with no build directory. Do not overwrite an old package.")
     run(nsis.resolve(), "/VERSION")
-    qt_env = dict(os.environ, PATH=str(qt.resolve() / "bin") + os.pathsep + os.environ["PATH"])
+    qt_env = dict(os.environ, PATH=str(qt.resolve() / "bin") + os.pathsep + os.environ["PATH"],
+                  FORMABOX_PYTHON=sys.executable, FORMABOX_WORKER_DIR=str(ROOT / "worker"))
     engines = "build/内置 引擎"
-    powershell("stage-windows-engines", "-EngineDirectory", engines, "-SourceDirectory",
-               "build/engine-sources", "-WorkDirectory", "build/engine-work")
+    if os.environ.get("OMNORA_RELEASE_CACHE"):
+        run(sys.executable, ROOT / "scripts/release_cache.py", os.environ["OMNORA_RELEASE_CACHE"])
+    else:
+        powershell("stage-windows-engines", "-EngineDirectory", engines, "-SourceDirectory",
+                   "build/engine-sources", "-WorkDirectory", "build/engine-work")
     powershell("test-release-worker", "-Python", sys.executable)
     run("cmake", "-S", ".", "-B", "build/release", "-G", "Visual Studio 17 2022", "-A", "x64",
         "-DOMNORA_BUILD_TESTS=ON", f"-DCMAKE_PREFIX_PATH={qt.resolve()}")
-    run("cmake", "--build", "build/release", "--config", "Release", "--parallel")
+    run("cmake", "--build", "build/release", "--config", "Release", "--parallel",
+        os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "6"))
     run("ctest", "--test-dir", "build/release", "-C", "Release", "--output-on-failure",
         "--no-tests=error", env=qt_env)
     powershell("package-windows", "-BuildDirectory", "build/release", "-Python", sys.executable,
@@ -101,7 +108,7 @@ def build(version, commit, qt, nsis):
     record("build", snapshot(version, commit)[1])
 
 
-def exercise(step, version, commit, evidence):
+def exercise(step, version, commit, evidence, *, qa_account=False):
     if os.name != "nt":
         raise ValueError("Windows required")
     setup = ROOT / f"build/installers/Omnora-{version}-Windows-x64-Full-Setup.exe"
@@ -117,6 +124,9 @@ def exercise(step, version, commit, evidence):
                 raise ValueError(f"Invalid smoke fixture: {name}")
         env.update(FORMABOX_MODEL_DIR=str(sources), FORMABOX_TEST_AUDIO=str(sources / "speech-test.wav"),
                    FORMABOX_TEST_MODEL=str(sources / "Whisper-Multilingual-Tiny.bin"))
+    if qa_account:
+        powershell("run-release-test", "-Setup", setup, "-Case", step)
+    elif step == "smoke":
         powershell("test-windows-installer", "-Setup", setup, "-ExpectBundledEngines", env=env)
     else:
         powershell("check-release-upgrade", "-Setup", setup, "-Version", step, env=env)
@@ -131,6 +141,17 @@ def check_remote(commit):
     runs = release.api("actions/workflows/release-windows.yml/runs?branch=main&per_page=100")
     if any(r["status"] != "completed" for r in runs["workflow_runs"]):
         raise ValueError("A Windows release workflow is still active")
+
+
+def preflight(version, previous):
+    latest = release.api("releases/latest")["tag_name"]
+    if latest not in {"v" + item for item in previous}:
+        raise ValueError(f"Upgrade matrix must include the latest release {latest}")
+    runs = release.api("actions/workflows/release-windows.yml/runs?branch=main&per_page=100")
+    if any(r["status"] != "completed" for r in runs["workflow_runs"]):
+        raise ValueError("A Windows release workflow is still active")
+    if release.lookup("v" + version):
+        raise ValueError("Draft exists. Resume the tested package instead of rebuilding.")
 
 
 def upload(version, commit, files, previous):
@@ -158,12 +179,14 @@ def main():
     parser.add_argument("--nsis", type=Path)
     parser.add_argument("--case", help="smoke, one previous version or all")
     parser.add_argument("--isolated-windows", action="store_true", help="Disposable Windows test account only")
+    parser.add_argument("--qa-account", action="store_true", help="Run installers under OmnoraReleaseQA")
     parser.add_argument("--confirm-tag", help="Required for publication, for example v1.2.3")
     args = parser.parse_args()
     version = release.read_version()
     commit = checkout()
     required = cases(version)
     if args.command == "build":
+        preflight(version, required[:-1])
         build(version, commit, args.qt, args.nsis)
         return
     files, evidence = snapshot(version, commit)
@@ -171,11 +194,14 @@ def main():
         raise ValueError("Missing local release build record")
     pending = [step for step in required if not complete(step, evidence)]
     if args.command == "test":
-        if not args.isolated_windows or args.case not in ["all", *required]:
-            parser.error("Use --isolated-windows --case smoke|<version>|all only in a disposable Windows account")
+        if args.isolated_windows == args.qa_account or args.case not in ["all", *required]:
+            parser.error("Select --qa-account or --isolated-windows and --case smoke|<version>|all")
         for step in pending:
             if args.case in ["all", step]:
-                exercise(step, version, commit, evidence)
+                if args.qa_account:
+                    exercise(step, version, commit, evidence, qa_account=True)
+                else:
+                    exercise(step, version, commit, evidence)
         pending = [step for step in required if not complete(step, evidence)]
     print(json.dumps(dict(evidence, pending=pending), indent=2))
     if pending and args.command != "test":

@@ -306,6 +306,9 @@ Item {
             keyClick(Qt.Key_Escape)
             tryCompare(dialog, "visible", false)
             compare(root.orderApplications, 1)
+            // The overlay can still intercept a mouse event in the closing frame.
+            // Wait for Qt to finish laying out the newly visible undo control.
+            verify(waitForPolish(canvas.Window.window, 2000))
             mouseClick(undo)
             compare(root.paths, original)
             verify(!undo.visible && !dialog.undo())

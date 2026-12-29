@@ -18,6 +18,9 @@
 #include <QTimer>
 
 #include "controller.h"
+#include "workspaces.h"
+#include <QElapsedTimer>
+#include <QThread>
 #include "appupdate.h"
 #include "desktopselftest.h"
 #ifdef Q_OS_WIN
@@ -59,6 +62,8 @@ int main(int argc, char **argv)
     const bool verifyImagePrivacyMode = options.contains("--verify-image-privacy");
     const bool verifyVisualUiMode = options.contains("--verify-visual-ui");
     const bool verifyFolderIntakeMode = options.contains("--verify-folder-intake");
+    const bool verifyShiguang = options.contains("--verify-shiguang");
+    const bool verifyWindows = options.contains("--verify-workspaces") || verifyShiguang;
     const bool verifyNetworkMode = options.contains("--verify-network-media");
     const bool verifyUiMode = options.contains("--verify-ui");
     const bool verifyHelpMode = options.contains("--verify-help");
@@ -75,7 +80,7 @@ int main(int argc, char **argv)
 #endif
     const bool showPresets = options.contains("--quick-presets");
     const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime ||
-                        verifyNativeMode || verifyImagePrivacyMode || verifyNetworkMode || verifyUiMode || verifyHelpMode || verifyReviewWorkflowMode || verifyVisualUiMode || verifyLibraryWorkflowMode ||
+                        verifyWindows || verifyNativeMode || verifyImagePrivacyMode || verifyNetworkMode || verifyUiMode || verifyHelpMode || verifyReviewWorkflowMode || verifyVisualUiMode || verifyLibraryWorkflowMode ||
                         verifyTaskQueue || verifyStudyArchiveMode || verifyFolderIntakeMode || verifyReadingSoak || verifyTray || verifyRecovery || benchmarkPdf;
     const QString quickTool = options.contains("--quick-office") ? "doc.pdf" :
                               options.contains("--quick-photo") ? "image.compress" :
@@ -119,6 +124,7 @@ int main(int argc, char **argv)
                                localData.isEmpty() ? QString{} : QDir(localData).filePath("Omnora");
     Controller controller(taskDirectory);
     AppUpdate appUpdater(!verify);
+    Workspaces workspaces(verifyWindows);
 #ifdef Q_OS_WIN
     PowerResumeFilter powerResume([&] { controller.resetFlowObservations(); });
 #endif
@@ -129,6 +135,7 @@ int main(int argc, char **argv)
     tray.setToolTip(QStringLiteral("万象 · 自动触发规则正在后台运行"));
     tray.setContextMenu(&trayMenu);
     engine.rootContext()->setContextProperty("trayAvailable", (!verify || verifyTray) && QSystemTrayIcon::isSystemTrayAvailable());
+    engine.rootContext()->setContextProperty("workspaceHost", &workspaces);
     engine.rootContext()->setContextProperty("backend", &controller);
     engine.rootContext()->setContextProperty("appUpdater", &appUpdater);
     engine.rootContext()->setContextProperty("launchFiles", launchedFiles);
@@ -237,11 +244,110 @@ int main(int argc, char **argv)
             if (verificationStarted || engine.rootObjects().isEmpty() || controller.tools().isEmpty())
                 return;
             verificationStarted = true;
-            if (verifyInstall) {
-                app.exit(controller.historyWarning().isEmpty() ? 0 : 3);
+            auto *root = engine.rootObjects().constFirst();
+            if (verifyWindows) {
+                auto entries = workspaces.entries();
+                auto *button = root->findChild<QObject *>(verifyShiguang ? "openShiguang" : "openWorkWindow");
+                if (verifyShiguang) {
+                    entries = {QVariantMap{{"id","shiguang"}, {"title","网络媒体"}}};
+                    auto search = engine.newQObject(root).property("activateSearch");
+                    search.callWithInstance(engine.newQObject(root), {QJSValue(QStringLiteral("哔哩哔哩"))});
+                    if (root->property("page").toString() != "network") { app.exit(24); return; }
+                    qInfo() << "Shiguang found in global search" << app.applicationFilePath();
+                }
+                if (!button || (!verifyShiguang && entries.size() != 3)) { app.exit(23); return; }
+                for (int round = 0; round < 2; ++round) {
+                    for (const auto &value : entries) {
+                        const auto item = value.toMap();
+                        const auto id = item.value("id").toString();
+                        auto phase = [&]{ return workspaces.states().value(id).toMap().value("phase").toString(); };
+                        auto wait = [&](const QString &desired) {
+                            QElapsedTimer elapsed;
+                            elapsed.start();
+                            while (phase() != desired && elapsed.elapsed() < 70000) {
+                                if (phase() == "error" || phase() == "other") break;
+                                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+                                QThread::msleep(20);
+                            }
+                            return phase() == desired;
+                        };
+                        const auto route = engine.newQObject(root).property("runCommand");
+                        auto navigate = route;
+                        if (!verifyShiguang) navigate.callWithInstance(engine.newQObject(root), {engine.toScriptValue(item)});
+                        QCoreApplication::processEvents();
+                        if (root->property("page").toString() != (verifyShiguang ? "network" : "workWindow") ||
+                            root->property("category") != item.value("title") ||
+                            !button->property("enabled").toBool() || !QMetaObject::invokeMethod(button, "click") ||
+                            phase() != "opening" || workspaces.launch(id, false) ||
+                            !wait("running") || !wait("idle")) {
+                            qWarning() << "Workspace verification failed" << id << workspaces.states();
+                            app.exit(23);
+                            return;
+                        }
+                        qInfo() << "Authenticated browser opened and exited" << id << round + 1;
+                    }
+                }
+                const auto manifest = qEnvironmentVariable("OMNORA_TEST_HANDOFF");
+                if (verifyShiguang && !manifest.isEmpty()) {
+                    auto *dialog = root->findChild<QObject *>("mediaHandoff");
+                    auto *confirm = root->findChild<QObject *>("confirmMediaFiles");
+                    auto waitFor = [](auto condition) {
+                        QElapsedTimer elapsed;
+                        elapsed.start();
+                        while (!condition() && elapsed.elapsed() < 35000) {
+                            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+                            QThread::msleep(20);
+                        }
+                        return condition();
+                    };
+                    if (!dialog || !confirm) { qWarning("Missing handoff controls"); app.exit(25); return; }
+                    auto obj = engine.newQObject(dialog);
+                    auto window = engine.newQObject(root);
+                    auto original = engine.newArray(1);
+                    original.setProperty(0, QJSValue(app.applicationFilePath()));
+                    window.setProperty("inputs", original);
+                    int expected = 1;
+                    for (int pass = 0; pass < 3; ++pass) {
+                        obj.setProperty("manifest", manifest);
+                        obj.property("open").callWithInstance(obj);
+                        obj.property("check").callWithInstance(obj, {QJSValue(QFileInfo(manifest).absolutePath())});
+                        if (!waitFor([&]{return !obj.property("checking").toBool();}) || !confirm->property("enabled").toBool()) {
+                            qWarning() << "Preview failed" << obj.property("problem").toString();
+                            app.exit(26); return;
+                        }
+                        auto files = obj.property("preview").property("files");
+                        const int count = files.property("length").toInt();
+                        if (pass == 0) obj.property("reject").callWithInstance(obj);
+                        else {
+                            expected = 1 + count;
+                            QMetaObject::invokeMethod(confirm, "click");
+                        }
+                        if (!count || !waitFor([&]{return !obj.property("visible").toBool();}) ||
+                            window.property("inputs").property("length").toInt() != expected ||
+                            window.property("inputs").property(0).toString() != app.applicationFilePath()) {
+                            qWarning() << "Handoff count or original input mismatch" << pass << count << obj.property("problem").toString();
+                            app.exit(27); return;
+                        }
+                        for (int index = 1; index < expected; ++index) {
+                            if (window.property("inputs").property(index).toString() != files.property(index-1).toString()) {
+                                app.exit(28); return;
+                            }
+                        }
+                    }
+                    qInfo() << "Cancel, append and duplicate import verified, added" << expected - 1;
+                }
+                app.exit(0);
                 return;
             }
-            auto *root = engine.rootObjects().constFirst();
+            if (verifyInstall) {
+                const auto *label = root->findChild<QObject *>(QStringLiteral("aboutVersion"));
+                const auto displayed = label ? label->property("text").toString() : QString{};
+                const bool versionOk = !app.applicationVersion().isEmpty() &&
+                    displayed == app.applicationDisplayName() + " " + app.applicationVersion();
+                qInfo() << "Installed About label:" << displayed << app.applicationFilePath();
+                app.exit(controller.historyWarning().isEmpty() && versionOk ? 0 : 3);
+                return;
+            }
             if (verifyStudyArchiveMode) {
                 app.exit(SelfTest::verifyStudyArchive(engine, root, controller, taskDirectory) ? 0 : 18);
                 return;

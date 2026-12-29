@@ -1,6 +1,8 @@
 # 万象文档中心
 
-当前正式版为 **[3.1.2（Windows x64）](https://github.com/astra-xr/Omnora/releases/tag/v3.1.2)**。[下载与安装](INSTALL.md) · [更新日志](../CHANGELOG.md)
+当前正式版为 **[3.1.3（Windows x64）](https://github.com/astra-xr/Omnora/releases/tag/v3.1.3)**。[下载与安装](INSTALL.md) · [更新日志](../CHANGELOG.md)
+
+[拾光 2.0.8](NETWORK-MEDIA.md) 支持 B 站、抖音与文件交接。另见[飞渡、掠影与摘星](WORK-WINDOWS.md)的使用方法和运行条件。
 
 | 读者 | 入口 |
 | --- | --- |

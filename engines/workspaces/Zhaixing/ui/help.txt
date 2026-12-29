@@ -1,0 +1,181 @@
+摘星 0.9.0 · 网页采集
+
+0.9.0 更新
+
+- 在“整理数据”中点击“选择导出列”，勾选、排序、重命名数据列。来源页面、来源地址、原始行号固定保留。隐藏列仍参与筛选、去重与排序，预览、CSV 和 Excel 使用同一列配置。重复列名或未选数据列时会阻止导出。
+- 点击“保存整理方案”导出 JSON，可在下一批数据中使用“载入方案”。方案按原列名匹配，保存选中列、别名、顺序、筛选关键词、去重和排序条件，不含采集数据行。关键词可能含隐私，分享前请检查。
+- 方案文件上限 1 MiB。必需列缺失或格式错误时保留当前设置，新批次多出的列默认不导出。重置条件仅清除筛选、去重及排序，恢复原列单独重置列设置。关闭窗口后需重新载入方案。
+
+0.8.0 更新
+
+- 在“本次任务”中打开“整理数据”，汇总已提取的数据行。可筛选全部数据列或单列，按包含、不包含、等于、为空、非空匹配。关键词为空时不做文本筛选。
+- 先筛选，再按整行数据或选定列去重，最后按指定列自然排序。整行不比较来源页面、来源地址和原始行号。忽略首尾空白，可选忽略大小写。空键不合并，保留首条或末条以原始顺序为准。
+- 后台处理，分页核对。长文本预览最多显示 350 字，CSV 和 Excel 按整理后的全部行和完整字段导出。整理版 Excel 仅含所选结果的任务概览和合并数据。关闭后清除条件，原始采集结果不变。
+
+0.7.0 更新
+
+- 打开项目或提取网页后，点击顶部“跨页搜索”或按 Ctrl + Shift + F。可查标题、正文、资源名称与地址、数据行。搜索按字面匹配，可区分大小写，搜索时不请求网络。
+- 点击结果直接跳到原页面并高亮对应位置，资源自动翻到所在页。数据每 250 行一页，可前后翻页。跨页定位会重置当前页面的资源筛选，保留已勾选项。
+- 每个标题、正文行、资源或数据行只列一次，显示首个匹配处的上下文。搜索结果每页 30 项，CSV 导出所有结果页的匹配片段，最多 10000 项。若超限请缩小查询范围。
+
+0.6.0 更新
+
+- 本次任务下点击“保存项目”生成 .zx.json 文件。保留列表和失败状态、结果、规则、网址输入、勾选项、筛选分页、对比快照以及导入的本地 HTML 原文件。文件上限 64 MiB，未加密，可能包含个人信息，请勿随意分享。
+- “打开项目”会先验证结构。当前已有任务或填写了规则时，确认后才会替换。取消或文件损坏会保留原有任务。打开时不重新请求网页，也不会自动重试失败项。
+- 网络任务保存提取结果和网址，不包含在线资源文件。重新提取、预览、下载网络资源时仍需联网。单页快照用于对比，整批恢复请使用项目文件。退出前请主动保存。
+
+0.5.0 更新
+
+- 在结果中打开“变化”。成功重新提取后会保留上一次结果，也能固定当前版本或使用另一任务的结果对比。失败时保留已有结果和对比版本。退出后如需继续比较，请先保存 JSON 快照。
+- 正文按非空行、资源按网址、数据默认按整行核对，忽略换序并保留重复数量。正文改写会列为移除和新增。两份数据表头相同时可选编号、链接等列进行匹配，未配对行的键值唯一且非空时才归为修改。
+- 可按类别和变化类型筛选并导出 CSV，界面最多预览 200 项，CSV 包含全部筛选结果。快照含正文、数据和资源地址，不含资源文件。快照最多 32 MiB，仅在本机处理。单页快照只用于对比，另可保存完整项目用于恢复。
+
+0.4.0 更新
+
+- “全部重新提取”会用当前规则顺序更新已有结果。本地文件使用当前基准地址，网络页面会重新请求。失败时保留上一次结果并在列表和概览标记，停止后已更新页面生效，其余保留。原先未成功读取的页面可点“重试未完成”。
+- “导出 Excel”在本机生成 .xlsx 工作簿，含任务概览、合并数据、去重资源三张表。表头带筛选并冻结。失败后保留的旧数据也会导出，使用前请核对概览。资源仅列出网址，导出时不会访问网页。
+- 计数和原始行号为数字，采集的字段以文本保存，保留前导零，不执行公式。工作簿请求上限 48 MiB，三张表合计最多 200 万格，合并数据最多 150 万格。单元格过长请改用 CSV。
+
+0.3.0 更新
+
+- 展开列表与表格提取，填写每行的 CSS 选择器，再加列。示例中 article 表示每行，h2 取标题，a 取链接，time 取日期属性。列选择器留空时读取行本身，每列取首个匹配元素，缺失时留空。支持 16 列。
+- 可导出和载入 JSON 规则，规则文件不含网页内容。数据页支持重新提取，失败时保留原结果。网络页面会重新请求。成功重新提取后会按网址保留仍存在的勾选项。
+- 合并数据 CSV 按列名对齐并保留来源，最多 150 万个单元格。去重资源 CSV 按完整解析地址汇总来源，仅生成清单。已用两个本地页面测试规则往返、空值、来源和失败时保留结果。
+
+使用说明与常见问题
+
+- 自动跳过批内与已入队的重复网址，忽略地址片段。任务列表显示成功和未完成数量，可以仅重试未完成任务。资源每页 80 项，跨页保留选择，全选匹配作用于所有匹配项。
+- 打包时显示进度和失败数，失败资源可单独另存为补充包。网络请求仍只针对选择的资源。打包时在系统临时目录生成中间文件，完成或正常取消时清理。
+- 已用 166 条静态链接验证分页和选择，模拟失败、清单、资源报告和仅重试失败项。
+
+用法
+
+1. 每行粘贴一条有权保存的公开网页或 RSS、Atom 网址，再点击“开始提取”。也可以批量导入 UTF-8 HTML、XML 文件。若采用相对链接，可提前填写原始网址。导入网页不会执行其中的脚本。
+2. 左侧选择任务，切换正文、资源和数据页。正文支持复制、TXT、Markdown、打印为 PDF。“导出合集”会将本批成功的正文、Markdown 和目录打进一个 ZIP。
+3. 资源页按类型、关键词筛选。预览图片时会发起网络请求。选择要保存的图片、附件或其他资源后点击“离线打包”，未选时仅导出文章。解压后打开 index.html 查看离线阅读版，资源文件位于 assets，report.txt 记录成功和失败原因。
+4. 展开“列表与表格提取”，设置 CSS 选择器后重新提取或导入。用 table tr 提取各列，article h2 等普通元素会提取文本和链接。可导出 CSV、JSON。资源清单也可导出 CSV。
+5. 失败任务在本批处理完成后可单击重试。清空队列只移除界面记录，不删除已导出的文件。
+
+范围与测试
+
+- 仅支持公网上 80 和 443 端口的 HTTP(S) 服务，直接联网，不读取浏览器账号、Cookie 或系统代理。网络请求会向目标服务器透露访问来源。仅处理已获许可内容。不要打开不可信附件。
+- 每批最多 30 页。远程 HTML 最大 6 MiB，本地最大 12 MiB。每页最多 3000 个资源、5000 行结构化数据。预览图最大 8 MiB。单个离线包最多选 100 项，单个下载上限 24 MiB，资源总计 96 MiB。请查看报告确认是否存在下载失败。
+- 资源来自静态 HTML 属性。离线版以正文为主并附所选可识别图片，不复刻完整排版、交互脚本和登录状态。动态站点可以导入浏览器保存的 HTML，效果取决于保存时是否包含实际内容。尚无浏览器插件、自动翻页和定时订阅。
+- 已在 Linux Chromium 用本地样例验证中文、相对链接、去重、表格、CSV 公式前缀处理、单页 ZIP 与多篇合集。另用模拟 HTTP 响应测试资源打包、部分失败报告，用 Go 测试验证 RSS 和内网地址拒绝。未在真实公网网站或 Windows 实机上验证访问兼容性。
+
+第三方声明
+Go standard library
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+vendor/github.com/andybalholm/cascadia/LICENSE
+Copyright (c) 2011 Andy Balholm. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+vendor/golang.org/x/text/LICENSE
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+vendor/golang.org/x/net/LICENSE
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+

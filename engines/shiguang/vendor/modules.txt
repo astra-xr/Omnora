@@ -1,3 +1,13 @@
+# github.com/Eyevinn/mp4ff v0.50.0
+## explicit; go 1.16
+github.com/Eyevinn/mp4ff/aac
+github.com/Eyevinn/mp4ff/av1
+github.com/Eyevinn/mp4ff/avc
+github.com/Eyevinn/mp4ff/bits
+github.com/Eyevinn/mp4ff/hevc
+github.com/Eyevinn/mp4ff/mp4
+github.com/Eyevinn/mp4ff/sei
+github.com/Eyevinn/mp4ff/vvc
 # golang.org/x/image v0.49.0
 ## explicit; go 1.26.0
 golang.org/x/image/riff

@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pytest
+from pypdf import PdfWriter
 
 from formabox import engines
 from formabox.core import Context
@@ -46,9 +47,25 @@ def test_actual_short_probe_with_fixture_resolver(monkeypatch):
     assert result['whisper-cli']['status']=='missing'
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows cold start')
+def test_office_probe_allows_cold_start_but_rejects_blank_pdf(tmp_path, monkeypatch):
+    def blank_export(ctx, inputs, target_format, *, timeout, executable):
+        assert 30 < timeout <= 60
+        assert target_format == 'pdf' and inputs[0].is_file()
+        blank = ctx.path('blank.pdf')
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=200)
+        writer.write(blank)
+        return [blank]
+
+    monkeypatch.setattr(engines, 'office_export', blank_export)
+    with pytest.raises(RuntimeError, match='缺少测试文档正文'):
+        engines.test_office(Context(tmp_path, progress=lambda *a, **k: None), 'soffice.com')
+
+
 def test_actual_worker_bundled_command():
     p=subprocess.run([sys.executable,'-m','formabox','check-bundled-engines'],
-                     capture_output=True,encoding='utf-8',check=True,timeout=120)
+                     capture_output=True,encoding='utf-8',check=True,timeout=180)
     states=json.loads(p.stdout)['result']
     assert all(v['bundled'] for v in states.values())
     if sys.platform!='win32': assert {v['status'] for v in states.values()}=={'missing'}

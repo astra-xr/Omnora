@@ -18,7 +18,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
     auto directory = std::filesystem::path(module).parent_path() / OMNORA_LAUNCHER_DIR;
     directory.make_preferred();
     const auto executable = directory / L"Omnora.exe";
-    for (const auto *name : {L"Omnora.exe", L"OmnoraNetworkMedia.exe"}) {
+    for (const auto *name : {L"Omnora.exe"}) {
         const auto file = directory / name;
         const auto attributes = GetFileAttributesW(file.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) {

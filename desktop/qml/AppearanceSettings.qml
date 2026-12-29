@@ -302,7 +302,11 @@ Item {
                     Layout.fillWidth: true
                     visible: pane.section === "about"
                     spacing: 10
-                    Label { text: "万象 · Omnora " + Qt.application.version; font.weight: Font.DemiBold }
+                    Label {
+                        objectName: "aboutVersion"
+                        text: "万象 · Omnora " + Qt.application.version
+                        font.weight: Font.DemiBold
+                    }
                     SettingText { text: "开源、本地运行的 Windows 文件处理工作台。" }
                     Flow {
                         Layout.fillWidth: true; spacing: 6

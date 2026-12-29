@@ -1,8 +1,20 @@
 # 接手指南
 
-## 3.1.2 回归入口
+## 3.1.3 · 拾光 2.0.8 当前本机构建
 
-运行 `Omnora.exe --verify-network-media` 做离线检查。实际联网验证请按[网络媒体说明](../NETWORK-MEDIA.md)使用有权保存的作品。
+双击根目录 `Omnora.exe` 启动 `build/Omnora-3.1.3-SG208/Omnora.exe`。本机安装包在 `build/Omnora-3.1.3-SG208-Full/`。开发与打包时保留 Go 1.26+、现有 Qt 和随包运行环境。共享引擎不需要另外安装 Go。在隔离配置运行 `--verify-shiguang` 时可通过 `OMNORA_TEST_HANDOFF` 指定本地测试清单，开启两轮真实窗口并验证追加、取消与去重。[构建命令、哈希和回退](SHIGUANG-2.0.8.md)。
+
+## 3.1.3 三模块本地构建（上一构建）
+
+双击根目录的 `Omnora.exe` 启动 `build/Omnora-3.1.3-Modules/Omnora.exe`。保留同目录中的 `OmnoraNetworkMedia.exe`、`modules` 和 `licenses/modules`。三个独立模块各为 0.9.0。见[工作窗口说明](../WORK-WINDOWS.md)。重建本地启动器时使用 CMake 参数 `"-DOMNORA_LAUNCHER_DIR:STRING=build/Omnora-3.1.3-Modules"`，保留双引号。用 PowerShell 传递未加引号的版本化路径可能截断目录。核对 CMakeCache.txt 后，用根目录的 `Omnora.exe --verify-workspaces` 核实子进程路径和工作窗口的关闭重开。正式安装包使用独立的 NSIS 流程。
+
+Windows 构建机需在 PATH 中提供 Go 1.26 或更高版本（WebP 解码依赖已随源代码提供），或向 CMake 传入 `-DOMNORA_GO_EXECUTABLE=<go.exe 完整路径>`。本机使用临时工具链 `.dev/sg110/go/bin/go.exe`，未安装到系统。用全新构建目录，特别是修改 Qt 控制器头文件后。运行 `Omnora.exe --verify-network-media` 离线检查入口、识别、去重、反选和 TXT。打包时需包含同目录的 `OmnoraNetworkMedia.exe`，终端用户无需安装 Go。
+
+## 本机回退与旧版清理
+
+当前回退副本为升级拾光前的同版本 `build/Omnora-3.1.3-Modules/Omnora.exe`。需要回退时先正常退出万象，再直接打开回退版。
+
+下一次本地交付时，先验证新程序、根目录启动器和安装包摘要，再将本次使用的程序留作唯一回退副本。核对路径后清理更早的闲置构建、重复安装包和本轮临时副本。遇到在用文件，等正常退出后再核对清理。不要强制结束进程，也不要按版本号批量删除源码、工作树、依赖、用户文件或历史文档。
 
 ## 3.1.1 回归入口
 
@@ -10,7 +22,7 @@
 
 ## 在新电脑上启动开发
 
-从 Windows x64 开始。准备 Git、PowerShell 7、Visual Studio 2022 的「使用 C++ 的桌面开发」工作负载、CMake 3.21+、Qt 6.8.3 的 MSVC 2022 x64 套件、Python 3.11+ 和 Go 1.26+。Windows 安装包流水线使用 Python 3.13。克隆地址和 Qt 路径示例如下，Qt 路径按新电脑的安装位置替换。
+从 Windows x64 开始。准备 Git、PowerShell 7、Visual Studio 2022 的「使用 C++ 的桌面开发」工作负载、CMake 3.21+、Qt 6.8.3 的 MSVC 2022 x64 套件和 Python 3.11+。Windows 安装包流水线使用 Python 3.13。克隆地址和 Qt 路径示例如下，Qt 路径按新电脑的安装位置替换。
 
 ```powershell
 git clone https://github.com/astra-xr/Omnora.git
@@ -80,7 +92,16 @@ $test.ExitCode
 
 源码相同版本可从标签检出。任务历史位于本机 `%LOCALAPPDATA%\Omnora\tasks.sqlite`，用户偏好也保存在本机。需要迁移私人数据时，在两台设备之间单独备份。提交到 GitHub 的测试资料应使用公开素材或合成样本。
 
-使用[本地直发](LOCAL-RELEASE.md)或[云端安装包工作流](../../.github/workflows/release-windows.yml)，同一版本只选择一条路径。推送发行说明默认触发云端发布。本地直发提交标题以 `[local-release]` 开头。先核对分支、任务、草稿、版本与标签，禁止覆盖已发布附件。发布任务中断后优先复用已验证产物，按摘要补传缺件。
+### 同步源码与发布
+
+默认使用[本机直发](LOCAL-RELEASE.md)。在独立 Git 工作树中准备以 `[local-release]` 开头的发布提交，运行本地构建、标准测试账户验收和摘要检查。通过后正常快进同步、核对 CI 及同版本任务，再上传已验收的附件。云端安装包仅保留[手动入口](../../.github/workflows/release-windows.yml)，不得并行触发。首次同步这批改动时也要保留发布标记。本机入口为 `scripts/release-local.ps1`，基线仓库在 `.dev/direct/repo`。下方第 5、6 步仅适用于明确选择的云端备用流程。
+
+1. 本机项目根目录是源码副本。同步前先核对目标 Git 仓库、远端 `main` 和基线提交。在源码根目录运行 `python -X utf8 scripts/preview_sync.py <本地目标仓库路径>`。这一步只读取本机文件，不联网、不暂存。用 `--json` 查看全部路径。比较依据是目标仓库的 HEAD，不能代替核对远端或解决冲突。
+2. 逐项核对 `changed` 和 `new`，尤其注意本机旧文档是否落后于远端。跳过 `eol_only`，保留 `missing` 所列的远端文件。单独复核大文件和链接等 `review` 项。`pages` 和 `release` 分别包含可能触发部署和发布的文件，只在对应操作获授权时纳入。不要把整个源码目录覆盖到 Git 工作树。
+3. 用干净的同步工作树准备一次增量提交，校对差异后正常快进推送。若遇到超时，先回读远端提交和 Actions 状态，再决定是否重试。不要因登录窗口卡住就逐文件重新上传。工作流、配套脚本与测试需一起同步。仅根目录 Markdown、文档 Markdown 或站点改动时跳过普通推送 CI，PR 和手动检查保留。站点工作流独立运行。
+4. 发布前对齐 CMake、worker 模块、包版本、README 和发行说明，核对既有任务、标签、草稿和正式版。本地直发使用 `packaging/windows/release-notes.md` 作为发布说明。工作流更新同步后，推送该文件不再触发云端安装包构建。[第三方依赖与分发](../DEPENDENCIES.md)
+5. 构建产物保留三天。全新安装冒烟和各历史版本升级回滚并行，逐项验证同一安装包摘要，全部通过后才能发布。OCR 程序和对应源码成套缓存。变更引擎配方会使旧缓存失效，需强制重建时更新缓存键。变更 FFmpeg 或 Whisper 时同步核对引擎脚本和发布工作流中的文件名、来源与摘要。
+6. 如果同一提交只有安装、升级或发布环节临时失败，优先在原任务选「Re-run failed jobs」。未过期且构建成功时可复用其安装包。仅补传与原提交、标题和说明一致的自动化草稿所缺的附件。已有文件按 SHA-256 核对，禁止覆盖。遇到残留未完成的附件、不同提交、已有标签或正式版时停止核对。修复源码后必须重建。发布后复核公开页面及下载。
 
 ## 本机 x64 安装器
 

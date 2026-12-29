@@ -567,14 +567,16 @@ void Controller::checkEngines(const QVariantMap &paths, bool save) {
   return;
  }
  saveEngines = save;
- inspection.start("check-engines", 75000, {}, &candidateEngines);
+ // The sequential probes include a cold LibreOffice startup and OCR.
+ inspection.start("check-engines", 120000, {}, &candidateEngines);
 }
 
 void Controller::checkBundledEngines() {
  if (inspecting()) return;
  saveEngines = false;
  candidateEngines.clear();
- inspection.start("check-bundled-engines", 120000);
+ // Bundled probes also read engine versions and run local speech inference.
+ inspection.start("check-bundled-engines", 180000);
 }
 
 void Controller::previewPdf(const QVariantList &inputs, int remaining) {

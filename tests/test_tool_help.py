@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HELP = ROOT / 'worker' / 'formabox' / 'help'
 QML = ROOT / 'desktop' / 'qml'
 PAGES = frozenset('page.' + name for name in (
-    'network image reader pages viewer projects pdf video audio documents data files privacy '
+    'feidu lueying zhaixing network image reader pages viewer projects pdf video audio documents data files privacy '
     'home catalog favorites automation history settings flowEditor flowRules flowPreview '
     'library studyArchive studyReview libraryReference results comparison draft engines update '
     'extension nativeExtension presets commandPalette applicationLog singleTaskLog executionLog taskDiagnostics'
@@ -87,7 +87,12 @@ def test_distinct_help_pages_and_coverage(merged):
     routes = {'page.' + key for key in re.findall(r'\{id: "([a-z]+)", label: ',
                   (QML / 'ToolNavigation.js').read_text('utf-8'))}
     bound = set(re.findall(r'"(page\.[A-Za-z]+)"', qml))
-    assert PAGES <= bound | routes, (PAGES - bound - routes)
+    # WorkWindowPage binds the help topic to the selected native registry entry.
+    native = (ROOT / 'desktop/workspaces.cpp').read_text('utf8')
+    assert '"page." + entry.id' in qml and '"page." + pane.entry.id' in qml
+    windows = {'page.' + name for name in re.findall(r'\{"([a-z]+)", "[A-Z][a-z]+", QT_TRANSLATE_NOOP', native)}
+    assert windows == {'page.feidu', 'page.lueying', 'page.zhaixing'}
+    assert PAGES <= bound | routes | windows, (PAGES - bound - routes - windows)
     for identifier, guide in merged['pages'].items():
         try:
             _check(guide)

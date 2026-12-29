@@ -57,7 +57,9 @@ def test_office(ctx, engine):
         archive.writestr('word/document.xml',
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             '<w:body><w:p><w:r><w:t>FormaBox Engine Test</w:t></w:r></w:p></w:body></w:document>')
-    pdf, = office_export(ctx, [path], "pdf", timeout=25, executable=engine)
+    # Creating a clean LibreOffice profile on Windows can take over 25 seconds.
+    timeout = 60 if os.name == 'nt' else 25
+    pdf, = office_export(ctx, [path], "pdf", timeout=timeout, executable=engine)
     document = PdfReader(pdf)
     if len(document.pages) != 1 or 'FormaBox Engine Test' not in (document.pages[0].extract_text() or ''):
         raise RuntimeError('转换结果缺少测试文档正文')

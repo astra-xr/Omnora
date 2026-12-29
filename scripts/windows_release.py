@@ -105,12 +105,29 @@ def publish(version, sha, files, notes, *, author="github-actions[bot]", before_
         if before_write:
             before_write()
         draft = api("releases", "POST", expected)
-    # Never retry a write blindly. Read the draft again even if the CLI timed out.
+    # Keep a record of verified attachments across eventually consistent reads.
+    remaining = set(missing_assets(draft, expected, files, author))
+    upload_succeeded = False
     for attempt in range(4):
-        current = lookup(tag)
-        if not current or current["id"] != draft["id"]:
-            raise ValueError("Release draft changed during publication")
-        pending = missing_assets(current, expected, files, author)
+        for delay in (0, 2, 4, 8, 16):
+            if delay:
+                time.sleep(delay)
+            current = lookup(tag)
+            if current is None:
+                continue
+            if current["id"] != draft["id"]:
+                raise ValueError("Release draft changed during publication")
+            pending = missing_assets(current, expected, files, author)
+            remaining.intersection_update(pending)
+            if len(remaining) != len(pending):
+                # Keep newly confirmed files even when this read omits older ones.
+                continue
+            if not pending or not attempt:
+                break
+            if not upload_succeeded and delay >= 4:
+                break
+        else:
+            raise ValueError("Release draft or attachment list not confirmed. Check the draft before retrying.")
         if not pending:
             break
         if attempt == 3:
@@ -119,8 +136,7 @@ def publish(version, sha, files, notes, *, author="github-actions[bot]", before_
             before_write()
         print(f"Uploading {len(pending)} remaining attachment(s)", flush=True)
         result = subprocess.run(["gh", "release", "upload", tag, *map(str, pending), "--repo", REPO])
-        if result.returncode:
-            time.sleep(5 * (attempt + 1))
+        upload_succeeded = result.returncode == 0
     update = {"draft": False}
     if not preview:
         update["make_latest"] = "true"

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>拾光 · B 站 · 抖音</title><link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
+<script src="/studio.js" defer></script><script src="/issues.js" defer></script><script src="/history.js" defer></script><script src="/relocate.js" defer></script><script src="/cache.js" defer></script></head>
+<body>
+<svg class="sprites" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.8 13A9 9 0 1 1 11 3.2a7.1 7.1 0 0 0 9.8 9.8Z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.8 2.8 0 0 1 5.5.6c0 2.1-2.8 2-2.8 4.1M12 17h.01"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 17V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v2M3 18l1.6-6.4A2 2 0 0 1 6.5 10H21a1 1 0 0 1 1 1.3l-1.7 6.8a2.3 2.3 0 0 1-2.2 1.8H5a2 2 0 0 1-2-2Z"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 12h6m-6 4h4"/><rect x="9" y="3" width="6" height="4" rx="1.5"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m4 0-1 13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m5 4v7m4-7v7"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v3.5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V15"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="i-retry" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.7 7.4M3 5v6h6"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M10 8.5v7l5.5-3.5Z"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 6 5 9 8 11 3-2 8-5 8-11V5Z"/><path d="m8.5 12 2.4 2.4 4.8-5"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-9 9m9 1v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4"/></symbol>
+</svg>
+<div class="shell">
+<header><div class="brand"><img src="/logo.svg" width="37" height="37" alt=""><b>拾光</b><span>B 站 · 抖音</span></div>
+<div class="row"><button id="historyBtn">下载历史</button><button id="browserSettings">浏览器</button><button id="account">B 站登录</button><button id="help"><svg><use href="#i-help"/></svg>使用说明</button><button class="square" id="theme" aria-label="切换深浅色" title="切换深浅色"><svg><use id="themeIcon" href="#i-moon"/></svg></button><button id="quitApp" title="退出拾光并释放窗口">退出</button></div></header>
+<main>
+<section class="composer">
+<div class="heading"><div class="sources"><button id="links" aria-pressed="true">作品链接</button><button id="searchTab">关键词搜索</button><button id="spaceTab">UP 主投稿</button><button id="listTab">收藏与系列</button><button id="laterTab">稍后再看</button></div>
+<div class="options"><div class="select"><select id="quality" aria-label="画质偏好"><option value="best">画质优先</option><option value="compat">兼容优先</option></select><svg><use href="#i-down"/></svg></div></div></div>
+<div id="entry">
+<textarea aria-label="作品链接" id="input" spellcheck="false" maxlength="50000" placeholder="粘贴 B 站、抖音分享文案或链接，支持 BV / av 号与混合批量下载…"></textarea>
+<div class="inputbar"><div class="row"><button id="paste"><svg><use href="#i-copy"/></svg>粘贴</button><button id="import">导入 TXT</button><input hidden id="txt" type="file" accept=".txt,text/plain"><button id="reset" hidden>清空</button></div><span id="counter">Ctrl + Enter 快速下载</span></div>
+</div>
+<div class="studioBar"><button id="settingsBtn">下载设置</button><span id="configHint"></span><button id="probe">预估首条</button><label><input type="checkbox" id="watch"> 监听剪贴板</label></div>
+<p id="estimate" hidden></p><div id="draftBanner" hidden><span id="draftTime"></span><button id="loadDraft">恢复草稿</button><button id="deleteDraft">删除草稿</button></div><div class="bottom">
+<div class="location"><button id="open" title="打开保存目录"><svg><use href="#i-folder"/></svg><span id="path">正在读取保存目录…</span><svg class="out"><use href="#i-external"/></svg></button><button id="choose">更改</button></div>
+<div class="row"><button id="returnReview" hidden>返回采集</button><button id="inspect">批量采集</button><button id="add" class="primary"><svg><use href="#i-save"/></svg><span>开始下载</span></button></div>
+</div>
+</section>
+<section class="queue">
+<div class="heading qhead"><h2>下载队列 <span id="total">0</span></h2>
+<div class="row filters" role="group" aria-label="筛选下载任务">
+<button data-tab="all" aria-pressed="true">全部</button><button data-tab="active">进行中</button><button data-tab="paused">已暂停</button><button data-tab="partial">部分完成</button><button data-tab="done">已完成</button><button data-tab="failed">失败</button>
+</div><button id="issuesBtn" hidden>处理异常</button><button id="clear" title="清理已结束的任务，不删除文件" aria-label="清理已结束的任务" class="square" disabled><svg><use href="#i-trash"/></svg></button></div>
+<div class="studioBar queuebar"><input id="queueSearch" hidden type="search" aria-label="搜索下载队列" placeholder="搜标题、作者、编号、原因"><button id="pauseAll">全部暂停</button><button id="resumeAll">全部继续</button><button id="cacheBtn" hidden title="检查筛选结果中暂停或失败的任务">检查断点</button><button id="clearDone" title="不删除文件或历史记录，保留失败及部分完成任务">移除已完成</button><span id="queueInfo"></span><button id="retryAll" hidden title="重试整个队列的失败项，补齐部分完成项">全部重试与补齐</button><button id="exportIssues" hidden>导出全部异常</button></div><div id="list"></div>
+<div class="empty" id="empty">
+<svg class="illustration" width="180" height="94" viewBox="0 0 180 94" aria-hidden="true">
+<defs><linearGradient id="panel" x1=".2" y1="0" x2=".9" y2="1"><stop stop-color="#e5eeff"/><stop offset="1" stop-color="#aac4fd"/></linearGradient><linearGradient id="button" x1="0" y1="0" x2=".8" y2=".9"><stop stop-color="#619ffe"/><stop offset="1" stop-color="#4163e9"/></linearGradient></defs>
+<ellipse cx="90" cy="80" rx="67" ry="5" fill="#789df3" opacity=".12"/>
+<g transform="rotate(-13,84,49)"><rect x="44" y="13" width="72" height="53" rx="10" fill="#b7d0fd" opacity=".9"/><rect x="48" y="17" width="64" height="45" rx="7" fill="#dbe8ff"/></g>
+<g transform="rotate(6,94,47)"><rect x="56" y="20" width="76" height="55" rx="10" fill="url(#panel)" stroke="#f8fbff" stroke-width="2"/><path d="M65 29h58M65 66h58" stroke="#fff" stroke-width="3.2" stroke-dasharray="4 6" stroke-linecap="round" opacity=".82"/>
+<path d="M87 38q0-3 3-1.4l15 8.8q3 1.8 0 3.6l-15 8.8Q87 59 87 56Z" fill="#fff"/></g>
+<circle cx="128" cy="66" r="15" fill="url(#button)" stroke="#f1f6ff" stroke-width="2"/><path d="M128 59v12m-5-5 5 5 5-5" stroke="#fff" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"/>
+<path d="M26 35h8m-4-4v8m112-22h9m-4.5-4.5v9" stroke="#83acf9" stroke-linecap="round" stroke-width="2.5"/><circle cx="151" cy="44" r="2.6" fill="#bfccfe"/><circle cx="36" cy="67" r="2" fill="#8cb5fc"/></svg>
+<b id="emptyTitle">还没有下载任务</b><span id="emptyText">添加作品后，可以在这里查看进度和打开文件夹</span>
+</div>
+</section>
+</main>
+<footer><span><svg><use href="#i-shield"/></svg>仅下载自己发布或已获授权的作品</span><span>拾光 &nbsp; v2.0.8</span></footer>
+</div>
+<dialog class="wide" id="settingsPane"><div class="heading"><h2>下载设置</h2><button data-close>关闭</button></div>
+<form id="settingsForm"><h3>队列与网络</h3><div id="netFields" class="grid"></div>
+<h3>保存内容</h3><div id="outFields" class="grid"></div><p id="ffHint"></p>
+<h3>画质偏好</h3><div id="qualityFields" class="grid"></div><label><input type="checkbox" id="Strict"> 缺少匹配画质时停止，不自动替代</label>
+<h3>文件整理与工作流</h3><div id="flowFields" class="grid"></div>
+<input id="Template" placeholder="{UP主}/{合集名称}/{序号}-{视频标题}-{画质}" maxlength="140" aria-label="命名模板">
+<p>可用变量　{平台} {UP主} {合集名称} {序号} {视频标题} {分P} {画质} {编号} {日期}。斜线分层，留空自动命名。</p>
+<p>学习资料会附加 M4A 和 SRT。万象清单只生成本地 JSON，不会启动万象。画质和内容设置用于新任务。</p>
+<div class="heading"><span id="cfgError" role="alert"></span><button class="primary" type="submit">保存设置</button></div></form></dialog>
+<dialog class="wide" id="historyPane" aria-labelledby="histHeading">
+<div class="heading"><h2 id="histHeading">下载历史</h2><div class="row"><button id="forget">清除历史</button><button id="historyClose" data-close>关闭</button></div></div>
+<div class="tools histTools">
+<input type="search" id="histFilter" aria-label="搜索历史" placeholder="搜索标题、作者、编号或路径">
+<select id="histStatus" aria-label="按本地状态筛选"><option value="">全部状态</option><option value="canRepair">可补齐</option><option value="ready">文件齐全</option><option value="verified">校验通过</option><option value="changed">内容变化</option><option value="unverified">无校验记录</option><option value="partial">部分缺失</option><option value="missing">全部缺失</option><option value="blocked">无法检查</option><option value="unknown">未检查</option></select>
+<button id="scanHistory" title="快速检查原路径和大小">检查文件</button><button id="verifyHistory" title="读取当前筛选范围内的文件并比对 SHA-256">校验内容</button><button id="locateHistory" title="在新文件夹中查找当前筛选结果">重新定位</button><button id="histExport">导出 CSV</button>
+</div>
+<div id="histSummary"></div>
+<div id="records"></div>
+<div id="histMessage" role="status"></div>
+<div class="histBottom"><label><input id="histAll" type="checkbox"> 全选可补齐项</label><span id="histPicked"></span><button id="histRepair" class="primary" disabled>补齐所选</button></div>
+</dialog>
+<dialog class="wide" id="locatePane" aria-labelledby="locateTitle">
+<div class="heading"><h2 id="locateTitle">重新定位文件</h2><button id="locateClose">关闭</button></div>
+<p class="locIntro">在新文件夹及其子目录中查找整组移走的文件。只更新历史和关联任务的路径，不改动磁盘文件，也不修改默认下载目录。</p>
+<div class="tools locControls"><select id="locPage" aria-label="选择查找范围"></select><button id="locPick">选择新文件夹</button><button id="locStop" hidden>停止查找</button></div>
+<div id="locRoot" hidden></div>
+<div class="locLine" id="locReview" hidden><label><input type="checkbox" id="locAll"> 全选匹配项</label><span id="locCount"></span><label><input type="checkbox" id="locMatched"> 只看匹配</label></div>
+<div id="locRows" hidden></div>
+<div id="locMessage" role="status"></div>
+<div class="locLine locBottom"><span>有校验值时比对 SHA-256，其余按文件名和大小匹配。</span><button class="primary" id="locApply" disabled>更新所选路径</button></div>
+</dialog>
+<dialog class="wide" id="cachePane" aria-labelledby="cacheTitle">
+<div class="heading"><h2 id="cacheTitle">检查断点</h2><button data-close>关闭</button></div>
+<p>仅检查当前筛选中暂停或失败的任务。检查不会联网、删除文件或启动下载。能否续传还取决于来源和画质是否匹配。</p>
+<div class="tools"><button id="cacheScan">停止检查</button><span id="cacheMessage" role="status"></span></div>
+<progress id="cacheProgress" max="1" value="0"></progress>
+<div id="cacheList"></div>
+</dialog>
+<dialog id="jobInfo" class="wide"><div class="heading"><h2>任务详情</h2><button data-close>关闭</button></div><div id="jobBody"></div><div class="tools"><button id="copyInfo">复制详情</button><button id="showSaved">打开保存目录</button></div></dialog>
+<dialog id="issuesPane" class="wide" aria-labelledby="issuesHeading">
+<div class="heading"><h2 id="issuesHeading">处理异常</h2><button data-close>关闭</button></div>
+<p id="issueIntro">选择需要重试的作品。部分完成的任务会优先复用已保存文件。</p>
+<div class="tools issueQueries">
+<input id="issueQuery" type="search" placeholder="搜索作品、作者、编号或错误" aria-label="搜索异常任务">
+<select id="issueState" aria-label="按任务状态筛选"><option value="">全部状态</option><option value="failed">失败</option><option value="partial">部分完成</option></select>
+<select id="issueReason" aria-label="按异常原因筛选"><option value="">全部原因</option></select>
+<button id="resetIssues">重置筛选</button></div>
+<div class="issueControls"><label><input type="checkbox" id="pickIssues"> 全选当前结果</label><span id="issueCount"></span></div>
+<div id="issueList"></div>
+<p id="issueMessage" role="status"></p>
+<div class="issueFooter"><label><input type="checkbox" id="includePaths"> 导出文件路径</label>
+<select id="issueFormat" aria-label="异常清单格式"><option value="xlsx">Excel</option><option value="csv">CSV</option><option value="json">JSON</option></select>
+<button id="exportPicked">导出结果</button><button class="primary" id="retryPicked" disabled>重试所选</button></div>
+</dialog>
+<dialog id="manual">
+<div class="heading"><h2>使用说明</h2><button class="square" id="dismiss" aria-label="关闭"><svg><use href="#i-x"/></svg></button></div>
+<h3>历史文件检查</h3><p>点击「下载历史」中的「检查文件」，快速核对原路径、文件类型和已记录的大小。点击「校验内容」逐条读取当前筛选范围内的文件，与保存的 SHA-256 比对。内容有变化不一定是损坏，也可能是人工编辑。补齐时原文件保留。旧记录可在确认文件可信后建立校验记录，用于今后比对。文件整组移动后可点「重新定位」，选择新文件夹，预览并确认更新路径。可筛选并补齐缺项，原文件不会被覆盖。若文件只移动了一部分，请先将同组文件放到一起。补齐完成后请再次检查。</p><h3>处理异常</h3><p>队列支持按作者、标题、编号和错误文字搜索。「处理异常」可按状态和原因进一步筛选，切换筛选时仅保留仍可见的勾选。重试沿用原输出设置，修改画质等设置后需重新添加链接。未勾选时导出当前结果，勾选后只导出所选。异常分类和建议根据错误文字推断，请同时查看原始提示。</p><h3>分批下载</h3><p>按列表顺序提交勾选项，包含筛选外的选择。队列空位不足时仅提交前面能放下的部分。通过「返回采集」继续处理余下选择，退出前请重新保存草稿。点「排除已有」可按当前输出设置排除队列中、已保存和待补齐的项目，支持撤销。若原任务只留下短链且仍未解析，可能要在下载时才能识别重复。</p><h3>批量选择与草稿</h3><p>按范围选择只替换指定视频的勾选，支持 1-5,8,12。手动保存的草稿包含链接、标题、作者、分 P 和采集进度，可从主页面恢复。恢复后点「继续采集」处理剩余链接，已失败的项目可单独重试。</p><h3>双平台队列</h3><p>作品链接支持 B 站和抖音混合添加。搜索、列表、字幕、弹幕与登录仅用于 B 站。抖音遇到动态页面时可能打开独立浏览器。剪贴板监听默认关闭，仅在窗口前台读取并填入支持的链接。</p>
+<h3>暂停和恢复</h3><p>点击队列标题可查看任务详情。部分完成时可点击「补齐缺项」，或使用「重试与补齐」批量处理。清理记录前请先补齐所需文件。暂停后可在队列中点「检查断点」，查看当前筛选结果里的视频和音频缓存。暂停保留缓存，取消或清理失败任务会删除对应缓存。服务器需支持范围请求并提供有效校验信息才能续传。重启后请点击全部继续。部分成功时可查看缺失输出原因。</p><h3>官网采集与登录</h3><p>搜索或读取 UP 主投稿会打开独立浏览器，请保留此窗口。可跨页勾选，直接下载默认取第一 P。登录时仅在 B 站官网扫码确认，回到拾光点「确认登录」。保留原登录标签页在 B 站首页。退出临时会话后将关闭整个独立窗口。</p><h3>批量下载</h3><p>粘贴 B 站普通视频链接、分享短链或编号，每批最多 200 条。链接带 p 参数时下载指定分 P，其余默认下载第 1 P。点「批量采集」预览并筛选分 P。若作品带公开合集，可以继续读取合集中的其他视频。停止采集后仍能下载已解析的项目。</p>
+<h3>画质与格式</h3><p>按当前会话可用画质选择，兼容优先会优先选 H.264。分别下载视频和音频时进度按轨道显示，程序自动合并为 MP4。暂不支持付费、加密、直播及番剧。</p>
+<h3>文件与隐私</h3><p>目录和浏览器偏好保存在本机。登录会话使用独立临时浏览器目录，退出时尝试清理。同名文件自动编号。清理记录不删除文件。关闭界面会停止未完成的下载。请遵守平台规则，仅下载有权保存的作品。</p>
+<p><a href="/GO-LICENSE.txt" target="_blank">Go 许可</a> · <a href="/MP4FF-LICENSE.txt" target="_blank">mp4ff 许可</a></p></dialog>
+<dialog id="browserDialog">
+<div class="heading"><h2>浏览器设置</h2><button id="browserClose">关闭</button></div>
+<p id="browserNow"></p>
+<div id="browserOptions" role="radiogroup" aria-label="首选浏览器"></div>
+<p>主界面下次启动时生效。搜索、投稿和扫码登录在新官网会话中生效。已有窗口会继续使用当前浏览器。</p>
+<p id="browserNote" role="status"></p>
+<div class="heading"><button id="rescan">重新检测</button><button class="primary" id="saveBrowser">保存选择</button></div>
+</dialog>
+<dialog id="signin">
+<div class="heading"><h2>账号与官网窗口</h2><button id="leaveAccount">关闭</button></div>
+<p id="loginState" role="status"></p>
+<p>点击下方按钮，在独立浏览器中确认地址为 passport.bilibili.com，再用哔哩哔哩 App 扫码。登录成功并进入 www.bilibili.com 首页后，回到这里确认。</p>
+<p>登录期间请保留首页标签。画质取决于账号权限和片源。关闭临时会话会同时关闭采集窗口，并尝试清理本次浏览器数据。</p>
+<div class="tools"><button id="login">打开官网扫码</button><button id="verify" class="primary">确认登录</button><button id="logout">结束临时会话</button></div>
+</dialog>
+<dialog id="discover">
+<div class="heading"><h2 id="discoverTitle">关键词搜索</h2><button id="leaveSearch">关闭</button></div>
+<div class="tools"><input type="search" maxlength="300" id="term" aria-label="搜索关键词或 UP 主主页"><button id="go" class="primary">搜索</button></div>
+<div class="tools refine"><label>连续页数 <input id="pages" type="number" min="1" max="20" value="1"></label><label>最多 <input id="cap" type="number" min="1" max="200" value="200"> 条</label><button id="stopPages" hidden>停止翻页</button><button id="enrich">补全统计</button>
+<select id="order" aria-label="结果排序"><option value="">原始顺序</option><option value="Pubdate">最新发布</option><option value="View">播放最多</option><option value="Like">点赞最多</option><option value="Seconds">时长最长</option></select></div>
+<div class="tools refine"><input id="exclude" placeholder="排除词，空格分隔" aria-label="排除词"><label>最短 <input id="mins" type="number" min="0"> 分</label><label>最长 <input id="maxs" type="number" min="0"> 分</label><input type="date" id="fromDate" title="起始日期"> 至 <input type="date" id="toDate" title="截止日期"></div>
+<div class="tools"><button id="readPage">读取当前页</button><button id="nextPage">采集下一页</button><button id="bulk">全选筛选结果</button><button id="cardFree" hidden>移除已完成</button><button id="resetFilters">重置筛选</button><button id="unpick">清空选择</button></div>
+<p id="message" role="status"></p>
+<div id="cards"></div>
+<div class="heading"><span id="cardCount"></span><div><select id="cardFmt"><option>xlsx</option><option>csv</option><option>json</option></select><button id="cardExport">导出</button></div><div class="row"><button id="reviewCards">查看分 P</button><button id="downloadCards" class="primary">下载所选</button></div></div>
+</dialog>
+<dialog id="parts">
+<div class="heading"><h2>批量采集</h2><div class="row"><button id="saveDraft" title="只在本机保存这次采集进度和勾选项">保存草稿</button><button id="back">关闭</button></div></div>
+<div class="heading"><span id="summary" aria-live="polite"></span><button id="stop">停止采集</button></div>
+<span id="draftStatus" role="status"></span><progress id="scan" max="1" value="0"></progress>
+<div class="tools"><input id="find" type="search" placeholder="筛选标题、UP 主、BV 号或分 P" aria-label="筛选结果"><button id="checkAll">全选筛选结果</button><button id="none">取消筛选项勾选</button></div>
+<div class="tools" id="selectionTools">
+<button id="invert">反选当前结果</button><button id="defaults">还原链接选择</button><button id="resetParts">清空选择</button><label><input type="checkbox" id="onlyPicked"> 只看已选</label><span id="hiddenCount"></span>
+</div>
+<div id="rangeTools" class="tools" hidden><select id="rangeTarget" aria-label="选择分 P 所属视频"></select><input id="rangeInput" placeholder="如 1-5,8,12" aria-label="分 P 范围"><button id="setRange">按范围选择</button></div>
+<div class="tools"><button id="expand" hidden></button><button id="retryScan" hidden>重试解析失败项</button></div>
+<details id="problems" hidden><summary></summary><div></div></details>
+<div id="partList"></div>
+<div class="batchLine"><span id="room"></span><button id="freeSpace" hidden title="保留历史记录和文件，移除队列中已完成和已跳过的记录">移除已完成</button><button id="excludeExisting" title="按当前下载设置取消勾选队列、待补齐和已保存项目，支持撤销">排除已有</button><button id="undoExisting" hidden>撤销排除</button></div>
+<div id="batchReport" role="status"></div>
+<p id="partError" role="alert"></p>
+<div class="heading"><span id="selected"></span><div class="row"><select id="partFmt"><option>txt</option><option>xlsx</option><option>csv</option><option>json</option></select><button id="export">导出</button><button class="primary" id="apply">下载所选</button></div></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

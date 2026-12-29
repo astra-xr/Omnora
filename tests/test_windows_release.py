@@ -172,6 +172,69 @@ def test_partial_upload(monkeypatch, interrupt):
     assert calls == ([["b", "c"], ["c"]] if interrupt else [["b", "c"]])
 
 
+def test_delayed_draft_read_does_not_create_another(monkeypatch):
+    draft = candidate()
+    reads = iter([None, None, draft])
+    writes = []
+
+    def write(endpoint, method, data):
+        writes.append(method)
+        return draft if method == "POST" else dict(draft, draft=False, html_url="fixture")
+
+    monkeypatch.setattr(release, "lookup", lambda tag: next(reads))
+    monkeypatch.setattr(release, "api", write)
+    monkeypatch.setattr(release.time, "sleep", lambda seconds: None)
+    release.publish("1.2.3", "abcd", {}, "test\nnotes")
+    assert writes == ["POST", "PATCH"]
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_delayed_attachment_read_never_reuploads(monkeypatch, exit_code):
+    draft = candidate()
+    ready = dict(draft, assets=[uploaded("a")])
+    reads = iter([draft, draft, draft, ready])
+    attempts = []
+    monkeypatch.setattr(release, "lookup", lambda tag: next(reads))
+    monkeypatch.setattr(release.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(release.subprocess, "run",
+                        lambda args: attempts.append(args) or SimpleNamespace(returncode=exit_code))
+    monkeypatch.setattr(release, "api", lambda *args: dict(ready, draft=False, html_url="fixture"))
+    release.publish("1.2.3", "abcd", {Path("a"): "a"}, "test\nnotes")
+    assert len(attempts) == 1
+
+
+@pytest.mark.parametrize("disappears", [False, True])
+def test_unconfirmed_attachments_never_repeat_or_publish(monkeypatch, disappears):
+    draft = candidate()
+    if disappears:
+        draft["assets"] = [uploaded("a")]
+    attempts = []
+    monkeypatch.setattr(release, "lookup", lambda tag: candidate() if attempts else draft)
+    monkeypatch.setattr(release.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(release.subprocess, "run",
+                        lambda args: attempts.append(args) or SimpleNamespace(returncode=int(disappears)))
+    monkeypatch.setattr(release, "api", lambda *args: pytest.fail("unexpected publish"))
+    with pytest.raises(ValueError, match="not confirmed"):
+        release.publish("1.2.3", "abcd", {Path("a"): "a", Path("b"): "b"}, "test\nnotes")
+    assert len(attempts) == 1
+    assert attempts[0][4:-2] == (["b"] if disappears else ["a", "b"])
+
+
+def test_alternating_asset_subsets_do_not_repeat_uploads(monkeypatch):
+    draft = dict(candidate(), assets=[uploaded("a")])
+    other = dict(candidate(), assets=[uploaded("b")])
+    complete = dict(candidate(), assets=[uploaded("a"), uploaded("b")])
+    reads = iter([draft, draft, other, draft, draft, complete])
+    attempts = []
+    monkeypatch.setattr(release, "lookup", lambda tag: next(reads))
+    monkeypatch.setattr(release.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(release.subprocess, "run",
+                        lambda args: attempts.append(args) or SimpleNamespace(returncode=1))
+    monkeypatch.setattr(release, "api", lambda *args: dict(complete, draft=False, html_url="fixture"))
+    release.publish("1.2.3", "abcd", {Path("a"): "a", Path("b"): "b"}, "test\nnotes")
+    assert len(attempts) == 1 and attempts[0][4:-2] == ["b"]
+
+
 def test_new_draft_and_retry_limit(monkeypatch):
     state = []
 

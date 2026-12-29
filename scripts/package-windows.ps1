@@ -73,10 +73,41 @@ try {
     if ($LASTEXITCODE) { throw 'Desktop installation failed' }
     $mediaEngine = Join-Path $payload 'OmnoraNetworkMedia.exe'
     if (!(Test-Path -LiteralPath $mediaEngine -PathType Leaf) -or
-        (& $mediaEngine --version) -ne 'Shiguang 1.1.0 / Omnora IPC 1') {
-        throw 'The network media worker is missing or incompatible'
+        (Get-Item -LiteralPath $mediaEngine).VersionInfo.ProductVersion -notin @('2.0.8','2.0.8.0') -or
+        !(Test-Path -LiteralPath (Join-Path $payload 'licenses/network-media/Shiguang.txt')) -or
+        !(Test-Path -LiteralPath (Join-Path $payload 'licenses/network-media/mp4ff/LICENSE')) -or
+        (Get-FileHash -LiteralPath $mediaEngine).Hash -ne (Get-FileHash -LiteralPath (Join-Path $BuildDirectory 'OmnoraNetworkMedia.exe')).Hash) {
+        throw 'Missing, stale or incompatible Shiguang build'
     }
-    if ($LASTEXITCODE -ne 0) { throw 'Network media worker probe failed' }
+    function Test-ModuleVersion($module, $expected) {
+        # Windows GUI executables do not automatically join the PowerShell pipeline.
+        $probe = [System.Diagnostics.Process]::new()
+        try {
+            $probe.StartInfo.FileName = $module
+            $probe.StartInfo.Arguments = '--version'
+            $probe.StartInfo.UseShellExecute = $false
+            $probe.StartInfo.RedirectStandardOutput = $true
+            if (!$probe.Start() -or !$probe.WaitForExit(15000) -or $probe.ExitCode -ne 0 -or
+                $probe.StandardOutput.ReadToEnd().Trim() -ne $expected) {
+                throw "$expected startup probe failed"
+            }
+        } finally { $probe.Dispose() }
+    }
+    Test-ModuleVersion $mediaEngine 'Shiguang 2.0.8 / Omnora IPC 1'
+    foreach ($name in 'Feidu','Lueying','Zhaixing') {
+        $module = Join-Path $payload "modules/$name.exe"
+        $notice = Join-Path $payload "licenses/modules/$name/NOTICES.txt"
+        if (!(Test-Path -LiteralPath $module -PathType Leaf) -or
+            (Get-Item -LiteralPath $module).VersionInfo.ProductVersion -notin @('0.9.0', '0.9.0.0') -or
+            !(Test-Path -LiteralPath $notice -PathType Leaf) -or !(Get-Item -LiteralPath $notice).Length -or
+            (Get-FileHash -LiteralPath $module).Hash -ne (Get-FileHash -LiteralPath (Join-Path $BuildDirectory "modules/$name.exe")).Hash) {
+            throw "Missing, stale or incompatible workspace module $name"
+        }
+        Test-ModuleVersion $module "$name 0.9.0"
+    }
+    if (!(Test-Path -LiteralPath (Join-Path $payload 'licenses/modules/Lueying/gif-license.txt'))) {
+        throw 'Missing Lueying GIF license'
+    }
     Assert-ProductVersion (Join-Path $payload 'Omnora.exe')
     Assert-ProductVersion (Join-Path $payload 'omnora-cli.exe')
     $pythonDir = Join-Path $payload 'python'

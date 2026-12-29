@@ -1,0 +1,16 @@
+:root {
+  color-scheme: dark;
+  --ink: #f4f4f5;
+  --dim: #c1c2ca;
+  --panel: #1c1d24;
+  --line: #40414e;
+  --a: #bbb1ff;
+  --bg: #14151a;
+  --tint: #302b48;
+}
+section, .card { background: rgb(28 29 36 / 92%); backdrop-filter: blur(18px); }
+button.primary, .primary, .primary:hover, button.active, button[aria-selected="true"] { background: #6556b8; color: white; }
+input, textarea, select, option { color: var(--ink); background-color: var(--panel); }
+:focus-visible { outline: 2px solid #bcb2fc; outline-offset: 2px; }
+#drop { background: var(--tint); border-color: var(--a); }
+#record, #finish, #clock, #layoutStatus.error { color: #ee9d93; }

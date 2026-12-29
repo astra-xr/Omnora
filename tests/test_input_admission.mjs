@@ -121,7 +121,8 @@ test('a shared selection refresh reads each item once, even with mixed errors an
 test('the real batch picker ignores nonlocal URLs and repeated paths without folding case or moving existing inputs', () => {
     const sourceText = source('Main.qml')
     const add = sourceText.match(/^    (function addUrls\([^\n]*\) \{[\s\S]*?^    \})/m)[1]
-    const pick = new Function('inputs', 'backend', 'urls', add + '\nreturn {accepted: addUrls(urls), inputs}')
+    const plain = sourceText.match(/^    (function addPlainUrls\([^\n]*\) \{[\s\S]*?^    \})/m)[1]
+    const pick = new Function('inputs', 'backend', 'urls', 'mediaHandoff', plain + '\n' + add + '\nreturn {accepted: addUrls(urls), inputs}')
     const backend = {localPath: url => url.local || ''}
     const inputs = ['D:/资料/1.pdf', '__proto__']
     const urls = ['D:/资料/1.pdf', 'D:/资料/2.pdf', 'D:/资料/2.pdf', '__proto__', '', 'D:/资料/2.PDF', 'constructor']
@@ -130,4 +131,10 @@ test('the real batch picker ignores nonlocal URLs and repeated paths without fol
     assert.deepEqual(result.inputs, [...inputs, 'D:/资料/2.pdf', 'D:/资料/2.PDF', 'constructor'])
     assert.deepEqual(pick(inputs, backend, [{}]), {inputs, accepted:false})
     assert.equal(pick(inputs, backend, [{local:inputs[0]}]).inputs, inputs)
+    const mixed = [{local: 'D:/normal.json'}, {local: 'D:/拾光.OMNORA.JSON'}]
+    let pending
+    const staged = pick(inputs, backend, mixed, {begin(path, batch) {pending = {path, batch}}})
+    assert.equal(staged.inputs, inputs)
+    assert.deepEqual(pending, {path: mixed[1].local, batch: mixed})
+    assert.deepEqual(pick(inputs, backend, mixed.slice(0,1)).inputs, [...inputs, 'D:/normal.json'])
 })

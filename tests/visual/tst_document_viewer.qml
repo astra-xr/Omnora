@@ -128,6 +128,8 @@ Item {
             grid.forceActiveFocus()
             keyClick(Qt.Key_Left)
             compare(cell.text, "行2")
+            // Settle the table viewport after keyboard navigation before hit testing.
+            verify(waitForPolish(grid.Window.window, 2000))
             mouseClick(grid, 92, 15)
             compare(cell.text, "行1")
             const sections = part("viewerSections")

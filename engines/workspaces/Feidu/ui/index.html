@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>飞渡 · 局域网互传</title
+  ><link rel="icon" href="/icon.svg" /><link
+    rel="stylesheet"
+    href="base.css"
+  /><link rel="stylesheet" href="app.css" />
+  <link rel="stylesheet" href="omnora.css" />
+  <script defer src="base.js"></script>
+  <script defer src="folders.js"></script>
+  <script defer src="share.js"></script>
+  <script defer src="match.js"></script>
+  <script defer src="verify.js"></script>
+  <script defer src="skip.js"></script>
+  <script defer src="app.js"></script>
+  <body>
+    <header>
+      <div class="brand">
+        <img src="icon.svg" alt="" /><b>飞渡</b><small>FEIDU · 0.9.0</small>
+      </div>
+      <div class="spacer"></div>
+      <span class="pill">局域网互传</span
+      ><a href="help.txt" target="_blank" rel="noopener" style="font-size: 14px"
+        >帮助</a
+      ><button id="quit">退出</button>
+    </header>
+    <div id="toast" role="status" hidden></div>
+    <main class="grid">
+      <div class="stack">
+        <section id="host" hidden>
+          <div class="bar">
+            <h2 class="grow">设备连接</h2>
+            <span class="pill" id="state">未开启</span>
+          </div>
+          <div id="config">
+            <p>在同一个可信 Wi-Fi 下，手机扫码即可传文件，无需安装客户端。</p>
+            <div class="bar">
+              <label class="expiryField"
+                >分享模式<select id="access">
+                  <option value="both">双向互传</option>
+                  <option value="readonly">访客只读</option>
+                  <option value="inbox">电脑仅接收</option>
+                </select></label
+              >
+              <small id="accessTip"
+                >配对后可互传文件、查看和修改共享文本。</small
+              >
+              <label id="quotaBox" class="expiryField" hidden
+                >接收上限<input
+                  type="number"
+                  id="quota"
+                  min="0"
+                  max="1048576"
+                  value="1024"
+                />MiB<small>0 表示不限</small></label
+              >
+              <label class="expiryField"
+                >分享时限
+                <select id="minutes">
+                  <option value="0">手动停止</option>
+                  <option value="5">5 分钟</option>
+                  <option value="15">15 分钟</option>
+                  <option value="30">30 分钟</option>
+                  <option value="60">1 小时</option>
+                  <option value="120">2 小时</option>
+                  <option value="custom">自定义</option>
+                </select>
+                <input
+                  id="customMinutes"
+                  hidden
+                  aria-label="分钟数"
+                  type="number"
+                  min="1"
+                  max="720"
+                  value="10"
+              /></label>
+              <small hidden id="expireNote"
+                >从开启分享时计时，到期自动断开设备，进行中的传输也会中断。</small
+              >
+              <select id="ip" class="grow"></select
+              ><button class="primary" id="start">开启分享</button>
+            </div>
+          </div>
+          <div hidden id="link">
+            <div id="scan">
+              <img id="qr" alt="配对二维码" />
+              <p>
+                请用系统浏览器扫描。使用临时自签名证书，若无法核对证书，请勿连接。
+              </p>
+              <details>
+                <summary>查看地址与证书指纹</summary>
+                <div id="url"></div>
+                <button id="cp">复制链接</button>
+                <p>SHA-256</p>
+                <code id="fp"></code>
+              </details>
+            </div>
+            <div id="ask" hidden>
+              <hr />
+              <b id="device"></b>
+              <p>核对两端的配对码，一致后允许访问本次共享区。</p>
+              <h1 id="pin"></h1>
+              <div class="bar">
+                <button id="yes" class="primary">允许</button
+                ><button id="no">拒绝</button>
+              </div>
+            </div>
+            <div id="peer"></div>
+            <div id="timeBar" class="bar" hidden>
+              <b class="grow" id="hostTime"></b
+              ><button id="extend">延长 15 分钟</button>
+            </div>
+            <hr />
+            <button id="stop">停止分享</button>
+          </div>
+        </section>
+        <section id="join" hidden>
+          <h2>连接电脑</h2>
+          <p id="hint">正在申请配对…</p>
+          <b hidden id="guestTime"></b>
+          <h1 id="code"></h1>
+        </section>
+        <section id="receipt" hidden>
+          <h2>本次接收</h2>
+          <div id="receiptTotal"></div>
+          <progress hidden id="usage" max="1"></progress
+          ><small id="receiptLeft"></small>
+        </section>
+        <section id="textcard" hidden>
+          <h2>共享文本</h2>
+          <textarea
+            id="msg"
+            rows="4"
+            placeholder="粘贴链接、笔记或一段文字"
+          ></textarea>
+          <div class="bar">
+            <button id="post" class="primary">发送文本</button
+            ><button id="copy">复制</button><button id="clear">清空</button>
+          </div>
+          <p id="incoming" hidden>
+            对方更新了文本。<button id="load">载入</button>
+          </p>
+        </section>
+      </div>
+      <div class="stack" id="work" hidden>
+        <section id="sendCard">
+          <div class="bar">
+            <h1 class="grow">发送文件</h1>
+            <button id="open">接收目录</button>
+          </div>
+          <div id="drop">
+            <svg
+              width="48"
+              height="48"
+              viewBox="0 0 48 48"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M24 30V6m-9 9 9-9 9 9M6 28v9a4 4 0 004 4h28a4 4 0 004-4v-9"
+              />
+            </svg>
+            <h3>拖放文件或文件夹到这里</h3>
+            <div class="bar">
+              <label class="button primary"
+                >选择文件<input id="file" type="file" multiple hidden /></label
+              ><label class="button"
+                >选择文件夹<input
+                  id="folder"
+                  type="file"
+                  webkitdirectory
+                  multiple
+                  hidden
+              /></label>
+            </div>
+          </div>
+          <div class="bar">
+            <label
+              ><input
+                id="safeResume"
+                type="checkbox"
+                checked
+              />刷新后可续传</label
+            ><small>大于 4 MiB 的文件发送前会先读取一遍进行校验。</small>
+          </div>
+          <div class="bar">
+            <label
+              ><input type="checkbox" id="skipSame" />跳过内容相同的文件</label
+            ><small
+              >按 SHA-256
+              核对本端已发送的文件，改名也会跳过。仅接收模式下，访客只核对本页开启查重后发送的文件。</small
+            >
+          </div>
+          <div id="scanFolder" class="bar" hidden>
+            <small class="grow" id="folderProgress" role="status"></small
+            ><button id="folderCancel">取消读取</button>
+          </div>
+          <div hidden id="recovery">
+            <hr />
+            <h3>待恢复的传输</h3>
+            <small
+              >仅本次运行有效。重新选择原文件，校验一致后从上次位置继续。</small
+            >
+            <div id="pendingFiles"></div>
+          </div>
+          <div class="bar" id="qbar" hidden>
+            <small class="grow" id="summary"></small
+            ><button id="retry">重试失败项</button>
+          </div>
+          <div id="jobs"></div>
+          <details id="skipLog" hidden open>
+            <summary id="skipSummary"></summary>
+            <div id="skipRows"></div>
+            <button id="skipClear">清空跳过记录</button>
+          </details>
+          <small id="note"></small>
+        </section>
+        <section id="sharedCard">
+          <div class="bar">
+            <h2 class="grow">本次共享</h2>
+            <button id="bundle" hidden>全部保存为 ZIP</button
+            ><span id="count" class="pill"></span>
+          </div>
+          <div id="filters" hidden>
+            <div class="bar">
+              <input
+                type="search"
+                id="filter"
+                placeholder="搜索文件名或文件夹"
+                class="grow"
+              /><select id="from">
+                <option value="">全部来源</option>
+                <option>电脑</option>
+                <option>设备</option>
+              </select>
+              <select id="order">
+                <option value="newest">最新优先</option>
+                <option value="name">按名称</option>
+                <option value="size">从大到小</option>
+              </select>
+            </div>
+            <div class="bar">
+              <label><input id="treeMode" type="checkbox" />文件夹视图</label
+              ><button id="selectVisible">全选匹配</button
+              ><button id="deselect">清空选择</button
+              ><small class="grow" id="picked"></small
+              ><button id="savePicked" class="primary">保存所选 ZIP</button>
+            </div>
+          </div>
+          <div id="folderHint" hidden>
+            <nav id="folderNav" class="bar" aria-label="当前目录"></nav>
+            <small
+              >目录数量和打包范围随筛选条件变化，包含下级文件。勾选可跨目录保留。</small
+            >
+          </div>
+          <details id="verifyBox" hidden>
+            <summary>核对已下载文件</summary>
+            <p>
+              选择本机文件与勾选项核对。未勾选时核对当前筛选结果。请先解压
+              ZIP，文件内容仅在本机读取。
+            </p>
+            <div class="bar">
+              <label class="button"
+                >选取本地文件<input id="localCheck" type="file" multiple hidden
+              /></label>
+              <button hidden id="stopCheck">停止</button
+              ><button hidden id="missing">改选待补文件</button
+              ><button hidden id="clearCheck">清除结果</button>
+            </div>
+            <progress hidden id="checkProgress" max="1"></progress>
+            <small role="status" id="checkSummary"></small>
+            <div id="checkLines"></div>
+          </details>
+          <div id="items"></div>
+          <dialog id="picture">
+            <div class="bar">
+              <b id="caption" class="grow"></b
+              ><button id="dismiss">关闭</button>
+            </div>
+            <img id="photo" alt="" /><small id="resolution"></small>
+          </dialog>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

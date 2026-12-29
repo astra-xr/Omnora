@@ -1,0 +1,215 @@
+#qr {
+  display: block;
+  width: min(100%, 245px);
+  margin: auto;
+}
+#url,
+code,
+#note {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+#pin,
+#code {
+  letter-spacing: 6px;
+  color: var(--a);
+}
+#drop {
+  text-align: center;
+  padding: 32px 0;
+  border: 2px dashed #a3d7cc;
+  background: #f2fbf9;
+  margin: 12px 0;
+  border-radius: 16px;
+  color: var(--a);
+}
+#drop .bar {
+  justify-content: center;
+}
+#drop.over {
+  background: var(--tint);
+}
+progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+}
+#peer {
+  color: var(--a);
+  font-weight: bold;
+}
+#url {
+  margin: 10px 0;
+}
+#filters .bar {
+  margin: 12px 0;
+}
+#filters button,
+.fileOps button,
+#filters select {
+  font-size: 14px;
+  padding: 7px 11px;
+}
+#items {
+  max-height: 58vh;
+  overflow: auto;
+}
+.fileOps {
+  gap: 6px;
+}
+#picture {
+  width: min(840px, 94vw);
+  padding: 18px;
+  border: none;
+  border-radius: 18px;
+  color: var(--ink);
+}
+#picture::backdrop {
+  background: #081e2abb;
+}
+#photo {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 12px auto;
+}
+@media (max-width: 580px) {
+  .fileOps {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .fileOps button {
+    padding: 5px 9px;
+  }
+}
+#verifyBox {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 14px;
+  margin: 12px 0;
+}
+#verifyBox summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--a);
+}
+#verifyBox p,
+#checkSummary:not(:empty) {
+  display: block;
+  font-size: 13px;
+  margin: 8px 0;
+}
+#verifyBox button,
+#verifyBox label {
+  font-size: 14px;
+  padding: 6px 9px;
+}
+#checkProgress {
+  margin: 10px 0;
+}
+#checkLines {
+  max-height: 26vh;
+  overflow: auto;
+}
+.matchLine {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  font-size: 14px;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.matchLine .ok {
+  color: var(--a);
+}
+.expiryField {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+#customMinutes {
+  width: 85px;
+}
+#timeBar {
+  padding: 12px;
+  background: var(--bg);
+  border-radius: 12px;
+  margin-top: 12px;
+}
+#timeBar button {
+  font-size: 14px;
+  padding: 6px 9px;
+}
+#hostTime,
+#guestTime {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+#quota {
+  width: 118px;
+}
+#receiptTotal {
+  font-weight: 600;
+  color: var(--a);
+}
+#usage {
+  margin: 10px 0;
+}
+#skipLog {
+  margin: 12px 0;
+}
+#skipLog summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+#skipRows {
+  max-height: 280px;
+  overflow: auto;
+  margin: 8px 0;
+}
+#skipRows .grow {
+  overflow-wrap: anywhere;
+}
+#folderHint {
+  padding: 10px 12px;
+  margin: 10px 0;
+  border-radius: 12px;
+  background: var(--bg);
+}
+#folderNav {
+  gap: 6px;
+}
+#folderNav button,
+.folderRow button {
+  font-size: 14px;
+  padding: 6px 9px;
+  overflow-wrap: anywhere;
+}
+#folderNav button:disabled {
+  color: var(--ink);
+  opacity: 1;
+  background: none;
+  border: none;
+}
+.folderRow .folderOpen {
+  background: none;
+  border: none;
+  text-align: left;
+  font-weight: 600;
+  color: var(--a);
+}
+.folderOpen::before {
+  content: "";
+  display: inline-block;
+  width: 18px;
+  height: 14px;
+  background: currentColor;
+  margin-right: 9px;
+  clip-path: polygon(0 0, 40% 0, 52% 18%, 100% 18%, 100% 100%, 0 100%);
+  vertical-align: middle;
+}
+.folderRow .folderOpen:hover {
+  background: var(--tint);
+}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Omnora VERSION 3.1.2 LANGUAGES CXX)
+project(Omnora VERSION 3.1.3 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32)
@@ -65,7 +65,7 @@ qt_add_executable(Omnora WIN32
     desktop/desktopselftest_visual.cpp desktop/desktopselftest_study.cpp desktop/desktopselftest_review.cpp
     desktop/studyreview.cpp desktop/studyreview.h
     desktop/controller.cpp desktop/controller.h desktop/controller_networkmedia.cpp
-    desktop/networkmedia.cpp desktop/networkmedia.h
+    desktop/mediahandoff.cpp desktop/networkmedia.cpp desktop/networkmedia.h
     desktop/desktopwallpaper.cpp desktop/desktopwallpaper.h
     desktop/clipboardinput.cpp
     desktop/committedoutput.cpp desktop/committedoutput.h
@@ -126,7 +126,10 @@ file(GLOB OMNORA_HELP_CONTENT CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/wor
 qt_add_resources(Omnora "tool_help" PREFIX "/" BASE "${CMAKE_CURRENT_SOURCE_DIR}/worker/formabox"
     FILES ${OMNORA_HELP_CONTENT})
 include(engines/shiguang/build.cmake)
-set(omnora_qml NetworkMediaPage.qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml CommandPalette.qml ToolSearch.js ToolNavigation.js AllToolsState.js AllToolsCatalogPane.qml AllToolsCanvas.qml TaskList.qml TaskRowsModel.qml ErrorFeedback.qml TaskFeedbackReceipt.qml FlowNodeIssuePager.qml TaskFeedback.js AppearanceSettings.qml UpdateSettings.qml FileDrop.qml
+include(engines/workspaces/build.cmake)
+qt_add_resources(Omnora shiguang_icon PREFIX "/modules/Shiguang"
+    BASE "engines/shiguang/ui" FILES "engines/shiguang/ui/logo.svg")
+set(omnora_qml MediaHandoff.qml WorkWindowPage.qml NetworkMediaPage.qml Main.qml Theme.qml LineIcon.qml SurfaceDialog.qml SurfaceMenu.qml CommandPalette.qml ToolSearch.js ToolNavigation.js AllToolsState.js AllToolsCatalogPane.qml AllToolsCanvas.qml TaskList.qml TaskRowsModel.qml ErrorFeedback.qml TaskFeedbackReceipt.qml FlowNodeIssuePager.qml TaskFeedback.js AppearanceSettings.qml UpdateSettings.qml FileDrop.qml
     TaskDraftDialog.qml ToolHelp.qml ToolHelpButton.qml ToolHelpTip.qml ToolParameterEditor.qml ToolHelpData.js
     HelpCenter.qml HelpCenterResults.qml HelpCenterArticle.qml WorkspaceInputFilter.qml WorkspaceInputFilter.js InputBatchReview.qml ManualInputPicker.qml WorkspaceIntakeBatch.js
     InputOrderReview.qml WorkspaceInputOrder.js FolderContentsReview.qml FolderContentsPlan.js

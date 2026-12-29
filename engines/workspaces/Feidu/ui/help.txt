@@ -1,0 +1,141 @@
+飞渡 0.9.0 · 局域网互传
+
+0.9.0 更新
+
+- 打开“文件夹视图”逐层浏览共享文件。点击目录名进入，点击上方路径返回。目录旁的文件数、体积、勾选和“保存 ZIP”只统计当前筛选所匹配的所有下级文件。勾选可跨目录保留，“全部保存为 ZIP”仍导出整个共享区。
+- 支持在桌面 Edge 或 Chrome 拖入文件夹，扫描完成后确认发送。可在扫描中取消。一次拖入最多 1000 个文件、5000 个目录项，路径最多 16 段、600 个 UTF-8 字节。不传空目录。浏览器不支持时请用“选择文件夹”。
+- 目录打包和勾选打包每次最多 1000 个文件。打包前检查文件、目录和校验报告之间的命名冲突，冲突项自动编号。Windows 保留设备名添加下划线。
+
+0.8.0 更新
+
+- 选择文件或文件夹前勾选“跳过内容相同的文件”。按本端已完成的共享文件大小和 SHA-256 查重，文件名和目录不同也会跳过。保留目录中的重复副本时请关闭此项。刷新续传任务不查重。
+- 查重在浏览器后台按块读取。开启刷新续传时，同一遍读取同时生成分块指纹。可暂停、取消，或从跳过清单“仍然发送”。清空记录不会撤回已发送文件。
+- 电脑仅接收时，访客只能比对当前页面开启查重后成功发送的文件。记录不会写入本地存储，刷新页面后清空。电脑实际接收目录的后续手工改动不会同步到查重记录。
+
+0.7.0 更新
+
+- 开启分享前可选“双向互传”（默认）、“访客只读”或“电脑仅接收”。仅接收时仍需核对配对码。访客只能上传、管理自己的未完成任务和查看接收数量及容量，不能访问共享文件列表、下载、预览、撤回已发送文件或读写共享文本。
+- 仅接收模式默认限额 1024 MiB。填 0 表示不限，最大可设置 1048576 MiB。每个未完成任务预留整份文件大小，取消任务会释放预留。已收到的文件即使移出共享区仍计入限额，重新开启分享时重新计算。上限不保证磁盘有足够空间。
+- 本轮上传的文件会写入电脑接收目录。仅接收模式不开放电脑端已暂存的内容。停止后电脑端暂存文件仍然保留，后续改用其他模式前请核对共享区。
+
+0.6.0 更新
+
+- 开启分享前可选手动停止（默认）或 1 到 720 分钟的时限。计时从开启分享开始，配对等待也会占用时间。两端连接后均显示剩余时间，电脑可延长 15 分钟，剩余时长上限 12 小时。
+- 到期后电脑会关闭本次局域网服务并清除配对、共享文本和访客的未完成传输，正在传输的文件可能中断。已接收的本地文件保留，电脑主动分享的文件仍在共享区。换人前请检查并撤回不应继续分享的文件。
+- 已用缩短的计时在模拟双端验证延长与到期断开，并测试旧计时器不会关闭新会话。实际休眠、系统时间调整和网络延迟可能影响显示。
+
+0.5.0 更新
+
+- 在“本次共享”中先勾选目标，展开“核对已下载文件”选择本机副本。未勾选时以当前筛选结果为准。请先解压 ZIP，选择需要核对的文件，跳过 Feidu-report.txt。两端都能使用，访客只读也可核对。
+- 浏览器在本机分块读取文件并计算 SHA-256，不上传待核对文件。按大小和内容比对，优先同名匹配，改名副本也能识别。重复内容逐份对应，一个副本只计一次。每次最多 1000 项。
+- 结果基于开始时的共享列表。“改选待补文件”会替换当前勾选，跳过现已撤回的文件。点击“保存所选 ZIP”即可补下载。停止核对不会删除文件。
+
+0.4.0 更新
+
+- 开启分享前可选择“访客只读”。访客可以复制文本、预览和下载共享文件，不能上传、撤回或改写文本。默认仍为双向传输，更改模式需先停止分享。
+- 按来源、文件名或相对路径筛选，支持按时间、名称、大小排序。全选匹配会追加到已有选择，切换筛选保留勾选。保存所选 ZIP 最多 1000 个文件，清空选择可重新开始。全部保存始终包含整个共享区。
+- 支持预览 16 MiB 和 3200 万像素以内的 PNG、JPEG、GIF。预览会将完整图片读取到浏览器。ZIP 中的报告按实际打包内容计算 SHA-256，发生变化会标记。
+
+0.3.0 更新
+
+- 默认勾选刷新后可续传。大于 4 MiB 的文件会先在发送端分块读取并计算内容指纹，略增加准备时间。4 MiB 及以下的文件，以及发送前未启用此选项的文件，不支持刷新恢复。
+- 页面刷新后，在待恢复的传输中选择同名原文件。内容一致才可接续，最终核验不符的文件不会发布。手机端需保留同一浏览器会话，电脑程序必须持续运行。关闭电脑窗口会导致后台退出。
+- 重新选择测试中，故意更换同名、同大小文件的末字节，错误文件被拒绝，原进度保留。换回原文件后逐字节验证通过。未进行断电恢复或跨进程持久化。
+
+使用说明与常见问题
+
+- 新增实时速度、剩余时间估算、取消和重试失败项。分块网络中断最多自动重连两次。末块已写入但确认丢失时，同一任务重连确认完成状态。
+- 两端可将当前共享区整体下载成 ZIP。核对 Feidu-report.txt 中的 SHA-256 和异常条目。单文件使用保存按钮，选择文件夹可保留常规目录层级。
+- 已通过模拟断线、空文件、中文重名、路径处理、取消和停止分享后的清理测试。测试仅在回环网络模拟两端。
+
+用法
+
+1. 电脑和手机接入同一个可信局域网。在下拉框选电脑 Wi-Fi 或有线网卡的 IPv4 地址。没有网卡时先联网并重启程序。
+2. 点击“开启分享”，如果 Windows 防火墙询问，仅对可信专用网络允许。手机用系统浏览器扫码，也可以复制链接。
+3. 飞渡生成一次性的自签名证书，浏览器可能提示证书不受信任。用电脑上的 SHA-256 指纹核对证书，不能核实就不要继续。请勿安装不明根证书。两端六位码一致后，在电脑端允许配对。
+4. 默认双向模式下，电脑和手机均可选择多份文件或填写共享文本。电脑上的共享文件会暂存在系统临时目录。手机发来的文件保存在用户主目录的 Downloads\Feidu，文件名带随机前缀以避免覆盖，可点击“接收目录”。
+5. 点击“保存”下载共享区的单个文件。“撤回”仅移出共享区，不会删除已接收的本地副本。可复制文件 SHA-256 校验值。
+6. 请用“停止分享”立即断开设备。停止后清空共享文本、移除访客分享和未完成的访客任务，电脑收到的文件仍留在接收目录。电脑主动分享的文件仍留在共享区，换人前请撤回或退出。请只与可信设备配对，双向模式允许获准设备查看共享区、发送文件和改写共享文本。不要打开来路不明的文件。
+
+范围与测试
+
+- 当前仅支持私有 IPv4 网段，主机需保持运行，一次允许一台移动设备。手动选网卡并扫码，不含自动发现或跨互联网中转。隔离访客网络、VPN 和防火墙可能使设备无法互访。
+- 分块上传每块最多 4 MiB。原页面的暂停、继续适用于当前任务。已开启刷新续传且大于 4 MiB 的文件可在页面刷新后重新选取。重启程序、停止访客分享或浏览器下载断开后无法靠该功能恢复。设备单文件接收仍按文件平铺。选择文件夹后用“全部保存为 ZIP”保留常规目录层级。超过 15 级目录或相对路径超过 600 字节会退回平铺，重名自动编号。请确保磁盘空间充足，异常退出可能留下临时副本。
+- 在 Linux 的本机回环测试中，两个 Chromium 上下文模拟桌面和手机，使用测试证书，验证了配对确认、文本同步、双向传输、约 6 MB 逐字节核对及停止分享。另测了中文名、空文件、分块偏移、续传与未授权拒绝。没有实测物理手机扫码、不同网卡、Windows 防火墙或超大文件。
+
+第三方声明
+Go standard library
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+vendor/github.com/skip2/go-qrcode/LICENSE
+Copyright (c) 2014 Tom Harwood
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+ui/lib/js-sha256-license.txt
+Copyright (c) 2014-2025 Chen, Yi-Cyuan
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+

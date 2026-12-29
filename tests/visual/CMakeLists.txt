@@ -5,6 +5,14 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickTest)
 qt_standard_project_setup(REQUIRES 6.5)
 set(optics "${CMAKE_CURRENT_SOURCE_DIR}/../../desktop/qml/visual")
 qt_add_executable(OmnoraVisualLabTests runner.cpp "${optics}/LabOptics.cpp" "${optics}/LabOptics.h")
+qt_add_resources(OmnoraVisualLabTests shiguang_icon PREFIX "/modules/Shiguang"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../engines/shiguang/ui"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../engines/shiguang/ui/logo.svg")
+foreach(name Feidu Lueying Zhaixing)
+    set(work_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../engines/workspaces/${name}")
+    qt_add_resources(OmnoraVisualLabTests "${name}_icon" PREFIX "/modules/${name}" BASE "${work_dir}"
+        FILES "${work_dir}/icon.png")
+endforeach()
 target_include_directories(OmnoraVisualLabTests PRIVATE "${optics}")
 target_link_libraries(OmnoraVisualLabTests PRIVATE Qt6::Quick Qt6::QuickTest)
 

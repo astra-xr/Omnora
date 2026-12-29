@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>摘星 · 网页采集</title
+  ><link rel="icon" href="/icon.svg" /><link
+    rel="stylesheet"
+    href="base.css"
+  /><link rel="stylesheet" href="app.css" />
+  <link rel="stylesheet" href="omnora.css" />
+  <script defer src="base.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="delta.js"></script>
+  <script defer src="compare.js"></script>
+  <script defer src="fields.js"></script>
+  <script defer src="project-core.js"></script>
+  <script defer src="project.js"></script>
+  <script defer src="find-core.js"></script>
+  <script defer src="find.js"></script>
+  <script defer src="layout.js"></script>
+  <script defer src="clean.js"></script>
+  <body>
+    <header>
+      <div class="brand">
+        <img src="icon.svg" alt="" /><b>摘星</b><small>ZHAIXING · 0.9.0</small>
+      </div>
+      <div class="spacer"></div>
+      <button id="findOpen" title="Ctrl + Shift + F">跨页搜索</button
+      ><a href="help.txt" target="_blank" rel="noopener" style="font-size: 14px"
+        >帮助</a
+      ><button id="quit">退出</button>
+    </header>
+    <div id="toast" role="status" hidden></div>
+    <main class="grid">
+      <div class="stack">
+        <section>
+          <div class="bar">
+            <h2 class="grow" style="margin: 0">添加网页</h2>
+            <button id="openShortcut">打开项目</button>
+          </div>
+          <p>每行一个公开网址，也可添加 RSS 或 Atom 订阅源。</p>
+          <textarea
+            id="urls"
+            rows="5"
+            placeholder="https://example.org/article"
+          ></textarea>
+          <div class="bar">
+            <button class="primary grow" id="read">开始提取</button
+            ><button id="stop" hidden>停止</button
+            ><label class="button"
+              >导入网页<input
+                id="local"
+                type="file"
+                accept=".html,.htm,.xml,.txt"
+                multiple
+                hidden
+            /></label>
+          </div>
+          <details id="options">
+            <summary>列表与表格提取</summary>
+            <p>
+              输入 CSS
+              选择器后重新提取。表格按单元格分列，其他元素提取文本与首个链接。
+            </p>
+            <input
+              id="selector"
+              placeholder="每行选择器，例如 table tr 或 article"
+            /><input id="base" placeholder="本地网页的原始网址（可选）" />
+            <div class="bar">
+              <b class="grow">自定义列</b><button id="example">示例</button
+              ><button id="addColumn">加一列</button>
+            </div>
+            <small
+              >按行提取首个匹配元素。留空取当前行，未匹配的单元格留空。</small
+            >
+            <div id="fields"></div>
+            <div class="bar">
+              <button id="ruleSave">导出规则</button
+              ><label class="button"
+                >载入规则<input id="ruleFile" type="file" accept=".json" hidden
+              /></label>
+            </div>
+          </details>
+        </section>
+        <section>
+          <div class="bar">
+            <h2 class="grow">本次任务</h2>
+            <button id="batch">导出合集</button><button id="clear">清空</button>
+          </div>
+          <div class="bar" style="margin-top: 10px">
+            <small id="stats" class="grow"></small
+            ><button id="retry" hidden>重试未完成</button>
+          </div>
+          <div class="bar" style="margin-top: 12px">
+            <button id="cleanOpen">整理数据</button
+            ><button id="allRows">合并数据 CSV</button
+            ><button id="allResources">去重资源 CSV</button>
+          </div>
+          <div class="bar" style="margin-top: 10px">
+            <button
+              id="againAll"
+              title="将当前规则用于已有结果，网络页面会重新请求，失败时保留原结果"
+            >
+              全部重新提取</button
+            ><button id="xlsx" class="primary">导出 Excel</button>
+          </div>
+          <div class="projectTools">
+            <div class="bar">
+              <button id="saveProject">保存项目</button
+              ><input
+                hidden
+                type="file"
+                id="openProject"
+                accept=".json"
+              /><small>最多 64 MiB</small>
+            </div>
+            <small
+              >项目包含本地 HTML
+              原文、网址、提取结果和规则。文件未加密，请妥善保管。</small
+            >
+            <div id="projectStatus" role="status" class="sub"></div>
+          </div>
+          <div id="queue" class="sub">暂无任务</div>
+        </section>
+      </div>
+      <section id="panel">
+        <div id="welcome">
+          <div class="stamp">✧</div>
+          <h1>把网页变成离线资料</h1>
+          <p>从左侧添加网址，或导入保存好的 HTML 文件。</p>
+          <div class="samples">
+            <div>
+              <b>01　正文阅读</b>
+              <p>提取文章，导出 Markdown、TXT 或打印为 PDF。</p>
+            </div>
+            <div>
+              <b>02　资源筛选</b>
+              <p>分类查找图片、附件、音视频和链接，勾选后打包。</p>
+            </div>
+            <div>
+              <b>03　结构化数据</b>
+              <p>通过选择器提取列表和表格，导出 CSV、JSON。</p>
+            </div>
+          </div>
+          <small>仅处理有权保存的内容。不会执行目标网页中的脚本。</small>
+        </div>
+        <div hidden id="result">
+          <h2 id="title"></h2>
+          <p class="sub" id="source"></p>
+          <p hidden id="stale" class="error" role="status"></p>
+          <div class="bar tabs">
+            <button id="a">正文</button><button id="b">资源</button
+            ><button id="d">数据</button><button id="diff">变化</button>
+            <div class="spacer"></div>
+            <button id="archive" class="primary">离线打包</button
+            ><button id="cancel" hidden>取消打包</button>
+          </div>
+          <div id="report" class="bar" hidden style="margin-bottom: 12px">
+            <span class="grow" id="reportText"></span
+            ><button id="retryPack" hidden>仅重试失败资源</button>
+          </div>
+          <div id="article">
+            <div class="bar">
+              <button id="md">Markdown</button><button id="txt">TXT</button
+              ><button id="pdf">打印 / PDF</button
+              ><button id="copy">复制正文</button>
+            </div>
+            <article id="body"></article>
+          </div>
+          <div id="assets" hidden>
+            <div class="bar">
+              <select id="kind"></select
+              ><input
+                class="grow"
+                id="search"
+                placeholder="筛选名称、链接"
+              /><button id="all">全选匹配</button
+              ><button id="none">清除选择</button>
+            </div>
+            <div class="bar row">
+              <small class="grow" id="amount"></small
+              ><button id="links">复制链接</button
+              ><button id="listcsv">导出清单</button>
+            </div>
+            <div id="items"></div>
+            <div class="bar" style="margin-top: 10px" id="pages" hidden>
+              <button id="prev">上一页</button
+              ><small class="grow" id="page"></small
+              ><button id="next">下一页</button>
+            </div>
+          </div>
+          <div id="changes" hidden>
+            <div class="bar">
+              <button id="pinDiff">固定当前版本</button
+              ><button id="unpinDiff" hidden>取消固定</button>
+              <button id="saveSnap">保存快照</button>
+              <label class="button"
+                >载入快照<input type="file" accept=".json" hidden id="loadSnap"
+              /></label>
+            </div>
+            <select id="otherDoc" aria-label="选择其他任务作对比"></select>
+            <div id="diffBase" class="sub"></div>
+            <div id="diffTools" hidden>
+              <div class="bar">
+                <select aria-label="匹配方式" id="diffKey"></select>
+                <select aria-label="变化类别" id="diffKind">
+                  <option value="">全部类别</option>
+                  <option>标题</option>
+                  <option>正文</option>
+                  <option>资源</option>
+                  <option>表头</option>
+                  <option>数据</option>
+                </select>
+                <select aria-label="变化类型" id="diffOp">
+                  <option value="">全部变化</option>
+                  <option>新增</option>
+                  <option>修改</option>
+                  <option>移除</option>
+                </select>
+                <button id="saveDiff" class="primary">导出筛选结果 CSV</button>
+              </div>
+              <p id="diffInfo" role="status"></p>
+              <div id="diffRows"></div>
+            </div>
+            <small
+              >正文按行、资源按网址、数据按整行或指定列比较，忽略顺序变化。快照含正文、数据和资源地址，请妥善保管。</small
+            >
+          </div>
+          <div id="data" hidden>
+            <div class="bar">
+              <button id="again">按当前规则重新提取</button
+              ><button id="csv">CSV</button><button id="json">JSON</button>
+            </div>
+            <div id="rows"></div>
+          </div>
+          <hr />
+          <small
+            >离线包包含阅读版
+            HTML、正文、所选资源和下载报告。默认不下载外链，单次最多 100
+            项。</small
+          >
+        </div>
+      </section>
+    </main>
+
+    <dialog id="cleanBox" aria-labelledby="cleanTitle">
+      <div class="bar">
+        <h2 id="cleanTitle" class="grow">整理数据</h2>
+        <button id="cleanReset">重置条件</button
+        ><button id="cleanClose">关闭</button>
+      </div>
+      <form id="cleanForm">
+        <div class="bar">
+          <label
+            >筛选
+            <select id="cleanColumn"></select
+          ></label>
+          <select id="cleanMode" aria-label="匹配方式">
+            <option value="has">包含</option>
+            <option value="not">不包含</option>
+            <option value="is">等于</option>
+            <option value="empty">为空</option>
+            <option value="filled">非空</option>
+          </select>
+          <input
+            id="cleanText"
+            class="grow"
+            type="search"
+            placeholder="输入关键词"
+            maxlength="512"
+            aria-label="筛选关键词"
+          />
+          <label><input id="cleanFold" type="checkbox" />忽略大小写</label>
+        </div>
+        <div class="bar">
+          <label
+            >去重
+            <select id="cleanKey"></select
+          ></label>
+          <select id="cleanKeep" aria-label="重复项处理">
+            <option value="first">保留首条</option>
+            <option value="last">保留末条</option>
+          </select>
+          <label
+            >排序
+            <select id="cleanSort"></select
+          ></label>
+          <select id="cleanOrder" aria-label="排序方向">
+            <option value="asc">升序</option>
+            <option value="desc">降序</option>
+          </select>
+        </div>
+      </form>
+      <small
+        >先筛选，再去重和排序。整行比较仅看数据列，忽略首尾空白，空键各自保留。原任务保持不变。</small
+      >
+
+      <div id="layoutTools">
+        <div class="bar">
+          <button
+            id="layoutToggle"
+            aria-expanded="false"
+            aria-controls="layoutPanel"
+          >
+            选择导出列</button
+          ><small id="layoutStatus" role="status" class="grow"></small>
+          <button
+            id="layoutSave"
+            title="保存列名、顺序、筛选关键词、去重与排序条件"
+          >
+            保存整理方案
+          </button>
+          <label class="button"
+            >载入方案<input id="layoutLoad" type="file" hidden accept=".json"
+          /></label>
+        </div>
+        <div id="layoutPanel" hidden>
+          <div class="bar">
+            <small class="grow"
+              >前三列固定保留来源和行号。隐藏列仍参与筛选、去重和排序。</small
+            >
+            <button id="layoutAll">全选</button
+            ><button id="layoutNone">全不选</button
+            ><button id="layoutDefault">恢复原列</button>
+          </div>
+          <div id="layoutList"></div>
+        </div>
+        <small id="layoutNote" role="status"></small>
+      </div>
+      <div class="bar" id="cleanTools">
+        <strong class="grow" id="cleanStats" role="status"></strong
+        ><button id="cleanCSV">导出 CSV</button
+        ><button id="cleanExcel" class="primary">导出 Excel</button>
+      </div>
+      <div id="cleanPreview" tabindex="0"><table id="cleanTable"></table></div>
+      <div class="bar">
+        <button id="cleanBack">上一页</button><small id="cleanPage"></small
+        ><button id="cleanNext">下一页</button>
+      </div>
+    </dialog>
+    <dialog id="findBox" aria-labelledby="findTitle">
+      <div class="bar">
+        <h2 class="grow" id="findTitle">跨页搜索</h2>
+        <button id="findClose">关闭</button>
+      </div>
+      <div class="bar">
+        <input
+          type="search"
+          id="findText"
+          maxlength="128"
+          class="grow"
+          placeholder="查找标题、正文、资源地址或数据"
+          aria-label="查找关键词"
+        />
+        <select id="findKind" aria-label="搜索范围">
+          <option value="">全部内容</option>
+          <option>标题</option>
+          <option>正文</option>
+          <option>资源</option>
+          <option>数据</option>
+        </select>
+        <label><input type="checkbox" id="findExact" /> 区分大小写</label>
+      </div>
+      <div class="bar">
+        <small class="grow" id="findInfo" role="status"></small
+        ><button disabled id="findExport">导出匹配片段 CSV</button>
+      </div>
+      <div id="findResults"></div>
+      <div class="bar" id="findPager" hidden>
+        <button id="findBack">上一页</button
+        ><small class="grow" id="findPage"></small
+        ><button id="findNext">下一页</button>
+      </div>
+    </dialog>
+  </body>
+</html>

@@ -11,12 +11,15 @@ from scripts import local_release as local
 
 def test_local_marker_and_matrix():
     jobs = yaml.load(local.WORKFLOW.read_text("utf8"), Loader=yaml.BaseLoader)["jobs"]
-    assert local.MARKER in jobs["build"]["if"]
-    assert "github.event_name != 'push'" in jobs["build"]["if"]
+    workflow = yaml.load(local.WORKFLOW.read_text("utf8"), Loader=yaml.BaseLoader)
+    assert set(workflow["on"]) == {"workflow_dispatch"}
+    assert "github.event_name == 'workflow_dispatch'" in jobs["build"]["if"]
     ci = yaml.load((local.WORKFLOW.parent / "ci.yml").read_text("utf8"), Loader=yaml.BaseLoader)
     assert local.MARKER in ci["jobs"]["desktop"]["if"]
+    assert "v*" in ci["on"]["push"]["tags-ignore"]
     assert "if" not in ci["jobs"]["worker"]
     assert "3.1.1" in local.cases("99.0.0")
+    assert "3.1.2" in local.cases("99.0.0")
     assert local.cases("99.0.0")[-1] == "smoke"
     with pytest.raises(ValueError, match="older"):
         local.cases("3.1.1")
@@ -75,6 +78,92 @@ def test_resume_only_pending_tests(candidate, monkeypatch):
     monkeypatch.setattr(local, "exercise", lambda step, *args: calls.append(step))
     local.main()
     assert calls == ["smoke"]
+
+
+def test_dedicated_account_routes_only_pending(candidate, monkeypatch):
+    local.record("build", candidate)
+    local.record("3.1.1", candidate)
+    monkeypatch.setattr(sys, "argv", ["local", "test", "--qa-account", "--case", "all"])
+    calls = []
+    monkeypatch.setattr(local, "exercise", lambda step, *args, **kw: calls.append((step, kw)))
+    local.main()
+    assert calls == [("smoke", {"qa_account": True})]
+    sys.argv.append("--isolated-windows")
+    with pytest.raises(SystemExit):
+        local.main()
+
+
+def test_engine_cache_integrity(tmp_path, monkeypatch):
+    from scripts import release_cache as cache
+    monkeypatch.setattr(cache.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected download"))
+    payload = tmp_path / "engine"
+    payload.mkdir()
+    file = payload / "tool.exe"
+    file.write_bytes(b"one")
+    first = cache.inventory(payload)
+    sha = cache.release.digest(file)
+    assert cache.attachment(payload, file.name, sha) == file
+    file.write_bytes(b"two")
+    assert first != cache.inventory(payload)
+    with pytest.raises(ValueError, match="Invalid cached"):
+        cache.attachment(payload, file.name, sha)
+
+
+def test_completed_part_recovers_without_download(tmp_path, monkeypatch):
+    from scripts import release_cache as cache
+    partial = tmp_path / "fixture.tar.part"
+    partial.write_bytes(b"fully downloaded before interruption")
+    expected = cache.release.digest(partial)
+    monkeypatch.setattr(cache.subprocess, "run", lambda *a, **kw: pytest.fail("unneeded download"))
+    target = cache.attachment(tmp_path, "fixture.tar", expected)
+    assert target == tmp_path / "fixture.tar" and not partial.exists()
+    assert cache.release.digest(target) == expected
+
+
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_partial_download_rechecks_bytes_before_rename(tmp_path, monkeypatch, corrupt):
+    import hashlib
+    from scripts import release_cache as cache
+    partial = tmp_path / "fixture.tar.part"
+    partial.write_bytes(b"one")
+    expected = hashlib.sha256(b"onetwo").hexdigest()
+
+    def resume(cmd, check):
+        assert check and cmd[cmd.index("--continue-at") + 1] == "-"
+        assert cmd[cmd.index("--output") + 1] == partial
+        with partial.open("ab") as stream:
+            stream.write(b"bad" if corrupt else b"two")
+
+    monkeypatch.setattr(cache.subprocess, "run", resume)
+    if corrupt:
+        with pytest.raises(ValueError, match="Corrupt download"):
+            cache.attachment(tmp_path, "fixture.tar", expected)
+        assert partial.exists() and not (tmp_path / "fixture.tar").exists()
+    else:
+        assert cache.attachment(tmp_path, "fixture.tar", expected).read_bytes() == b"onetwo"
+        assert not partial.exists()
+
+
+def test_engine_recipe_matches():
+    import hashlib
+    from scripts import release_cache as cache
+    recipe = local.ROOT / "scripts/stage-windows-engines.ps1"
+    assert hashlib.sha256(recipe.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == cache.RECIPE
+    assert set(cache.ASSETS) == set(local.release.SOURCES)
+
+
+@pytest.mark.parametrize("latest,status,draft", [
+    ("v3.1.3", "completed", None),
+    ("v3.1.2", "in_progress", None),
+    ("v3.1.2", "completed", {"id": 1}),
+])
+def test_preflight_stops_before_build(latest, status, draft, monkeypatch):
+    monkeypatch.setattr(local.release, "api", lambda endpoint:
+                        {"tag_name": latest} if endpoint == "releases/latest" else
+                        {"workflow_runs": [{"status": status}]})
+    monkeypatch.setattr(local.release, "lookup", lambda tag: draft)
+    with pytest.raises(ValueError):
+        local.preflight("3.1.3", ["3.1.2"])
 
 
 @pytest.mark.parametrize("sha,status", [("new", "completed"), ("abc", "in_progress"), ("abc", "queued")])

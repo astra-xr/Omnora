@@ -4020,8 +4020,8 @@ bool verifyNetworkMedia(QQmlApplicationEngine &engine, QObject *root, Controller
     auto view = engine.newQObject(page);
     const auto count = [&] { return view.property("chosenLinks").property("length").toInt(); };
     const auto before = controller.jobs().size();
-    service->parse("分享 https://www.douyin.com/video/7123456789123456789?test=1 "
-                   "https://www.douyin.com/video/7123456789123456789 https://v.douyin.com/Test123/");
+    service->parse("分享 https://www.douyin.com/video/7123456789123456789?test=1,"
+                   "https://www.douyin.com/video/7123456789123456789;https://v.douyin.com/Test123/");
     if (!waitForVerification([&] { return !service->pending() && count() == 2; })) return false;
     auto *invert = page->findChild<QObject *>("mediaInvert");
     if (!invert || !QMetaObject::invokeMethod(invert, "click") || count() != 0) return false;
