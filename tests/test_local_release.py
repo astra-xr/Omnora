@@ -16,6 +16,7 @@ def test_local_marker_and_matrix():
     assert "github.event_name == 'workflow_dispatch'" in jobs["build"]["if"]
     ci = yaml.load((local.WORKFLOW.parent / "ci.yml").read_text("utf8"), Loader=yaml.BaseLoader)
     assert local.MARKER in ci["jobs"]["desktop"]["if"]
+    assert "**" in ci["on"]["push"]["branches"]
     assert "v*" in ci["on"]["push"]["tags-ignore"]
     assert "if" not in ci["jobs"]["worker"]
     assert "3.1.1" in local.cases("99.0.0")

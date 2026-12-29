@@ -1,6 +1,7 @@
 name: Build and test
 on:
   push:
+    branches: ['**']
     tags-ignore: ['v*']
     paths-ignore:
       - 'docs/**/*.md'
