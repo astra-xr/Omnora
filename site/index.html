@@ -1,14 +1,15 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="still">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>万象 Omnora · 一站式 Windows 文件处理工作台</title>
   <meta name="description" content="万象 3.1.3 免费开源，提供 184 项文件处理工具。用拾光采集视频、飞渡互传文件、掠影截图录屏、摘星整理网页。">
-  <meta name="theme-color" content="#f7faff">
+  <meta name="theme-color" content="#060918">
   <link rel="icon" href="./assets/omnora.png" type="image/png">
-  <link rel="stylesheet" href="./styles.css?v=313">
+  <link rel="stylesheet" href="./styles.css?v=313-flow">
   <script src="./downloads.js?v=313" defer></script>
+  <script src="./liquid.js?v=1" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">跳到正文</a>
@@ -23,6 +24,12 @@
       <a href="./download/#changes">更新日志</a>
     </nav>
     <div class="actions">
+      <button hidden class="motion" type="button" aria-label="暂停动效" title="暂停动效">
+        <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none">
+          <path class="pause" stroke-width="3.4" d="M8 6v12M16 6v12"/>
+          <path class="play" d="M8 5l11 7-11 7z" fill="currentColor"/>
+        </svg>
+      </button>
       <a class="btn small" href="./download/"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>下载与安装</a>
       <button hidden class="menu" type="button" aria-controls="navigation" aria-expanded="false" aria-label="展开导航"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
     </div>
@@ -30,6 +37,7 @@
 </header>
 <main id="main">
   <section class="hero">
+    <canvas class="stream" aria-hidden="true"></canvas>
     <div class="wrap">
       <div class="intro">
         <a class="badge" href="./download/#changes"><span>v3.1.3</span> 正式版已发布 <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
@@ -40,11 +48,49 @@
         <div class="system">Windows 10 / 11 · x64 <span>·</span> 439.6 MB <a href="./download/#checksum">SHA-256 校验</a></div>
       </div>
       <div class="constellation">
-        <img src="./assets/constellation.svg" alt="" fetchpriority="high" width="680" height="510">
-        <a class="satellite" href="https://github.com/astra-xr/Omnora/blob/main/docs/NETWORK-MEDIA.md" data-module="shiguang" aria-label="拾光 · 视频采集">拾光</a>
-        <a class="satellite" href="https://github.com/astra-xr/Omnora/blob/main/docs/WORK-WINDOWS.md#飞渡--局域网互传" data-module="feidu" aria-label="飞渡 · 局域网互传">飞渡</a>
-        <a class="satellite" href="https://github.com/astra-xr/Omnora/blob/main/docs/WORK-WINDOWS.md#掠影--截图与录屏" data-module="lueying" aria-label="掠影 · 截图与录屏">掠影</a>
-        <a class="satellite" href="https://github.com/astra-xr/Omnora/blob/main/docs/WORK-WINDOWS.md#摘星--网页采集" data-module="zhaixing" aria-label="摘星 · 网页采集">摘星</a>
+      <div class="nucleus" aria-hidden="true">
+        <div class="dial"></div>
+        <svg class="orbits" viewBox="0 0 680 510" fill="none">
+          <defs>
+            <linearGradient id="spectrum">
+              <stop stop-color="#58d7ff"/><stop offset=".4" stop-color="#5f7efe"/>
+              <stop offset=".7" stop-color="#925aff"/><stop offset="1" stop-color="#eda5ff"/>
+            </linearGradient>
+            <radialGradient id="bead" cx=".3" cy=".2" r=".85">
+              <stop stop-color="white"/><stop offset=".18" stop-color="#6bfcff"/>
+              <stop offset=".48" stop-color="#1854d6"/><stop offset=".82" stop-color="#301670"/>
+              <stop offset="1" stop-color="#c498ff"/>
+            </radialGradient>
+          </defs>
+          <g stroke="url(#spectrum)">
+            <g transform="rotate(-18 340 255)">
+              <ellipse cx="340" cy="255" rx="323" ry="155" opacity=".55"/>
+              <ellipse cx="340" cy="255" rx="302" ry="141" opacity=".52" stroke-dasharray="1 7" stroke-width="2"/>
+              <ellipse class="signal" cx="340" cy="255" rx="323" ry="155" stroke-dasharray="64 500 2 16 8 23" stroke-width="2.2"/>
+            </g>
+            <g transform="rotate(24 340 255)">
+              <ellipse cx="340" cy="255" rx="302" ry="148" opacity=".52"/>
+              <ellipse class="signal reverse" cx="340" cy="255" rx="302" ry="148" stroke-dasharray="33 632 4 26" stroke-width="2"/>
+            </g>
+          </g>
+          <g fill="url(#bead)" class="bubbles">
+            <circle r="10" cx="276" cy="63"/><circle r="4" cx="292" cy="51"/>
+            <circle r="13" cx="473" cy="388"/><circle r="5" cx="458" cy="407"/>
+            <circle r="8" cx="64" cy="280"/><circle r="8" cx="606" cy="219"/>
+            <circle r="5" cx="313" cy="455"/><circle r="13" cx="197" cy="255"/>
+          </g>
+        </svg>
+        <div class="liquid">
+          <canvas aria-hidden="true"></canvas>
+          <svg class="monogram" viewBox="-27 -27 54 54" fill="none" stroke="white" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M-21-18H21M-2-17Q-2 9-20 21M-2-4H16Q15 14 11 19Q9 22 0 19"/>
+          </svg>
+        </div>
+      </div>
+        <a class="satellite" href="https://github.com/astra-xr/Omnora/blob/main/docs/NETWORK-MEDIA.md" data-module="shiguang" aria-label="拾光 · 视频采集"><span class="lens"><svg aria-hidden="true" width="44" height="44" viewBox="-31 -31 62 62" fill="currentColor"><path d="M-20-12v-3q0-5 5-5h5m20 0h5q5 0 5 5v3m0 24v3q0 5-5 5h-5m-20 0h-5q-5 0-5-5v-3" stroke="currentColor" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M-6-9q0-3 3-1l15 8q3 2 0 4L-3 10q-3 2-3-1Z"/></svg></span><span>拾光</span></a>
+        <a class="satellite" href="https://github.com/astra-xr/Omnora/blob/main/docs/WORK-WINDOWS.md#飞渡--局域网互传" data-module="feidu" aria-label="飞渡 · 局域网互传"><span class="lens"><svg aria-hidden="true" width="44" height="44" viewBox="-31 -31 62 62" fill="currentColor"><path d="M-24-3q-3-1 1-3l45-16q3-1 2 2L6 23q-2 4-3 0l-6-16 18-20L-7 4Z"/></svg></span><span>飞渡</span></a>
+        <a class="satellite" href="https://github.com/astra-xr/Omnora/blob/main/docs/WORK-WINDOWS.md#掠影--截图与录屏" data-module="lueying" aria-label="掠影 · 截图与录屏"><span class="lens"><svg aria-hidden="true" width="44" height="44" viewBox="-31 -31 62 62" fill="currentColor"><path d="M-21-10v-10h11m20 0h11v10m0 20v10H10m-20 0h-11V10" stroke="currentColor" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/><circle r="10"/></svg></span><span>掠影</span></a>
+        <a class="satellite" href="https://github.com/astra-xr/Omnora/blob/main/docs/WORK-WINDOWS.md#摘星--网页采集" data-module="zhaixing" aria-label="摘星 · 网页采集"><span class="lens"><svg aria-hidden="true" width="44" height="44" viewBox="-31 -31 62 62" fill="currentColor"><path d="M-3-24Q0-4 20 1Q0 4-3 25Q-7 5-26 1Q-7-3-3-24M15-25Q16-17 24-16Q16-15 15-7Q14-15 6-16Q14-17 15-25M17 11Q18 17 24 18Q18 19 17 25Q16 19 10 18Q16 17 17 11"/></svg></span><span>摘星</span></a>
       </div>
     </div>
   </section>

@@ -1,5 +1,9 @@
 # 当前进度
 
+## 2026-12-29 · 官网液态动效
+
+[首页](https://astra-xr.github.io/Omnora/)和[下载页](https://astra-xr.github.io/Omnora/download/)使用本地 WebGL 着色器和 Canvas 绘制玻璃球、星流与光带。指针移动会牵引光场，点击或轻触可触发波纹。导航栏可暂停，浏览器仅在本地记住暂停偏好。沿用 3.1.3 的模块向导、安装包与 SHA-256。
+
 ## 2026-12-29 · 3.1.3 官网改版
 
 [官网](https://astra-xr.github.io/Omnora/)首屏和特色模块区均可打开拾光、飞渡、掠影、摘星的使用说明。工具箱保留文件处理、OCR、图片批处理与自动化入口。[下载页](https://astra-xr.github.io/Omnora/download/)提供 Windows x64 完整安装包、校验文件、摘要、升级步骤和更新日志。两个页面固定链接到已核验的 [v3.1.3](https://github.com/astra-xr/Omnora/releases/tag/v3.1.3)，不依赖访客浏览器访问 GitHub API。部署记录见 [Omnora Website](https://github.com/astra-xr/Omnora/actions/workflows/pages.yml)。
