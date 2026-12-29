@@ -82,7 +82,7 @@ jobs:
           ./scripts/check-release-upgrade.ps1 -Setup $setup -Version $env:PREVIOUS_VERSION
   sources:
     needs: candidate
-    runs-on: ubuntu-latest
+    runs-on: windows-2022
     timeout-minutes: 25
     permissions:
       contents: write

@@ -45,5 +45,6 @@ def test_only_manual_verification():
     assert set(jobs["on"]) == {"workflow_dispatch"}
     assert set(jobs["jobs"]) == {"candidate", "upgrade", "sources"}
     assert "github.actor == github.repository_owner" in jobs["jobs"]["candidate"]["if"]
+    assert jobs["jobs"]["sources"]["runs-on"].startswith("windows-")
     assert "check-release-upgrade.ps1" in content
     assert "cmake" not in content and "pages:" not in content
