@@ -1,5 +1,9 @@
 # 实际测试记录
 
+## 2026-12-29 · 3.1.3 正式发布
+
+[命令、日志链接和验证范围](maintenance/RELEASE-3.1.3.md)。Windows 正式包后端 2,161 通过、26 跳过，CTest 30 组通过。独立账户试装后工具冒烟 182 通过，HEIC 和 ONNX 人声处理跳过，无失败。[后端 CI](https://github.com/astra-xr/Omnora/actions/runs/52447493403) 和[本机包验证](https://github.com/astra-xr/Omnora/actions/runs/52451248518)均通过。
+
 ## 2026-12-28 · 本机拾光 2.0.8
 
 [完整命令、产物及限制](maintenance/SHIGUANG-2.0.8.md)。Windows 11 上后端 2,126 通过、26 跳过。清单专项 26 项、JavaScript 63 项、CTest 30 组全部通过。拾光引擎 119 通过、1 项联网用例跳过。Qt 100% 和 150% 各通过 407 项，另跑清单界面与最终提示文字。真实本地样例验收与平台在线采集分开记录。

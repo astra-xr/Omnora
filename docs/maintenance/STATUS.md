@@ -1,6 +1,8 @@
 # 当前进度
 
-## 3.1.3 · Windows 完整版
+## 2026-12-29 · 3.1.3 已发布
+
+[v3.1.3 正式版](https://github.com/astra-xr/Omnora/releases/tag/v3.1.3) 对应 [ecaeca3](https://github.com/astra-xr/Omnora/commit/ecaeca3ed0f7ea5a7273f164ea19824c58ab066d)。本机生成并试装 Windows x64 安装包。两套后端 CI 和 17 个历史版本的升级与回滚均通过。六个附件已核对。官网维持原部署。
 
 四个模块的源码与安装包分发授权已确认。正式包与本地并行安装包分开记录，见[正式版本和验证范围](RELEASE-3.1.3.md)。
 
