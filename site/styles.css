@@ -360,3 +360,26 @@ html:not(.still) .asleep *,html:not(.still) .asleep :before{animation-play-state
  .intro h1 span{color:CanvasText}
  .stream,.nucleus{visibility:hidden}
 }
+
+/* The wake never replaces the system cursor or catches input. */
+.pointer-wake{position:fixed;left:0;top:0;pointer-events:none;z-index:20;mix-blend-mode:screen;user-select:none}
+.still .pointer-wake{display:none}
+@media (any-hover:hover) and (any-pointer:fine){
+  html:not(.still) :is(.btn,.hash,summary){position:relative;isolation:isolate}
+  html:not(.still) :is(.btn,.hash,summary)::after{
+    content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+    opacity:0;transition:opacity .24s;
+    background:radial-gradient(100px at var(--x,50%) var(--y,50%),#94f8ff40,transparent);
+  }
+  html:not(.still) summary::after{inset:-9px 0;border-radius:9px}
+  html:not(.still) :is(.btn,.hash,summary):hover::after{opacity:1}
+  html:not(.still) .satellite:hover .lens{
+    transform:perspective(180px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));
+    box-shadow:inset 0 0 23px color-mix(in srgb,currentColor 44%,transparent),0 0 34px color-mix(in srgb,currentColor 40%,transparent);
+  }
+  html:not(.still) .satellite .lens{transition:scale .24s,transform .16s,box-shadow .2s}
+  html:not(.still) .satellite .lens svg{transition:transform .2s}
+  html:not(.still) .satellite:hover .lens svg{transform:translate(calc((var(--x,50%) - 50%)*.28),calc((var(--y,50%) - 50%)*.28))}
+  html:not(.still) nav a:hover{text-shadow:0 0 14px #6ddcff94}
+}
+@media(forced-colors:active){.pointer-wake{display:none}}

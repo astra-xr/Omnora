@@ -145,11 +145,15 @@ function createSky(canvas) {
     }
     ctx.fillStyle='#caeeff';
     for (const s of stars) {
-      const x=(s.u*width+t*(s.size+1.2))%width;
-      const y=s.v*height+5*Math.sin(t*.35+s.phase);
+      const sx=(s.u*width+t*(s.size+1.2))%width;
+      const sy=s.v*height+5*Math.sin(t*.35+s.phase);
+      const dx=sx-pointer.u*width, dy=sy-pointer.v*height;
+      const pull=pointer.force*Math.max(0,1-(dx*dx+dy*dy)/32000)**2;
+      const x=sx-(dx*.48+dy*.34)*pull;
+      const y=sy-(dy*.48-dx*.34)*pull;
       ctx.globalAlpha=(.55+.36*Math.sin(s.phase+t*.93))*(width>740 && x<width*.42 ? .37 : 1);
       ctx.beginPath();
-      ctx.arc(x,y,s.size,0,6.29);
+      ctx.arc(x,y,s.size+pull*1.6,0,6.29);
       ctx.fill();
       if (s.size>1.82) {
         ctx.fillRect(x-.45,y-6,1,12);
@@ -206,6 +210,220 @@ function createSky(canvas) {
   };
 }
 
+// A bounded, transparent drawing surface follows the real mouse. Keep it
+// independent of the hero animation so it also works below the fold.
+function createPointerWake() {
+  const layer = document.createElement('canvas');
+  layer.className = 'pointer-wake';
+  layer.setAttribute('aria-hidden', 'true');
+  layer.hidden = true;
+  const ctx = layer.getContext('2d');
+  if (!ctx) return () => {};
+
+  const radius = 280;
+  const scale = Math.min(devicePixelRatio, 1.5);
+  layer.width = layer.height = Math.round(radius * 2 * scale);
+  layer.style.width = layer.style.height = radius * 2 + 'px';
+  ctx.setTransform(scale, 0, 0, scale, radius*scale, radius*scale);
+  const tau = Math.PI * 2;
+  const path = Array.from({length: 21}, () => ({x:0, y:0}));
+  const head = path[0];
+  const rings = [];
+  const base = '#63eaff';
+  let enabled = false, frame = 0, last = 0, moved = 0;
+  let over = null, tint = base, interactive = false;
+  let dx = 0, dy = 0;
+
+  function reset() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    layer.hidden = true;
+    rings.length = 0;
+    over = null;
+    tint = base;
+    interactive = false;
+  }
+
+  function arc(x, y, r, color, width, alpha, start=0, length=tau) {
+    ctx.beginPath();
+    ctx.arc(x,y,r,start,start+length);
+    ctx.globalAlpha=alpha;
+    ctx.lineWidth=width;
+    ctx.strokeStyle=color;
+    ctx.stroke();
+  }
+
+  function ribbon(t, opacity) {
+    // Re-sample the damped chain on its normals. Two fine strands wrap
+    // around the widening core, then collapse into the pointer at rest.
+    const tail = path[path.length-1];
+    const tx = tail.x-head.x, ty = tail.y-head.y;
+    const length = Math.hypot(tx,ty);
+    if (length < 2) return;
+    const width = Math.min(1,length/90);
+    // Compress the wake inside the drawing surface on fast sweeps.
+    const extent = Math.min(1,(radius-42)/length);
+    const color = ctx.createLinearGradient(0,0,tx*extent,ty*extent);
+    color.addColorStop(0,'#efffff');
+    color.addColorStop(.15,tint);
+    color.addColorStop(.54,'#8584ffbc');
+    color.addColorStop(1,'#be5cff00');
+    ctx.lineCap='round';
+    ctx.lineJoin='round';
+    ctx.strokeStyle=color;
+    const points = path.map((p,i) => {
+      const next = path[Math.min(i+1,path.length-1)];
+      const a = Math.atan2(next.y-p.y,next.x-p.x);
+      const fraction = i/(path.length-1);
+      const ripple = Math.sin(fraction*Math.PI)*width;
+      const sway = ripple*(8+5*Math.cos(9*fraction-t*.009));
+      const cx=p.x-head.x, cy=p.y-head.y;
+      const k=Math.min(extent,(radius-42)/(Math.hypot(cx,cy)||1));
+      return {x:cx*k,y:cy*k,nx:-Math.sin(a)*sway,ny:Math.cos(a)*sway};
+    });
+    for (const side of [0,1,-1]) {
+      ctx.beginPath();
+      for (let i=0; i<points.length; i++) {
+        const p=points[i];
+        const offset=side*Math.cos(i*.34-t*.006+side*.62);
+        ctx.lineTo(p.x+p.nx*offset,p.y+p.ny*offset);
+      }
+      if (!side) {
+        ctx.globalAlpha=.15*opacity;
+        ctx.lineWidth=14*width;
+        ctx.stroke();
+      }
+      ctx.globalAlpha=(side ? .68 : .88)*opacity;
+      ctx.lineWidth=side ? 1.15 : 2.3;
+      ctx.stroke();
+    }
+    ctx.fillStyle=tint;
+    for (let i=3;i<points.length;i+=3) {
+      const p=points[i];
+      const k=Math.sin(i*13.41+t*.003)*1.7;
+      ctx.globalAlpha=opacity*width*(1-i/points.length);
+      ctx.beginPath();
+      ctx.arc(p.x+p.nx*k,p.y+p.ny*k,1.3+(i%2)*.8,0,tau);
+      ctx.fill();
+    }
+  }
+
+  function draw(now) {
+    frame=0;
+    const elapsed=Math.max(0,now-moved);
+    if (elapsed>=1000) {
+      layer.hidden=true;
+      rings.length=0;
+      return;
+    }
+    const dt=Math.max(1,Math.min(now-last,50));
+    last=now;
+    const fade=Math.min(1,(1000-elapsed)/560);
+    // Small substeps keep the trail length similar at 60 and 120 Hz.
+    const steps=Math.ceil(dt/8);
+    const follow=1-Math.exp(-dt/(steps*12));
+    for (let step=0;step<steps;step++) {
+      for (let i=1;i<path.length;i++) {
+        const p=path[i], prev=path[i-1];
+        p.x+=(prev.x-p.x)*follow;
+        p.y+=(prev.y-p.y)*follow;
+      }
+    }
+    dx*=Math.exp(-dt/105);
+    dy*=Math.exp(-dt/105);
+    ctx.clearRect(-radius,-radius,radius*2,radius*2);
+    const glow=ctx.createRadialGradient(0,0,2,0,0,126);
+    glow.addColorStop(0,tint+'52');
+    glow.addColorStop(.21,tint+'26');
+    glow.addColorStop(.64,tint+'0d');
+    glow.addColorStop(1,tint+'00');
+    ctx.globalAlpha=fade;
+    ctx.fillStyle=glow;
+    ctx.fillRect(-126,-126,252,252);
+    ribbon(now,fade);
+    ctx.save();
+    ctx.rotate(Math.atan2(dy,dx));
+    const stretch=Math.min(.55,Math.hypot(dx,dy)*.018);
+    ctx.scale(1+stretch,1-stretch*.48);
+    const size=interactive ? 20 : 13;
+    arc(0,0,size,tint,1,.52*fade);
+    arc(0,0,size,'#dbffff',1.65,.85*fade,-2.7,1.12);
+    arc(0,0,size+4,tint,1,.48*fade,.4,1.4);
+    ctx.restore();
+    for (const ring of rings) {
+      const age=Math.max(0,(now-ring.time)/620);
+      if (age>=1) continue;
+      const x=ring.x-head.x, y=ring.y-head.y;
+      const r=6+88*(1-(1-age)**3);
+      arc(x,y,r,ring.color,1.8,(1-age)**2);
+      arc(x,y,r*.76,'#b3bfff',1,.65*(1-age)**2);
+    }
+    frame=requestAnimationFrame(draw);
+  }
+
+  function track(event) {
+    if (!enabled) return;
+    if (event.pointerType!=='mouse') {
+      if (!layer.hidden) reset();
+      return;
+    }
+    const x=event.clientX, y=event.clientY;
+    const hit=event.target.closest('a,button,summary,.hash');
+    if (hit!==over) {
+      over=hit;
+      const module=hit?.closest('[data-module]');
+      const beam=module && getComputedStyle(module).getPropertyValue('--beam').trim();
+      tint=/^#[a-f\d]{6}$/i.test(beam) ? beam : base;
+      interactive=!!hit;
+    }
+    if (over?.matches('.btn,.satellite,.module,.hash,summary')) {
+      const rect=over.getBoundingClientRect();
+      const u=(x-rect.left)/rect.width, v=(y-rect.top)/rect.height;
+      over.style.setProperty('--x',u*100+'%');
+      over.style.setProperty('--y',v*100+'%');
+      if (over.matches('.module,.satellite')) {
+        over.style.setProperty('--rx',(v-.5)*-9+'deg');
+        over.style.setProperty('--ry',(u-.5)*10+'deg');
+      }
+    }
+    if (layer.hidden || Math.hypot(x-head.x,y-head.y)>radius*.84) {
+      for (const p of path) { p.x=x; p.y=y; }
+      dx=dy=0;
+    }
+    dx=dx*.55+(x-head.x);
+    dy=dy*.55+(y-head.y);
+    head.x=x;
+    head.y=y;
+    moved=performance.now();
+    if (event.type==='pointerdown' && event.button===0) {
+      if (rings.length===3) rings.shift();
+      rings.push({x,y,time:moved,color:tint});
+    }
+    layer.style.transform='translate3d('+(x-radius)+'px,'+(y-radius)+'px,0)';
+    if (!frame) {
+      last=moved;
+      draw(moved);
+      layer.hidden=false;
+    }
+  }
+
+  const passive={passive:true};
+  document.addEventListener('pointermove',track,passive);
+  document.addEventListener('pointerdown',track,passive);
+  document.addEventListener('pointercancel',reset);
+  document.documentElement.addEventListener('pointerleave',reset);
+  window.addEventListener('blur',reset);
+  window.addEventListener('pagehide',reset);
+  document.addEventListener('keydown',reset);
+  return (active,dialog) => {
+    enabled=active;
+    const host=dialog || document.body;
+    if (!active || layer.parentElement!==host) reset();
+    // A native modal lives above the document stacking context.
+    if (active && layer.parentElement!==host) host.append(layer);
+  };
+}
+
 function activateLiquid() {
   const hero=document.querySelector('.hero,.offer');
   const liquid=hero.querySelector('.liquid');
@@ -222,6 +440,7 @@ function activateLiquid() {
   const target={...pointer};
   const splash={x:0,y:0,u:0,start:-10};
   const drawSky=createSky(sky);
+  const wake=createPointerWake();
   let glass=canvas.clientWidth ? createGlass(canvas) : null;
 
   function paint() {
@@ -260,7 +479,9 @@ function activateLiquid() {
     control.setAttribute('aria-label',label);
     document.documentElement.classList.toggle('still',paused);
     document.documentElement.classList.toggle('motion-opt-in',!paused && reduced.matches);
-    running=!paused && visible && !document.hidden && !document.querySelector('dialog[open]');
+    const modal=document.querySelector('dialog[open]');
+    wake(!paused && !document.hidden, modal);
+    running=!paused && visible && !document.hidden && !modal;
     hero.classList.toggle('asleep',!running);
     cancelAnimationFrame(frame);
     if (running) {
@@ -287,18 +508,6 @@ function activateLiquid() {
     Object.assign(splash,{x:target.x/k,y:target.y/k,u:target.u,start:time});
   },{passive:true});
   hero.addEventListener('pointerleave',()=>Object.assign(target,{force:0,x:3,y:3}));
-  for (const card of document.querySelectorAll('.module')) {
-    card.addEventListener('pointermove',e=>{
-      if (paused || e.pointerType!=='mouse') return;
-      const rect=card.getBoundingClientRect();
-      const x=(e.clientX-rect.left)/rect.width;
-      const y=(e.clientY-rect.top)/rect.height;
-      card.style.setProperty('--x',x*100+'%');
-      card.style.setProperty('--y',y*100+'%');
-      card.style.setProperty('--rx',(y-.5)*-9+'deg');
-      card.style.setProperty('--ry',(x-.5)*10+'deg');
-    });
-  }
   const previewImage=document.querySelector('.showcase figure img');
   if (previewImage) {
     previewImage.addEventListener('load',()=>previewImage.classList.add('reveal'));
