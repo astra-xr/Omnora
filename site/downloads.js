@@ -1,61 +1,80 @@
-const latestRelease = 'https://api.github.com/repos/astra-xr/Omnora/releases/tags/v3.1.0';
-const repositoryPath = '/astra-xr/Omnora/releases/download/';
+// Download URLs and SHA-256 are pinned in HTML, including when offline or JS is disabled.
+const menu = document.querySelector('.menu');
+const setMenu = open => {
+  menu.setAttribute('aria-expanded', String(open));
+  menu.setAttribute('aria-label', open ? '收起导航' : '展开导航');
+};
+if (CSS.supports('selector(:has(*))')) {
+  menu.hidden = false;
+  menu.addEventListener('click', () => setMenu(menu.getAttribute('aria-expanded') !== 'true'));
+  document.addEventListener('click', event => {
+    if (!menu.contains(event.target)) setMenu(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+      setMenu(false);
+      menu.focus();
+    }
+  });
+}
 
-function windowsInstaller(release) {
-  if (release?.draft !== false || release?.prerelease !== false ||
-      typeof release.tag_name !== 'string' || !release.tag_name || !Array.isArray(release.assets)) {
-    return null;
+// The links still lead to the module guides on browsers without native dialogs.
+for (const link of document.querySelectorAll('[data-module]')) {
+  const dialog = document.getElementById(link.dataset.module);
+  if (!dialog?.showModal) continue;
+  link.setAttribute('aria-haspopup', 'dialog');
+  link.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  });
+}
+
+for (const dialog of document.querySelectorAll('dialog')) {
+  dialog.querySelector('button').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
+}
+
+const preview = document.querySelector('.showcase figure');
+if (preview && CSS.supports('selector(:has(*))')) {
+  const entries = [...document.querySelectorAll('.scenes details')];
+  function show(entry) {
+    const image = entry.querySelector('img');
+    const selected = preview.querySelector('img');
+    selected.src = image.src;
+    selected.alt = image.alt;
+    for (const other of entries) {
+      if (entry !== other) other.open = false;
+    }
   }
-  const candidates = release.assets.filter(asset => asset?.state === 'uploaded' && asset.size > 0 &&
-    typeof asset.name === 'string' && /^omnora[_. -].*[_. -]windows[_. -]x64[_. -]full[_. -]setup\.exe$/i.test(asset.name));
-  return candidates.length === 1 ? candidates[0] : null;
-}
-
-function verifiedAssetUrl(release, asset) {
-  if (typeof asset?.browser_download_url !== 'string') return null;
-  const url = URL.canParse(asset.browser_download_url) ? new URL(asset.browser_download_url) : null;
-  const expectedPath = repositoryPath + encodeURIComponent(release.tag_name) + '/' + encodeURIComponent(asset.name);
-  return url?.origin === 'https://github.com' && url.pathname === expectedPath && !url.search && !url.hash &&
-    !url.username && !url.password ? url.href : null;
-}
-
-async function resolveWindowsDownload() {
-  try {
-    const response = await fetch(latestRelease, {
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(10000)
+  for (const entry of entries) {
+    entry.addEventListener('toggle', () => {
+      if (entry.open) show(entry);
+      else if (!entries.some(item => item.open)) show(entries[0]);
     });
-    if (!response.ok) return;
-    const release = await response.json();
-    if (release.tag_name !== 'v3.1.0') return;
-    const installer = windowsInstaller(release);
-    const installerUrl = verifiedAssetUrl(release, installer);
-    if (!installerUrl) return;
-    document.querySelectorAll('[data-download]').forEach(link => { link.href = installerUrl; });
-    if (/^v?\d+\.\d+\.\d+$/.test(release.tag_name)) {
-      document.querySelectorAll('[data-version]').forEach(label => {
-        label.textContent = release.tag_name;
-      });
-    }
-    const checksum = release.assets.filter(asset => asset?.name === installer.name + '.sha256' &&
-      asset.state === 'uploaded' && asset.size > 0);
-    const checksumUrl = checksum.length === 1 ? verifiedAssetUrl(release, checksum[0]) : null;
-    if (checksumUrl) {
-      document.querySelectorAll('[data-checksum]').forEach(link => {
-        link.href = checksumUrl;
-        link.textContent = '下载 SHA-256 校验文件 ↗';
-      });
-    }
-    if (typeof installer.digest === 'string' && /^sha256:[0-9a-f]{64}$/i.test(installer.digest)) {
-      document.querySelectorAll('[data-digest]').forEach(code => {
-        code.textContent = installer.digest.slice('sha256:'.length);
-        code.hidden = false;
-      });
-    }
-  } catch {
-    // The links in the HTML already lead to the verified release assets.
   }
+  const active = entries.find(item => item.open) || entries[0];
+  active.open = true;
+  show(active);
+  preview.hidden = false;
 }
 
-resolveWindowsDownload();
+const copy = document.querySelector('.copy');
+if (copy) {
+  copy.hidden = false;
+  copy.addEventListener('click', async () => {
+    const code = document.querySelector('[data-digest]');
+    const feedback = document.getElementById('feedback');
+    try {
+      await navigator.clipboard.writeText(code.textContent.trim());
+      feedback.textContent = '已复制 SHA-256 校验值。';
+    } catch {
+      const selection = window.getSelection();
+      selection.selectAllChildren(code);
+      feedback.textContent = '已选中校验值，请手动复制。';
+    }
+  });
+}
