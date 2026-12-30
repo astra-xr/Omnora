@@ -83,7 +83,9 @@ def convert(suffix, target):
     family = next((name for name, types in FILTERS.items() if suffix in types), None)
     if not family or (target != 'pdf' and (target not in EXPORT or '.' + target not in FILTERS[family])):
         return 2
-    root = Path.cwd()
+    # Windows standard-account TEMP can use an 8.3 alias for the profile path.
+    # Resolve both sides of the interpreter check before comparing them.
+    root = Path.cwd().resolve(strict=True)
     if not isolated_runtime(root):
         return 2
     program = root / 'office/program'
