@@ -47,18 +47,31 @@ def test_parser_fails_closed(tmp_path, monkeypatch, reply):
     source = tmp_path / '敏感.xlsx'
     source.write_bytes(b'private')
     work = []
-    def run(args, cwd, **kwargs):
+    def run(args, cwd, stdout_file, **kwargs):
         work.append(cwd)
         assert (cwd / 'document.xlsx').read_bytes() == b'private'
         assert args[1] == '--parser' and '敏感' not in str(args)
         if reply is None:
             raise EngineFailed('敏感')
-        return reply
+        stdout_file.write(reply.encode())
+        return 'runtime warning on stderr'
     monkeypatch.setattr(ctx, 'run', run)
     monkeypatch.setattr(sandbox, 'copy_runtime', lambda *_: None)
     with pytest.raises(EngineFailed) as err:
         sandbox.run_parser(ctx, tmp_path / 'broker.exe', source, 'inspect')
     assert work and not work[0].exists() and '敏感' not in str(err.value)
+
+
+def test_parser_stdout_is_separate_from_diagnostics(tmp_path, monkeypatch):
+    ctx = Context(tmp_path)
+    source = tmp_path / 'document.docx'
+    source.write_bytes(b'fixture')
+    monkeypatch.setattr(sandbox, 'copy_runtime', lambda *_: None)
+    def run(args, cwd, stdout_file, **kwargs):
+        stdout_file.write(b'OMNORA_OFFICE_OK\r\n')
+        return 'Failed to find real location of python.exe'
+    monkeypatch.setattr(ctx, 'run', run)
+    sandbox.run_parser(ctx, tmp_path / 'broker.exe', source, 'inspect')
 
 
 @pytest.mark.parametrize('exc', [EngineFailed('private'), Cancelled('cancel')])

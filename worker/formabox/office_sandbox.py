@@ -161,15 +161,18 @@ def run_parser(ctx, broker, source, operation, *, expected=None):
         try:
             args = [broker, '--parser', '-I', '-B', '-X', 'utf8', '-m',
                     'formabox.office_guard', operation, suffix]
-            if operation == 'extract':
-                with tempfile.TemporaryFile() as stream:
-                    ctx.run(args, cwd=root, timeout=90, stdout_file=stream)
+            # CPython can emit its Windows path resolution warning on stderr
+            # inside an AppContainer. The reply lives on stdout only.
+            with tempfile.TemporaryFile() as stream:
+                ctx.run(args, cwd=root, timeout=90, stdout_file=stream)
+                if operation == 'extract':
                     return _body_reply(stream)
-            reply = ctx.run(args, cwd=root, timeout=90)
+                stream.seek(0)
+                reply = stream.read(256)
         except EngineFailed:
             if operation == 'extract':
                 from .office_extract import REJECT
                 raise EngineFailed(REJECT) from None
             raise EngineFailed('隔离文档检查未能运行，请检查安装及临时目录') from None
-        if reply.strip() != 'OMNORA_OFFICE_OK':
+        if reply.strip() != b'OMNORA_OFFICE_OK':
             raise EngineFailed('文档结构、外部引用或活动内容未通过隔离检查，请先另存安全副本')

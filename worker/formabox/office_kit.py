@@ -17,8 +17,13 @@ EXPORT = {'odt': 'writer8', 'ods': 'calc8', 'odp': 'impress8',
 
 
 def isolated_runtime(root):
-    if (os.name != 'nt' or not root.name.startswith('omnora-office-')
-            or Path(sys.executable).resolve() != root / 'runtime/python.exe'):
+    if os.name != 'nt' or not root.name.startswith('omnora-office-'):
+        return False
+    expected = root / 'runtime/python.exe'
+    launched = Path(sys.executable)
+    # An 8.3 alias can name the same file. Compare file identity without
+    # opening ancestors, which the AppContainer may not be allowed to read.
+    if launched != expected and not launched.samefile(expected):
         return False
     # GetCurrentProcessToken pseudo-handle, TokenIsAppContainer.
     flag, size = c.c_uint32(), c.c_uint32()
@@ -83,9 +88,7 @@ def convert(suffix, target):
     family = next((name for name, types in FILTERS.items() if suffix in types), None)
     if not family or (target != 'pdf' and (target not in EXPORT or '.' + target not in FILTERS[family])):
         return 2
-    # Windows standard-account TEMP can use an 8.3 alias for the profile path.
-    # Resolve both sides of the interpreter check before comparing them.
-    root = Path.cwd().resolve(strict=True)
+    root = Path.cwd()
     if not isolated_runtime(root):
         return 2
     program = root / 'office/program'
