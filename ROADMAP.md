@@ -1,6 +1,6 @@
 # 完整产品路线图（原方案不缩水）
 
-## 3.1.4 · 本地开发中
+## 3.1.4 · 2026-12-30 发布
 
 按[开发总纲](docs/maintenance/omnora-development-plan.docx)第 38 章排序，优先降低文件损坏、隐私泄露与错误交付的风险。下表区分本轮改动、既有能力和仍待验收的范围。[分批记录与测试](docs/maintenance/LOCAL-3.1.4.md) · [下一步](docs/maintenance/NEXT.md)
 

@@ -1,5 +1,9 @@
 # 当前进度
 
+## 2026-12-30 · 3.1.4 正式发布
+
+Windows x64 完整安装包已发布，GitHub Actions 的构建、安装冒烟和 18 组升级／回滚验证通过。[发布验收](RELEASE-3.1.4.md) · [GitHub Release](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) · [发布工作流](https://github.com/astra-xr/Omnora/actions/runs/52797167998)
+
 ## 2026-12-30 · 3.1.4 Office 隔离、脱敏与临时空间
 
 开发版登记 185 项工具。第 4 至 6 批接入随包 Office 的分进程检查、转换和产物复核，新增 Office 正文脱敏为纯文本、临时卷空间等待和离线软件物料清单。已在本机 Windows 验证表格公式和幻灯片中文往返。外置 Office、其余解析器、复杂版式和多机负载仍待验证。测试结果和限制见[本地开发记录](LOCAL-3.1.4.md)和[测试记录](../TESTING.md)。正式版继续保留 3.1.3，未推送或发布。

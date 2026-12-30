@@ -2,9 +2,9 @@
 
 A free, open-source, privacy-first file processing and automation workspace for Windows.
 
-**3.1.3 · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download stable 3.1.3](https://github.com/astra-xr/Omnora/releases/tag/v3.1.3) | [Documentation (Chinese)](docs/README.md)
+**3.1.4 · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download stable 3.1.4](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) | [Documentation (Chinese)](docs/README.md)
 
-[Quick start in English](docs/user/quickstart.en.md) · [185 tools in the development build](docs/features/README.md) · [Viewer formats](docs/user/viewer.md)
+[Quick start in English](docs/user/quickstart.en.md) · [185 tools](docs/features/README.md) · [Viewer formats](docs/user/viewer.md)
 
 The interface is in Simplified Chinese. The English guide includes a menu translation table.
 
@@ -40,7 +40,7 @@ PDF pages are rendered visually. Office documents, ebooks and web pages mainly u
 
 ## Download and install
 
-[Full Windows x64 installer](https://github.com/astra-xr/Omnora/releases/download/v3.1.3/Omnora-3.1.3-Windows-x64-Full-Setup.exe) · [SHA-256](https://github.com/astra-xr/Omnora/releases/download/v3.1.3/Omnora-3.1.3-Windows-x64-Full-Setup.exe.sha256) · [Release notes](https://github.com/astra-xr/Omnora/releases/tag/v3.1.3) · [Installation guide](docs/INSTALL.md)
+[Full Windows x64 installer](https://github.com/astra-xr/Omnora/releases/download/v3.1.4/Omnora-3.1.4-Windows-x64-Full-Setup.exe) · [SHA-256](https://github.com/astra-xr/Omnora/releases/download/v3.1.4/Omnora-3.1.4-Windows-x64-Full-Setup.exe.sha256) · [Release notes](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) · [Installation guide](docs/INSTALL.md)
 
 Supports 64-bit Windows 10 (1809+) and Windows 11. The full installer bundles Qt, Python, FFmpeg, Tesseract, LibreOffice, whisper.cpp and OpenCV. Optional models and components have separate requirements. The installer is not Authenticode-signed; Windows may warn about an unknown publisher. A checksum verifies file consistency, not publisher identity.
 
@@ -49,6 +49,8 @@ Close Omnora and run the installer using the original installation account to up
 ## Getting started
 
 Drag files into the workspace or use Ctrl+K to find a tool. Set parameters and an output location, run the task, and inspect its outputs or diagnostics in the history. Save repeated operations as presets or workflows.
+
+Version 3.1.4 isolates bundled Office conversion on Windows and adds Office body text redaction and temporary disk space checks.
 
 Version 3.1.3 adds LAN file transfer, screen capture and recording, and web collection. Shiguang 2.0.8 supports Bilibili and Douyin. Preview downloaded files in a handoff manifest before adding them to the workspace. Edge is the default browser. [Release details](docs/maintenance/RELEASE-3.1.3.md).
 
