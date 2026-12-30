@@ -125,8 +125,9 @@ try {
     $diagnostics = & $stagedPython -B -X utf8 -m formabox doctor
     if ($LASTEXITCODE -ne 0) { throw 'The staged Python worker could not start' }
     $available = $diagnostics | ConvertFrom-Json
-    $externalEngines = @('ffmpeg', 'tesseract', 'LibreOffice', 'whisper-cli', 'pillow-heif')
-    $missing = @($available.PSObject.Properties | Where-Object { !$_.Value -and $_.Name -notin $externalEngines })
+    # The ONNX separation tool requires a user-supplied model and optional runtime.
+    $optionalDependencies = @('ffmpeg', 'tesseract', 'LibreOffice', 'whisper-cli', 'pillow-heif', 'onnx', 'onnxruntime')
+    $missing = @($available.PSObject.Properties | Where-Object { !$_.Value -and $_.Name -notin $optionalDependencies })
     if ($missing.Count) { throw "Python worker is missing staged dependencies: $($missing.Name -join ', ')" }
     $licenses = New-Item -ItemType Directory -Force -Path (Join-Path $payload 'licenses')
     Copy-Item (Join-Path $root 'LICENSE') $licenses.FullName
