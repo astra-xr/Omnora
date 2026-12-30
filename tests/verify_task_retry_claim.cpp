@@ -169,6 +169,16 @@ int main(int argc, char **argv)
     CHECK(origin.save(secret, false));
     secret.view["state"] = "等待";
     CHECK(!origin.isCurrentFailure(secret.view.value("taskId").toString()) && !origin.claimRetry(secret));
+    auto mask = failed;
+    mask.view["taskId"] = TaskStore::newId();
+    mask.request["params"] = QJsonObject{{"terms", "first-token | second-token"}};
+    CHECK(TaskStore::hasPassword(mask.request));
+    CHECK(!TaskStore::hasPassword(QJsonObject{{"terms", ""}}));
+    const auto filtered = TaskStore::redactedView({{"message", "first-token and second-token"}}, mask.request);
+    CHECK(!filtered.value("message").toString().contains("token"));
+    CHECK(origin.save(mask, false));
+    mask.view["state"] = "等待";
+    CHECK(!origin.claimRetry(mask));
 
     const auto legacyId = TaskStore::newId();
     TaskStore::Record legacy{{{"taskId", legacyId}, {"state", "可继续"}, {"canRetry", true}}, {{"tool", "folder.batch"}}};

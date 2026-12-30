@@ -3,6 +3,8 @@
 #include "batchfeedback.h"
 
 #include <QFile>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -63,6 +65,8 @@ Receipt read(const QVariantMap &task)
 
     QVariantList files;
     QSet<QString> seen;
+    qint64 digestBudget = 4 * 1024 * 1024;
+    int digestCount = 0;
     for (const auto &value : outputs) {
         const auto entry = value.toObject();
         const auto relative = entry.value("path").toString();
@@ -76,6 +80,28 @@ Receipt read(const QVariantMap &task)
         if (!isTaskOutput(directory, file) || file.isJunction() || file == marker || !folder.isBool() ||
             folder.toBool() != file.isDir() || size != (file.isDir() ? -1 : file.size()))
             return {};
+        if (entry.contains("modified_ms")) {
+            const auto modified = entry.value("modified_ms");
+            if (!file.isFile() || !modified.isDouble() || !file.lastModified().isValid() ||
+                modified.toDouble() != double(file.lastModified().toMSecsSinceEpoch()))
+                return {};
+        }
+        // Graph receipts already carry digests for *every* output, including
+        // directories and pre-3.1.4 files without a modification timestamp.
+        // The budget limits reading, not how many entries a worker may report.
+        if (entry.contains("sha256") && !folder.toBool() && digestCount < 64 && size <= digestBudget) {
+            const auto expected = entry.value("sha256").toString();
+            if (!file.isFile() || expected.size() != 64 || size < 0)
+                return {};
+            ++digestCount;
+            digestBudget -= size;
+            QFile data(file.absoluteFilePath());
+            if (!data.open(QIODevice::ReadOnly)) return {};
+            const auto content = data.read(size + 1);
+            if (content.size() != size || data.error() != QFile::NoError ||
+                QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex() != expected.toLatin1())
+                return {};
+        }
         const auto canonical = file.canonicalFilePath();
         if (seen.contains(canonical))
             return {};

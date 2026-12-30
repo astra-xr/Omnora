@@ -8,6 +8,7 @@ import wave
 
 from .core import MissingDependency, integer, param, tool
 from .mediaops import ffmpeg_input
+from .media_sandbox import run_ffmpeg
 
 MODEL_LIMIT = 256 * 1024**2
 SAMPLE_RATE = 44100
@@ -57,7 +58,7 @@ def check_onnx(onnx, data):
 @tool('audio.vocal_onnx','音频','本地模型分离人声与伴奏',[
     param('sha256','模型 SHA-256'),
     param('chunk_seconds','模型时窗秒数（动态输入时使用）','6','number'),
-],minimum=2,maximum=2,engines=['ffmpeg'],
+],minimum=2,maximum=2,engines=['ffmpeg', 'onnx', 'onnxruntime', 'numpy'],
 description='同时选择一份音视频和一份可信、自包含的波形 ONNX 人声模型。校验 SHA-256 后本地 CPU 推理、不下载模型。仅支持 44.1kHz 双声道 [1,2,采样点] 进出模型。')
 def split_vocal(ctx, inputs, params):
     models=[p for p in inputs if p.suffix.lower()=='.onnx']
@@ -98,8 +99,8 @@ def split_vocal(ctx, inputs, params):
     vocals, music = ctx.path('人声.wav'),ctx.path('伴奏.wav')
     with TemporaryDirectory(prefix='omnora-vocal-') as folder:
         wav = Path(folder)/'input.wav'
-        ctx.run([*ffmpeg_input(source),'-map','0:a:0','-t',str(MAX_SECONDS+1),'-ar',str(SAMPLE_RATE),
-                 '-ac','2','-c:a','pcm_s16le',str(wav)],timeout=120)
+        run_ffmpeg(ctx, [*ffmpeg_input(source),'-map','0:a:0','-t',str(MAX_SECONDS+1),'-ar',str(SAMPLE_RATE),
+                 '-ac','2','-c:a','pcm_s16le',str(wav)], source=source, target=wav, timeout=120)
         with wave.open(str(wav),'rb') as src, wave.open(str(vocals),'wb') as va, wave.open(str(music),'wb') as ma:
             total=src.getnframes()
             if not 0 < total <= MAX_SECONDS*SAMPLE_RATE:

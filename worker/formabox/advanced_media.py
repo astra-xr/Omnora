@@ -6,6 +6,7 @@ import wave
 from .core import choice, exe, number, param, tool, truth
 from .imageops import load
 from .mediaops import batch, ff, ffmpeg_input
+from .media_sandbox import run_ffmpeg
 
 
 @tool('video.remux', '视频', '视频容器修复 / 重封装', maximum=12, engines=['ffmpeg'],
@@ -15,8 +16,10 @@ def remux(ctx, inputs, params):
         # Put packet handling flags before the input rather than changing encoder options.
         args = ffmpeg_input(source)
         args[-2:-2] = ['-fflags', '+genpts+discardcorrupt']
-        ctx.run([*args, '-map', '0:V:0', '-map', '0:a?', '-map', '0:s?', '-c', 'copy', str(output)])
-        ctx.run([*ffmpeg_input(output), '-xerror', '-map', '0:V:0', '-map', '0:a?', '-f', 'null', '-'])
+        run_ffmpeg(ctx, [*args, '-map', '0:V:0', '-map', '0:a?', '-map', '0:s?', '-c', 'copy', str(output)],
+                   source=source, target=output)
+        run_ffmpeg(ctx, [*ffmpeg_input(output), '-xerror', '-map', '0:V:0', '-map', '0:a?', '-f', 'null', '-'],
+                   source=output)
         return output
 
     return batch(ctx, inputs, 'mkv', convert)
@@ -61,8 +64,8 @@ def mix_audio(ctx, inputs, params):
     ctx.tick(0, 0, '混音中')
     filters.append(''.join(labels) + f'amix=inputs={len(inputs)}:duration=longest:normalize=1:dropout_transition=0[mixed]')
     output = ctx.path('混音.wav')
-    ctx.run([*arguments, '-filter_complex', ';'.join(filters), '-map', '[mixed]', '-map_metadata', '-1',
-             '-c:a', 'pcm_s16le', '-t', '7201', str(output)])
+    run_ffmpeg(ctx, [*arguments, '-filter_complex', ';'.join(filters), '-map', '[mixed]', '-map_metadata', '-1',
+             '-c:a', 'pcm_s16le', '-t', '7201', str(output)], source=inputs, target=output)
     with wave.open(str(output), 'rb') as stream:
         if not 0 < stream.getnframes() <= 7200 * int(rate):
             raise ValueError('混音不能为空或超过两小时')
@@ -115,7 +118,8 @@ def edit_tags(ctx, inputs, params):
         if truth(params['clear_tags']):
             tags = ['-map_metadata', '-1', *tags]
         output = ctx.path(f'{source.stem}-标签{source.suffix.lower()}')
-        ctx.run([*args, *streams, '-c', 'copy', *tags, str(output)])
+        run_ffmpeg(ctx, [*args, *streams, '-c', 'copy', *tags, str(output)],
+                   source=[source, picture] if cover else source, target=output)
         if not output.is_file() or not output.stat().st_size:
             raise RuntimeError('未生成音频副本')
     return [output]

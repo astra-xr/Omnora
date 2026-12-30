@@ -456,6 +456,8 @@ SurfaceDialog {
                 if (node.kind === "filter" && !(Array.isArray(node.extensions) && node.extensions.length)
                         && !(Array.isArray(node.conditions) && node.conditions.length))
                     throw Error("条件节点至少需要一项匹配条件")
+                if (node.params?.terms)
+                    throw Error("自定义遮盖词仅限本次处理，请从工作流移除后重新导入")
                 if (node.kind === "tool" && (!tools.some(tool => tool.id === node.tool)
                         || Object.keys(node.params || {}).some(key => key.toLowerCase() === "password")))
                     throw Error("包含不可用或带密码的工具")
@@ -1037,8 +1039,14 @@ SurfaceDialog {
                         provider: editor.controller
                         tool: editor.spec
                     }
+                    Label {
+                        visible: !!editor.spec?.params.some(p => p.key === "terms")
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: "工作流仅使用号码规则。自定义遮盖词请在单项工具中输入，不会保存到流程。"
+                    }
                     Repeater {
-                        model: editor.spec ? editor.spec.params.filter(param => param.kind !== "internal") : []
+                        model: editor.spec ? editor.spec.params.filter(param => param.kind !== "internal" && param.key !== "terms") : []
                         delegate: ToolParameterEditor {
                             required property var modelData
                             parameter: modelData

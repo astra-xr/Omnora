@@ -133,6 +133,24 @@ def test_cancel_at_publication_leaves_no_partial_success(tmp_path, monkeypatch):
     assert list(output.iterdir()) == [committed] and source.read_bytes() == original
 
 
+@pytest.mark.parametrize('count,size,hashed', [(65, 4, 64), (3, 2 * 1024**2, 2), (1, 4 * 1024**2 + 1, 0)])
+def test_receipt_digest_work_is_bounded(tmp_path, count, size, hashed):
+    from hashlib import sha256
+    sources = []
+    data = b'x' * size
+    for i in range(count):
+        source = tmp_path / f'{i}.bin'
+        source.write_bytes(data)
+        sources.append(str(source))
+    request = dict(tool='file.rename', inputs=sources, output=str(tmp_path / 'out'), output_commit_id='bd' * 16)
+    result = core.execute(request, progress=lambda *a, **kw: None)
+    folder = Path(result['directory'])
+    entries = json.loads((folder / '.omnora-commit.json').read_text(encoding='utf-8'))['outputs']
+    assert len(entries) == count
+    assert all(row['modified_ms'] == (folder / row['path']).stat().st_mtime_ns // 1_000_000 for row in entries)
+    assert [row['sha256'] for row in entries if 'sha256' in row] == [sha256(data).hexdigest()] * hashed
+
+
 def test_marker_cancellation_reaps_live_engine(tmp_path, monkeypatch):
     cancel = tmp_path / 'cancel'
     spawn = subprocess.Popen

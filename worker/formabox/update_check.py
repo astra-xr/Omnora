@@ -9,6 +9,7 @@ from time import monotonic
 import unicodedata
 from urllib.error import HTTPError
 
+from . import update_signature
 from .update_release import (
     LATEST_URL, MAX_INSTALLER_BYTES, RELEASES, installer_name, installer_url,
     open_release, validate_asset, version_tuple,
@@ -157,11 +158,27 @@ def check_for_updates(current: str) -> dict:
         return dict(result, status='manual', message='未找到可确认的 Windows x64 完整安装包，请查看发布页。')
     try:
         digest = _digest(installer) or _sidecar(assets, name, url, deadline)
-        asset = validate_asset(dict(version=version, name=name, url=url, size=installer['size'],
-                                    sha256=digest), current)
+        asset = dict(version=version, name=name, url=url, size=installer['size'], sha256=digest)
     except (ValueError, OSError, HTTPException):
         return dict(result, status='manual', message='无法确认安装包的 SHA-256，已停用内置下载，请查看发布页。')
-    return dict(result, status='update', message=f'发现稳定版 {version}，下载后将校验大小和 SHA-256。', asset=asset)
+    suffix = update_signature.SUFFIX
+    signed = update_signature.PINNED_KEY_HEX is not None or any(
+        a.get('name') == name + suffix or a.get('browser_download_url') == url + suffix for a in assets)
+    try:
+        if signed:
+            info = _attachment(assets, name + suffix, url + suffix, update_signature.MAX_BYTES)
+            if update_signature.PINNED_KEY_HEX is None:
+                raise ValueError
+            data = _fetch(url + suffix, info['size'], deadline)
+            expected = _digest(info)
+            if len(data) != info['size'] or (expected and hashlib.sha256(data).hexdigest() != expected):
+                raise ValueError
+            asset['proof'] = json.loads(data.decode('utf-8'), object_pairs_hook=_unique_object)
+        asset = validate_asset(asset, current)
+    except (ValueError, RecursionError, OSError, HTTPException):
+        return dict(result, status='manual', message='无法验证更新签名或有效期，已停止内置下载，请核对官方发布。')
+    note = '发布签名已验证' if signed else '未验证独立发布签名'
+    return dict(result, status='update', message=f'发现稳定版 {version}，{note}。下载后将校验大小和 SHA-256。', asset=asset)
 
 
 def main() -> None:

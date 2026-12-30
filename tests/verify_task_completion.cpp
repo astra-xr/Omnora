@@ -2,6 +2,7 @@
 #include "taskcompletion.h"
 #include "taskresultoutputs.h"
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -163,6 +164,21 @@ int main(int argc, char **argv)
     CommittedOutput::acknowledge(mismatched);
     CHECK(QFileInfo::exists(marker));
     CHECK(returned({plain}).value("state") == QStringLiteral("完成"));
+    // Old graph receipts have a content hash but no modified_ms. A directory
+    // hash describes a whole tree, not bytes that can be read as a file.
+    auto graph = receipt;
+    const auto digest = QString::fromLatin1(QCryptographicHash::hash("fixture", QCryptographicHash::Sha256).toHex());
+    auto graphFile = receipt.value("outputs").toArray().first().toObject();
+    graphFile["sha256"] = digest;
+    graph["outputs"] = QJsonArray{graphFile, QJsonObject{{"path", "subfolder"}, {"folder", true},
+                                                     {"bytes", -1}, {"sha256", QString(64, 'b')}}};
+    CHECK(QFile::remove(marker) && writeBytes(marker, QJsonDocument(graph).toJson()));
+    CHECK(returned({plain, child}).value("state") == QStringLiteral("完成"));
+    graphFile["sha256"] = QString(64, 'a');
+    graph["outputs"] = QJsonArray{graphFile};
+    CHECK(QFile::remove(marker) && writeBytes(marker, QJsonDocument(graph).toJson()));
+    CHECK(!CommittedOutput::read(task));
+    CHECK(QFile::remove(marker) && writeBytes(marker, QJsonDocument(receipt).toJson()));
     CHECK(error(returned({plain, child})) == "invalid_output");
     CHECK(error(returned({privacy})) == "invalid_output");
     CHECK(error(returned({plain, plain})) == "invalid_output");

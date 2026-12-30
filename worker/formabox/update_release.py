@@ -5,6 +5,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPErrorProcessor, Request, build_opener
 
+from . import update_signature
 
 RELEASES = 'https://github.com/astra-xr/Omnora/releases'
 LATEST_URL = 'https://api.github.com/repos/astra-xr/Omnora/releases/latest'
@@ -32,7 +33,7 @@ def installer_url(version: str) -> str:
 
 def validate_asset(asset: dict, current: str) -> dict:
     """Re-check even a previously validated selection at the download boundary."""
-    if not isinstance(asset, dict) or set(asset) != {'version', 'name', 'url', 'size', 'sha256'}:
+    if not isinstance(asset, dict) or set(asset) - {'proof'} != {'version', 'name', 'url', 'size', 'sha256'}:
         raise ValueError('安装包信息不完整')
     version, size, digest = asset['version'], asset['size'], asset['sha256']
     if (version_tuple(version) <= version_tuple(current)
@@ -40,7 +41,12 @@ def validate_asset(asset: dict, current: str) -> dict:
             or type(size) is not int or not 0 < size <= MAX_INSTALLER_BYTES
             or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)):
         raise ValueError('安装包信息无效或不是较新版本')
-    return asset.copy()
+    result = asset.copy()
+    if update_signature.PINNED_KEY_HEX is not None or 'proof' in result:
+        proof = result.pop('proof', None)
+        update_signature.verify(result, proof)
+        result['proof'] = proof.copy()
+    return result
 
 
 class _RawStatus(HTTPErrorProcessor):
@@ -66,7 +72,7 @@ def open_release(url: str, timeout: float):
     if not api:
         version = url.removeprefix(f'{RELEASES}/download/v').partition('/')[0]
         official = installer_url(version)
-        if url not in (official, official + '.sha256'):
+        if url not in (official, official + '.sha256', official + update_signature.SUFFIX):
             raise ValueError('拒绝非官方安装包地址')
     headers = {'User-Agent': 'Omnora-Update', 'Accept-Encoding': 'identity',
                'Accept': 'application/vnd.github+json' if api else 'application/octet-stream'}

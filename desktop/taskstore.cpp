@@ -38,7 +38,14 @@ bool collectPasswords(const QJsonValue &value, QStringList &secrets)
     } else if (value.isObject()) {
         const auto object = value.toObject();
         for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
-            if (it.key().compare("password", Qt::CaseInsensitive) == 0) {
+            if (it.key() == "terms" && !it.value().toString().isEmpty()) {
+                // Custom redaction terms can contain the very data being removed.
+                // Keep built-in number-only workflows (empty terms) resumable.
+                protectedRequest = true;
+                for (const auto &term : it.value().toString().split('|', Qt::SkipEmptyParts))
+                    if (!term.trimmed().isEmpty())
+                        secrets.append(term.trimmed());
+            } else if (it.key().compare("password", Qt::CaseInsensitive) == 0) {
                 protectedRequest = true;
                 const auto secret = it.value().toVariant().toString();
                 if (!secret.isEmpty())

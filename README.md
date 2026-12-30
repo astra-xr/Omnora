@@ -2,11 +2,13 @@
 
 免费、开源、隐私优先的 Windows 一站式文件处理与自动化工作台。
 
+本地开发版 [3.1.4](docs/maintenance/LOCAL-3.1.4.md) 正在分批处理文件安全和稳定性问题，尚未发布。[开发路线图](ROADMAP.md)
+
 [飞渡 · 局域网互传、掠影 · 截图与录屏、摘星 · 网页采集](docs/WORK-WINDOWS.md) 已加入 3.1.3。
 
 **3.1.3 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载正式版 3.1.3](https://github.com/astra-xr/Omnora/releases/tag/v3.1.3) | [文档中心](docs/README.md)
 
-[184 项工具](docs/features/README.md) · [查看器支持格式](docs/user/viewer.md) · [用户手册](docs/user/README.md) · [常见问题](docs/user/faq.md)
+[开发版 185 项工具](docs/features/README.md) · [查看器支持格式](docs/user/viewer.md) · [用户手册](docs/user/README.md) · [常见问题](docs/user/faq.md)
 
 把扫描讲义变成可搜索的 PDF，给整批照片统一格式，或把反复使用的操作保存为工作流。日常处理在本机完成，无需账号，默认保留原件。
 

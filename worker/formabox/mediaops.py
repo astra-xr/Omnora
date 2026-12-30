@@ -1,6 +1,7 @@
 import wave
 
 from .core import *
+from .media_sandbox import run_ffmpeg
 
 VIDEO={'mp4':['-c:v','libx264','-c:a','aac'],'mkv':['-c:v','libx264','-c:a','aac'],'webm':['-c:v','libvpx-vp9','-c:a','libopus'],'mov':['-c:v','libx264','-c:a','aac'],'avi':['-c:v','mpeg4','-c:a','libmp3lame']}
 AUDIO={'mp3':['-c:a','libmp3lame'],'wav':['-c:a','pcm_s16le'],'flac':['-c:a','flac'],'aac':['-c:a','aac'],'ogg':['-c:a','libvorbis'],'opus':['-c:a','libopus'],'m4a':['-c:a','aac']}
@@ -19,7 +20,7 @@ def ffmpeg_input(f):
             '-abort_on', 'empty_output', *media_input_options(f)]
 
 def ff(ctx,f,dest,args):
-    ctx.run([*ffmpeg_input(f),*args,str(dest)])
+    run_ffmpeg(ctx, [*ffmpeg_input(f),*args,str(dest)], source=f, target=dest)
     if not dest.exists() or not dest.stat().st_size: raise RuntimeError('未产生有效输出')
     return dest
 
@@ -77,10 +78,11 @@ def extract_frames(ctx, inputs, params):
     for index, source in enumerate(inputs, 1):
         ctx.tick(index - 1, len(inputs), source.name)
         prefix = f'{index:04d}-'
-        template = ctx.path(f'{prefix}{source.stem}-frame').name.replace('%', '%%') + '-%04d.png'
-        ctx.run([*ffmpeg_input(source), '-map', '0:v:0', '-vf', filters, '-fps_mode', 'vfr',
+        frame_prefix = ctx.path(f'{prefix}{source.stem}-frame').name + '-'
+        template = frame_prefix.replace('%', '%%') + '%04d.png'
+        run_ffmpeg(ctx, [*ffmpeg_input(source), '-map', '0:v:0', '-vf', filters, '-fps_mode', 'vfr',
                  '-frames:v', str(limit), '-threads', '1', '-start_number', '1', '-f', 'image2', template],
-                cwd=ctx.root)
+                source=source, sequence=(frame_prefix, '.png', limit), cwd=ctx.root)
         frames = sorted(ctx.root.glob(f'{prefix}*.png'))
         if not frames:
             raise RuntimeError(f'{source.name} 没有可导出的视频画面')
@@ -237,9 +239,10 @@ def split_audio(ctx, inputs, params):
         pattern = str(ctx.root / prefix).replace('%', '%%') + '%04d.wav'
         # Uniform 100 ms packets put every whole-second boundary on a packet edge.
         audio_filter = f'aresample={AUDIO_RATE},asetnsamples=n={AUDIO_RATE // 10}:p=0,asetpts=N/SR/TB'
-        ctx.run([*ffmpeg_input(source), *PCM_ARGS, '-af', audio_filter, '-t', str(cutoff),
+        run_ffmpeg(ctx, [*ffmpeg_input(source), *PCM_ARGS, '-af', audio_filter, '-t', str(cutoff),
                  '-f', 'segment', '-segment_format', 'wav', '-segment_time', str(seconds),
-                 '-segment_start_number', '1', '-reset_timestamps', '1', pattern])
+                 '-segment_start_number', '1', '-reset_timestamps', '1', pattern],
+                 source=source, sequence=(prefix, '.wav', remaining_parts + 1))
         segments = sorted(ctx.root.glob(f'{prefix}*.wav'))
         if not segments:
             raise RuntimeError('未生成音频分段')

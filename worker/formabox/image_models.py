@@ -6,7 +6,7 @@ from PIL import Image, ImageChops
 
 from .core import MissingDependency, checked_path, digest, integer, param, tool, truth
 from .imageops import each, load
-from .studio_speech import model_directory, response_temp
+from .studio_speech import model_directory, publish_model, response_temp
 
 
 FSRCNN_NAME = 'FSRCNN_x2.pb'
@@ -39,7 +39,7 @@ def fsrcnn_model(ctx, download):
             temporary.write_bytes(contents)
             if digest(temporary, ctx=ctx) != FSRCNN_SHA:
                 raise ValueError('FSRCNN 模型摘要不符')
-            temporary.replace(checked_path(str(model), allow_missing=True))
+            publish_model(temporary, model, FSRCNN_SHA, ctx)
     if not model.is_file() or model.stat().st_size > 64 * 1024 or digest(model, ctx=ctx) != FSRCNN_SHA:
         raise ValueError('FSRCNN 模型摘要不符')
     return model

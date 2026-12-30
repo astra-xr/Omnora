@@ -1,4 +1,5 @@
 from .core import *
+from .file_snapshot import read_stable_file
 from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from cryptography.exceptions import InvalidTag
@@ -13,9 +14,16 @@ def encrypt(ctx,inputs,p):
     out=[]
     for i,f in enumerate(inputs):
         ctx.check(); salt=os.urandom(16); nonce=os.urandom(12); header=MAGIC+salt+nonce; cipher=Cipher(algorithms.AES(key(pw,salt)),modes.GCM(nonce)).encryptor(); cipher.authenticate_additional_data(header); dest=ctx.path(f'{i+1:04d}-{f.name}.fbx')
-        with f.open('rb') as a,dest.open('wb') as b:
+        with read_stable_file(f, '加密期间原件已变化，请重新选择') as (a, remaining), dest.open('xb') as b:
             b.write(header)
-            for block in iter(lambda:a.read(1024**2),b''): ctx.check(); b.write(cipher.update(block))
+            while remaining:
+                ctx.check()
+                block = a.read(min(1024**2, remaining))
+                if not block:
+                    raise ValueError('加密期间原件被截断')
+                remaining -= len(block)
+                b.write(cipher.update(block))
+            ctx.check()
             b.write(cipher.finalize()); b.write(cipher.tag)
         out.append(dest)
     return out
@@ -24,9 +32,9 @@ def encrypt(ctx,inputs,p):
 def decrypt(ctx,inputs,p):
     pw=str(p['password']); out=[]; hlen=len(MAGIC)+28
     for i,f in enumerate(inputs):
-        ctx.check(); size=f.stat().st_size
-        if size<hlen+16: raise ValueError('文件格式无效')
-        with f.open('rb') as a:
+        ctx.check()
+        with read_stable_file(f, '解密期间输入已变化，请重新选择') as (a, size):
+            if size<hlen+16: raise ValueError('文件格式无效')
             header=a.read(hlen)
             if not header.startswith(MAGIC): raise ValueError('不是万象加密文件')
             salt=header[len(MAGIC):len(MAGIC)+16]; nonce=header[-12:]; a.seek(-16,2); tag=a.read(16); a.seek(hlen)

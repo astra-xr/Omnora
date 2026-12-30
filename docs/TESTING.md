@@ -1,5 +1,75 @@
 # 实际测试记录
 
+## 2026-12-30 · 3.1.4 第四至六批
+
+本机 Windows x64，沿用[本地构建环境](maintenance/LOCAL-3.1.4.md)。开发目录与 3.1.3 分开。随包测试只在子进程移除外置引擎路径，防止误用电脑上的其他 LibreOffice。源码回归和随包测试分别计数。
+
+### 本批最终结果
+
+- 源码测试按路径排序分四组，使用 123 个 `test_*.py`。各组通过／跳过分别为 443／4、490／8、837／7、484／7，合计 **2,254 通过、26 跳过、0 失败**。每组以 `.dev/direct/venv/Scripts/python.exe -m pytest -q -ra --tb=short -p no:cacheprovider` 加完整测试文件名运行，独立临时目录，日志与清单为 `.dev/p314/eight-*.log`、`suite8-*.txt`。跳过涉及 Windows 链接权限和不支持的文件名、POSIX FIFO、缺少外部样本、HEIC、ffprobe 和 ONNX 等。此前的 122 文件回归 2,248 通过、26 跳过，两轮不相加。
+- 采用 `& "$app/python/python.exe" -u -X utf8 tests/smoke_tools.py --report .dev/p314/smoke7.json --scratch .dev/p314/temp` 实跑 **185 项，183 通过、2 受阻、0 失败**。退出码 2，HEIC 导出缺 pillow-heif 与可用的 HEVC 编码器，ONNX 分轨缺运行时及兼容模型。EPUB 转 PDF 和新增 Office 脱敏均通过。此轮在最终的启动器生命周期变更前运行，未把它算作该变更后的全量复验。
+- 最终启动器重新编译后，四组权限探针通过。部署后强退回收、`tests/check_packaged_office.py` 五项、`omnora-cli.exe check-bundled-engines` 四项都通过，日志含 `pack8.log`、`engines8.log`。Whisper 只核对本地模型和 1 秒静音推理。没有验证识别率。
+- 离线清单测试 6 项已计入全量。初次发布清单时本机受限环境拒绝硬链接，Windows 改用遇重名失败的同卷改名。执行 `python scripts/runtime_sbom.py build/Omnora-3.1.4-dev build/Omnora-3.1.4-dev.cdx.json`，再追加 `--check`，均返回 0。23 个 Python 包、23,315 个文件。两次 SHA-256 都为 `e898124b0ba605ce8b32bbbf889c4216bee7b453bf62a070fbd507789ed5e8e3`。核对相对路径及隔离启动器摘要。未安装 jsonschema，未按官方 Schema 另跑结构校验。
+
+### 实现中的失败与修正
+
+- 隔离运行 soffice.bin 超时。换用随包 LibreOfficeKit 后 DOCX、RTF 通过，XLSX 和 ODP 仍超时。改用 UNO 并将文档加载、另存、关闭放到应用事件线程。随包 Python 解析器最初无法访问临时目录的上级目录，改为父进程检查原件，隔离进程只校验固定的只读副本、链接与句柄。
+- 用开发版 worker 路径运行下列 17 项，全部通过，耗时 190.35 秒。含中文及公式 XLSX ↔ ODS、中文 ODP ↔ PPTX、RTF、DOCX、隐私统计、修订、隐藏内容、备注、附件、路径穿越、非法 XML 和无效回复。另用生成的 PPTX 实测正文提取，保留一页中文。
+- 首轮 185 工具样本中，EPUB 转 PDF 和新脱敏工具失败，181 通过、2 项受阻。第二轮 182 通过，EPUB 经内部 HTML 导出超时，2 项受阻。直接复测 Markdown 时 PDF 写出后进程在退出阶段阻塞，单独结束文档已成功关闭的 HTML 转换子进程后，独立解析器复核 PDF 和正文通过。旧测试强退后残留的进程也已清理。引入 worker 生命周期监测后，强退测试确认启动器和受限进程均退出。进程退出不保证强退时清除所有磁盘副本。
+- 使用 `cmake --build .dev/p314/release --config Release --parallel 5` 和 `ctest --test-dir .dev/p314/release -C Release --output-on-failure --no-tests=error`，30/30 通过，含队列原有 1,364 个组合、内存与临时盘边界。最后更新启动器后独立重建 `--target OmnoraOcrSandbox`，用下列脚本验证。没有把早期 CTest 等同于最后的进程强退测试。
+- 实际启动 `Omnora.exe --verify-queue`、`--verify-recovery`、`--verify-install`、`--verify-review-workflow` 和 `--verify-help`，全部退出 0。自检显示 3.1.4、185 项工具、369 个可见参数、42 篇页面指南。审阅自检有系统剪贴板不可用警告。安装自检仅检查本机开发目录。
+- `scripts/build_tool_docs.py --check` 通过，部署 worker 和源码比对 146 个文件相同，核对维护文档相对链接无缺失。打包脚本仅做 PowerShell 语法和本机 UNO 必需文件检查，未实际制作安装器。
+
+```powershell
+$qa = '.dev/p314'
+$app = (Resolve-Path 'build/Omnora-3.1.4-dev').Path
+$py = '.dev/direct/venv/Scripts/python.exe'
+$env:PYTHONPATH = "$app/worker"
+$env:FORMABOX_SOFFICE = $null
+& $py -m pytest -v -ra --tb=short -p no:cacheprovider `
+  tests/test_office_staging.py::test_real_spreadsheet_roundtrip_keeps_unicode_and_formula `
+  tests/test_office_staging.py::test_real_presentation_roundtrip_keeps_slide_text `
+  tests/test_worker.py::test_office_rtf tests/test_worker.py::test_office_docx tests/test_office_copy.py
+$env:PYTHONPATH = $null
+$broker = "$app/OmnoraOcrSandbox.exe"
+& scripts/test-windows-ocr-sandbox.ps1 -Sandbox $broker -Office
+& scripts/test-windows-ocr-sandbox.ps1 -Sandbox $broker -Parser
+& scripts/test-windows-ocr-sandbox.ps1 -Sandbox $broker -Media
+& scripts/test-windows-ocr-sandbox.ps1 -Sandbox $broker
+& "$app/python/python.exe" -X utf8 tests/check_packaged_office.py
+& "$app/python/python.exe" -B -X utf8 tests/check_broker_owner.py $broker
+& "$app/omnora-cli.exe" check-bundled-engines
+```
+
+上述随包样本使用项目内临时目录、离线音频和模型，具体参数见第一、二批。Office 独立脚本实测表格往返、正文提取、Markdown 转 PDF 后核对正文、拒绝损坏 PDF、启动转换后取消并回收目录和保留原件。四类探针均确认 AppContainer 令牌、拒读无关文件、运行目录只读、回环连接被拒。未在实体小容量磁盘上写满空间。
+
+## 2026-12-30 · 3.1.4 本地第三批
+
+在[同一 Windows 构建环境](maintenance/LOCAL-3.1.4.md)验证更新检查和交付恢复。未使用真实发布密钥或访问线上更新服务。
+
+- 初次离线签名测试的模拟响应缺少 HTTP 多值头接口，修正测试响应后，更新与回执专项 162 通过、5 跳过。临时签名样本覆盖错误密钥、摘要或版本被改动、缺失清单、重复字段、缓存复用和传输时过期。测试用的密钥未写入应用。
+- 按前一批的四组命令复跑全部 120 个 Python 测试文件，清单与日志在本机 `.dev/p314/suite3-*.txt`、`three-*.log`。分别通过 377、543、601、701 项，分别跳过 6、7、10、3 项。合计 **2,222 通过、26 跳过、0 失败**。之后增加的 3 项摘要预算边界测试均通过。
+- 首次 CTest 30/30 通过，但实际应用 `--verify-queue` 和 `--verify-recovery` 分别退出 7 和 15。独立复跑仍失败。旧图回执有 SHA-256 而没有修改时间，桌面误判为无效。修正兼容逻辑，区分目录和文件摘要，新增旧回执及同大小改动用例。一次增量构建因测试局部变量重名失败，改名后编译通过。
+- 修复后运行 `cmake --build .dev/p314/release --config Release --parallel 5` 和 `ctest --test-dir .dev/p314/release -C Release --output-on-failure --no-tests=error`，**30/30 通过**。用 `cmake --install` 暂存后同步开发目录。最终实机启动 `--verify-queue`、`--verify-recovery`、`--verify-install` 和 `--verify-review-workflow`，全部退出 0。旧审批重开、错误和重复凭据拒绝、同一任务重试及独占顺序均通过。本轮先前运行的 `--verify-ui` 退出 0，仍有剪贴板警告。
+- 修复后另外执行下列回归，**208 通过、4 项链接权限跳过、0 失败**。此结果与全量测试有重叠，不累加。最终核对部署目录 worker 内容、三个 EXE 摘要及维护文档相对链接。184 工具完整样本结果来自第二批，第三批未重跑所有工具。
+
+```powershell
+& .dev/direct/venv/Scripts/python.exe -m pytest -q -ra --tb=short -p no:cacheprovider `
+  tests/test_workflow_graph.py tests/test_workflow_preflight.py tests/test_stability.py `
+  tests/test_independent_batch.py tests/test_update_check.py tests/test_update_signature.py `
+  tests/test_update_download.py tests/test_worker.py::test_cli_output_commit_receipt_and_duplicate `
+  tests/test_worker.py::test_output_receipt_does_not_publish_before_rename
+```
+
+## 2026-12-29 · 3.1.4 本地开发版第一、二批
+
+[构建环境、真实样本、命令与限制](maintenance/LOCAL-3.1.4.md)。本机 Windows x64，未运行 GitHub Actions。工作区接手时在旧基线执行 `scripts/build-windows.ps1 -TestOnly`，2,117 通过、67 跳过、3 个 junction 用例失败。改为本机普通账户复测该 3 项通过。开发版使用本机已有依赖分批运行以下命令。
+
+- CMake Release 编译、启动完成。运行 `ctest --test-dir .dev/p314/release -C Release --output-on-failure --no-tests=error`，30/30 通过。桌面 10 个自检入口退出 0，剪贴板断言和签名插件样本另有跳过，见分批记录。
+- 初次 `python -m pytest -q -ra --tb=short tests`，2,153 通过、26 跳过，8 项因本地发行说明仍为旧版本而报错。对齐版本后专项 129 通过、1 跳过。后续全量 2,185 通过、26 跳过、1 失败。旧工作流用例要求保存自定义遮盖词，会把原词写入恢复计划。拆分为手动遮盖、禁止生成含词表的检查点、按号码规则人工批准与恢复，专项 56 项全部通过。
+- 第二批按完整路径排序，将全部 119 个 `test_*.py` 按索引除以 4 的余数分组，每组独立临时目录。用 `.dev/direct/venv/Scripts/python.exe -m pytest -q -ra --tb=short -p no:cacheprovider` 加各组实际文件名运行。分别通过 342、584、698、581 项，跳过 7、6、10、3 项。合计 **2,205 通过、26 跳过、0 失败**。17 项缺链接权限，4 项为文件系统或平台差异，2 项缺指定外部样本，3 项缺 pillow-heif、ONNX 或 FFmpeg/ffprobe 组合。各组清单和日志在本机 `.dev/p314/tests-*.txt` 和 `batch-*.log`。
+- 三轮 `tests/smoke_tools.py` 实跑均为 182 通过、2 阻塞、0 失败，退出码 2。HEIC 缺 pillow-heif 与可用 HEVC 编码器，ONNX 分轨需要额外运行库及可信模型。最终报告为 `.dev/p314/smoke-batch2.json`。未把阻塞算作实测成功。
+
 ## 2026-12-29 · 官网单指触摸动效
 
 运行 `node --check site/liquid.js`、`git diff --check`。在 Windows 上用 Playwright 驱动独立 Chrome，使用 `Input.dispatchTouchEvent` 在 390 × 844 和 360 × 560 的移动视口复验。初次固定延时抽样遇到浏览器合并移动事件，改为按渲染帧读取并验证实际触点，滑动期间降低背景绘制频率。首页、下载页滚动和反向滑动正常，浏览器接管滚动后仍能跟随。弹窗内可独立滚动，菜单和模块可点按。双指缩放从 1 倍放大到 5 倍，光效让出多指手势。触摸中断、松手消退、暂停偏好、系统减少动态效果和桌面鼠标回归均通过。

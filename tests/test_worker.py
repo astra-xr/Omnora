@@ -613,6 +613,7 @@ def test_cli_preview_protocol_compatibility(tmp_path, img):
 
 
 def test_cli_output_commit_receipt_and_duplicate(tmp_path, img):
+    from hashlib import sha256
     task_id = 'a1' * 16
     request = dict(protocol_version=1, tool='image.convert', inputs=[str(img)], output=str(tmp_path / '输出'),
                    output_commit_id=task_id)
@@ -623,7 +624,8 @@ def test_cli_output_commit_receipt_and_duplicate(tmp_path, img):
     output = Path(events[-1]['files'][0])
     receipt = json.loads((directory / '.omnora-commit.json').read_text(encoding='utf-8'))
     assert receipt == {'version': 1, 'task_id': task_id, 'outputs': [
-        {'path': output.name, 'folder': False, 'bytes': output.stat().st_size, 'details': {}}]}
+        {'path': output.name, 'folder': False, 'bytes': output.stat().st_size, 'details': {},
+         'modified_ms': output.stat().st_mtime_ns // 1_000_000, 'sha256': sha256(output.read_bytes()).hexdigest()}]}
     existing = output.read_bytes()
     code, events = worker_cli(request)
     assert code == 1 and events[-1]['error_code'] == 'file_conflict'

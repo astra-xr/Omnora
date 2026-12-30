@@ -4,7 +4,7 @@ A free, open-source, privacy-first file processing and automation workspace for 
 
 **3.1.3 · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download stable 3.1.3](https://github.com/astra-xr/Omnora/releases/tag/v3.1.3) | [Documentation (Chinese)](docs/README.md)
 
-[Quick start in English](docs/user/quickstart.en.md) · [184 tools](docs/features/README.md) · [Viewer formats](docs/user/viewer.md)
+[Quick start in English](docs/user/quickstart.en.md) · [185 tools in the development build](docs/features/README.md) · [Viewer formats](docs/user/viewer.md)
 
 The interface is in Simplified Chinese. The English guide includes a menu translation table.
 

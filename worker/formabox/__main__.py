@@ -29,6 +29,9 @@ def engine_availability():
         'charset-normalizer': importlib.util.find_spec('charset_normalizer') is not None,
         'OpenCV': importlib.util.find_spec('cv2') is not None,
         'pillow-heif': importlib.util.find_spec('pillow_heif') is not None,
+        'onnx': importlib.util.find_spec('onnx') is not None,
+        'onnxruntime': importlib.util.find_spec('onnxruntime') is not None,
+        'numpy': importlib.util.find_spec('numpy') is not None,
     }
 
 def error_message(error, request):
@@ -64,6 +67,8 @@ def command_request(args):
             raise InvalidRequest('请用 参数名=值 指定已知且不重复的参数')
         if key == 'password' or fields[key]['kind'] == 'password':
             raise InvalidRequest('密码参数需要使用 --params-stdin 从标准输入读取')
+        if key == 'terms' and value:
+            raise InvalidRequest('自定义遮盖词需要使用 --params-stdin 从标准输入读取')
         params[key] = value
     return dict(request, tool=args.tool, params=params)
 

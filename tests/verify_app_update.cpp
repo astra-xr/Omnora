@@ -204,6 +204,23 @@ int main(int argc, char **argv)
     unregistered->download();
     REQUIRE(!unregistered->busy() && !QDir(root.filePath("unregistered/verified-updates")).exists());
 
+    const auto versionKey = QStringLiteral("updates/highestVerifiedVersion");
+    for (const auto &floor : {QStringLiteral("999999999.0.0"), QStringLiteral("broken")}) {
+        QSettings().setValue(versionKey, floor);
+        auto stale = make("stale", true);
+        stale->check();
+        REQUIRE(waitFor([&]{ return !stale->busy(); }) && stale->status() == "manual");
+        REQUIRE(stale->canBrowseRelease() && !stale->canDownload() && stale->packageDigest().isEmpty());
+        REQUIRE(QSettings().value(versionKey).toString() == floor);
+    }
+    QSettings().remove(versionKey);
+    auto staleBeforeConfirm = make("late", true);
+    staleBeforeConfirm->check();
+    REQUIRE(waitFor([&]{ return !staleBeforeConfirm->busy(); }) && staleBeforeConfirm->canDownload());
+    QSettings().setValue(versionKey, "999999999.0.0");
+    staleBeforeConfirm->download();
+    REQUIRE(!staleBeforeConfirm->busy() && staleBeforeConfirm->status() == "manual");
+    QSettings().remove(versionKey);
     auto works = make("works", true);
     works->check();
     REQUIRE(waitFor([&]{ return !works->busy(); }) && works->status() == "update");
@@ -218,6 +235,7 @@ int main(int argc, char **argv)
     });
     works->download();
     REQUIRE(waitFor([&]{ return !works->busy(); }) && works->status() == "downloaded");
+    REQUIRE(QSettings().value(versionKey).toString() == TEST_OMNORA_NEWER);
     REQUIRE(works->releaseNotes() == QStringLiteral("可用说明") && !works->notesTruncated());
     REQUIRE(works->hasDownload() && !works->canDownload() && works->progress() == 1);
     REQUIRE(sawHalf && sawVerify && works->downloadedBytes() == 8);

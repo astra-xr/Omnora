@@ -8,6 +8,7 @@ from urllib.request import urlopen
 
 from .core import checked_path, choice, digest, exe, integer, param, tool, truth
 from .mediaops import ff
+from .media_sandbox import run_whisper
 from .mediaworkbench import media_info
 
 MODEL = 'ggml-tiny.bin'
@@ -52,9 +53,24 @@ def model_path(ctx, allow_download):
                 out.write(data)
         if checksum.hexdigest() != MODEL_SHA:
             raise ValueError('下载模型校验失败')
-        checked_path(str(model), allow_missing=True)
-        temporary.replace(model)
+        publish_model(temporary, model, MODEL_SHA, ctx)
     return model
+
+
+def publish_model(temporary, model, expected, ctx):
+    """Atomic no-clobber commit, including two concurrent first downloads."""
+    ctx.check()
+    model = checked_path(str(model), allow_missing=True)
+    try:
+        if os.name == 'nt':
+            temporary.rename(model)  # Windows rename never overwrites.
+        else:
+            os.link(temporary, model)
+    except FileExistsError:
+        existing = checked_path(str(model))
+        if (not existing.is_file() or existing.stat().st_size != temporary.stat().st_size
+                or digest(existing, ctx=ctx) != expected):
+            raise ValueError('模型目录已有不同文件，未覆盖。请先检查本地模型。') from None
 
 
 @contextmanager
@@ -94,15 +110,7 @@ def transcribe(ctx, inputs, params):
             ff(ctx, source, wave, ['-map', f'0:a:{track}', '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le'])
             # Whisper's Windows CLI opens narrow paths. All arguments inside
             # the work directory use ASCII basenames.
-            local_model = folder/'model.bin'
-            try:
-                os.link(model, local_model)
-            except OSError:
-                from .core import copy_file
-                copy_file(ctx, model, local_model)
-            ctx.run([executable, '-m', 'model.bin', '-f', 'audio.wav', '-l', language,
-                     '-t', str(min(os.cpu_count() or 2, 8)), '-ng', '-nt', '-otxt', '-osrt', '-of', 'speech'],
-                    cwd=folder, timeout=7200)
+            run_whisper(ctx, executable, model, wave, folder, language, min(os.cpu_count() or 2, 8))
             for suffix in ('txt', 'srt'):
                 result = folder/f'speech.{suffix}'
                 if not result.is_file() or not result.read_text(encoding='utf-8', errors='replace').strip():

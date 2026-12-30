@@ -1,0 +1,175 @@
+"""Private Windows runtime copies for the packaged Office processing path."""
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import errno
+import json
+import shutil
+import stat
+import tempfile
+
+from .core import EngineFailed, MissingDependency, bundled_engine, checked_path, stat_is_link
+from .file_snapshot import transfer_stable_file
+
+
+def broker_for(engine):
+    bundled = bundled_engine('soffice')
+    if not bundled or Path(engine) != Path(bundled):
+        return None
+    return required_broker()
+
+
+def required_broker():
+    broker = Path(__file__).resolve().parents[2] / 'OmnoraOcrSandbox.exe'
+    if not broker.is_file():
+        raise MissingDependency('缺少随包 Office 隔离组件，请修复万象安装')
+    return checked_path(str(broker))
+
+
+def copy_runtime(ctx, source, destination, include):
+    """Never give the isolated token access to the installed runtime itself."""
+    source = checked_path(str(source))
+    files = []
+    def collect(folder, target):
+        target.mkdir()
+        for item in folder.iterdir():
+            ctx.check()
+            rel = item.relative_to(source)
+            info = item.lstat()
+            directory = stat.S_ISDIR(info.st_mode)
+            if not include(rel, directory):
+                continue
+            if stat_is_link(info):
+                raise EngineFailed('隔离运行文件不能是链接或重解析点')
+            if directory:
+                collect(item, target / item.name)
+            elif stat.S_ISREG(info.st_mode):
+                files.append((item, target / item.name, info.st_size))
+            else:
+                raise EngineFailed('隔离运行文件类型无效')
+    collect(source, destination)
+    if shutil.disk_usage(destination).free < sum(size for _, _, size in files):
+        raise OSError(errno.ENOSPC, '隔离运行副本需要更多临时空间')
+    def copy(entry):
+        ctx.check()
+        src, dst, size = entry
+        shutil.copyfile(src, dst)
+        if dst.stat().st_size != size:
+            raise EngineFailed('隔离运行文件复制不完整')
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for _ in pool.map(copy, files):
+            ctx.check()
+
+
+def python_files(rel, directory):
+    if '__pycache__' in rel.parts:
+        return False
+    if len(rel.parts) == 1:
+        return rel.name in ('Lib', 'DLLs', 'python.exe') or rel.suffix in ('.dll', '._pth')
+    if rel.parts[:2] == ('Lib', 'site-packages') and len(rel.parts) > 2:
+        if rel.parts[2] != 'pypdf':
+            return False
+    return directory or rel.suffix in ('.py', '.pyd', '.dll')
+
+
+def office_files(rel, directory):
+    parts = rel.parts
+    if '__pycache__' in parts:
+        return False
+    if parts[0] == 'program':
+        if len(parts) == 1:
+            return directory
+        if len(parts) == 2 and not directory:
+            if parts[1] in ('uno.py', 'unohelper.py', 'pyuno.pyd'):
+                return True
+            return rel.suffix.lower() in ('.dll', '.ini', '.rdb', '.dat', '.bin', '.res', '.xml')
+        if parts[1] == 'resource':
+            return len(parts) == 2 or parts[2].startswith(('en', 'zh'))
+        return parts[1] in ('intl', 'services', 'types')
+    if parts[0] == 'presets':
+        return True
+    if parts[0] != 'share':
+        return False
+    if len(parts) == 1:
+        return True
+    if parts[1] == 'config':
+        return rel.suffix != '.zip' or rel.name == 'images_colibre.zip'
+    if parts[1:3] == ('registry', 'res') and len(parts) > 3:
+        return parts[3].startswith(('registry_en', 'registry_zh', 'fcfg_langpack_en', 'fcfg_langpack_zh'))
+    return parts[1] in ('registry', 'filter', 'liblangtag', 'calc', 'numbertext', 'palette', 'dtd')
+
+
+def stage_office(ctx, root, package):
+    copy_runtime(ctx, package / 'python', root / 'runtime',
+                 lambda rel, directory: 'site-packages' not in rel.parts and python_files(rel, directory))
+    copy_runtime(ctx, package / 'engines/libreoffice', root / 'office', office_files)
+    (root / 'worker').mkdir()
+    copy_runtime(ctx, package / 'worker/formabox', root / 'worker/formabox',
+                 lambda rel, directory: rel.name in ('__init__.py', 'office_kit.py'))
+    for path in ('runtime/python.exe', 'office/program/mergedlo.dll', 'office/program/uno.py',
+                 'office/program/pyuno.pyd', 'worker/formabox/office_kit.py'):
+        if not (root / path).is_file():
+            raise EngineFailed('缺少文档隔离运行文件，请修复万象安装')
+
+
+def extract_body(ctx, source):
+    from .office_extract import extract, MAX_FILE
+    expected = source.lstat()
+    if expected.st_size > MAX_FILE:
+        raise ValueError('请选择不超过 32 MiB 的文档')
+    package = Path(__file__).resolve().parents[2]
+    if (package / 'python/python.exe').exists() or (package / 'omnora-cli.exe').is_file():
+        return run_parser(ctx, required_broker(), source, 'extract', expected=expected)
+    return extract(ctx, source)
+
+
+def _body_reply(stream):
+    from .office_extract import COUNTERS, REJECT
+    stream.seek(0)
+    data = stream.read(8 * 1024**2 + 1)
+    try:
+        if len(data) <= 8 * 1024**2:
+            stats, blocks = json.loads(data.decode('utf-8'))
+            if (type(stats) is dict and set(stats) == set(COUNTERS)
+                    and all(type(n) is int and 0 <= n <= 400000 for n in stats.values())
+                    and type(blocks) is list and len(blocks) <= 100000
+                    and all(type(x) is str and x and x.isprintable() for x in blocks)
+                    and sum(map(len, blocks)) <= 1000000):
+                return stats, blocks
+    except (ValueError, TypeError, RecursionError):
+        pass
+    raise EngineFailed(REJECT)
+
+
+def run_parser(ctx, broker, source, operation, *, expected=None):
+    suffix = source.suffix.lower()
+    if operation not in ('inspect', 'verify', 'extract') or suffix not in (
+            '.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.pdf'):
+        raise EngineFailed('不支持此隔离检查')
+    package = broker.parent
+    with tempfile.TemporaryDirectory(prefix='omnora-parser-') as temp:
+        root = checked_path(temp)
+        (root / 'out').mkdir()
+        copy_runtime(ctx, package / 'python', root / 'runtime', python_files)
+        (root / 'worker').mkdir()
+        modules = {'__init__', 'office_guard', 'office_extract', 'officefiles', 'office_batch', 'core', 'protocol',
+                   'file_snapshot', 'delivery_verify', 'delivery_supplement', 'batch_handoff',
+                   'folder_hash_manifest', 'tree_inventory'}
+        copy_runtime(ctx, package / 'worker/formabox', root / 'worker/formabox',
+                     lambda rel, directory: not directory and rel.suffix == '.py' and rel.stem in modules)
+        with (root / ('document' + suffix)).open('xb') as stream:
+            transfer_stable_file(ctx, source, 'Office 暂存文件已变化', expected=expected, sink=stream)
+        try:
+            args = [broker, '--parser', '-I', '-B', '-X', 'utf8', '-m',
+                    'formabox.office_guard', operation, suffix]
+            if operation == 'extract':
+                with tempfile.TemporaryFile() as stream:
+                    ctx.run(args, cwd=root, timeout=90, stdout_file=stream)
+                    return _body_reply(stream)
+            reply = ctx.run(args, cwd=root, timeout=90)
+        except EngineFailed:
+            if operation == 'extract':
+                from .office_extract import REJECT
+                raise EngineFailed(REJECT) from None
+            raise EngineFailed('隔离文档检查未能运行，请检查安装及临时目录') from None
+        if reply.strip() != 'OMNORA_OFFICE_OK':
+            raise EngineFailed('文档结构、外部引用或活动内容未通过隔离检查，请先另存安全副本')

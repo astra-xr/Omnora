@@ -6,6 +6,7 @@
 #include "taskworkerlifecycle.h"
 #include "workerprocess.h"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -100,6 +101,27 @@ int main(int argc, char **argv)
         CHECK(observer.error().isEmpty() && QFileInfo::exists(marker));
     }
     CHECK(producer.write("x", 1) == 1 && producer.waitForFinished(5000) && producer.exitCode() == 73);
+
+    // A same-length edit between rename and SQLite recovery must not be
+    // acknowledged, even when the original modification time is restored.
+    const QVariantMap pending{{"taskId", id}, {"commitRoot", root.path()}};
+    const auto saved = CommittedOutput::read(pending);
+    CHECK(saved.files.size() == 2);
+    QFile changed(saved.files.constFirst().toMap().value("path").toString());
+    const auto stamp = QFileInfo(changed).lastModified();
+    CHECK(changed.open(QIODevice::ReadWrite));
+    const auto content = changed.readAll();
+    CHECK(!content.isEmpty() && changed.seek(0) && changed.write(QByteArray(content.size(), 'x')) == content.size());
+    CHECK(changed.flush() && changed.setFileTime(stamp, QFileDevice::FileModificationTime));
+    changed.close();
+    CHECK(!CommittedOutput::read(pending) && QFileInfo::exists(marker));
+    CHECK(changed.open(QIODevice::ReadWrite) && changed.write(content) == content.size() && changed.flush());
+    CHECK(changed.setFileTime(stamp.addSecs(-30), QFileDevice::FileModificationTime));
+    changed.close();
+    CHECK(!CommittedOutput::read(pending));
+    CHECK(changed.open(QIODevice::ReadWrite) && changed.setFileTime(stamp, QFileDevice::FileModificationTime));
+    changed.close();
+    CHECK(CommittedOutput::read(pending));
 
     const auto connection = TaskStore::newId();
     {

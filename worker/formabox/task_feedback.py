@@ -23,7 +23,9 @@ def _redactions(value):
     if isinstance(value, dict):
         for key, item in value.items():
             key = str(key).casefold()
-            if key in _SECRET_KEYS and isinstance(item, (str, int, float)) and str(item):
+            if key == 'terms' and isinstance(item, str):
+                yield from (term.strip() for term in item.split('|') if term.strip())
+            elif key in _SECRET_KEYS and isinstance(item, (str, int, float)) and str(item):
                 yield str(item)
             elif key in ('inputs', 'files', 'paths') and isinstance(item, list):
                 yield from (p for p in item if isinstance(p, str) and p)

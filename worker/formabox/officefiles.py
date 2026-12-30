@@ -1,5 +1,6 @@
 """Checks for LibreOffice's staging files, not an engine sandbox."""
 from math import isfinite
+from urllib.parse import unquote, urlsplit
 from xml.parsers import expat
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import error as ZlibError
@@ -33,6 +34,74 @@ def copy_office_input(ctx, source, destination):
             raise ValueError(EMPTY_INPUT)
 
 
+def _external_resource(target):
+    target = unquote(target).strip().replace('\\', '/')
+    return target.startswith('//') or bool(urlsplit(target).scheme)
+
+
+def _inspect_reference(name, attrs):
+    local = name.rsplit('|', 1)[-1].lower()
+    fields = {k.rsplit('|', 1)[-1].lower(): v for k, v in attrs.items()}
+    if local == 'relationship':
+        kind = fields.get('type', '').rsplit('/', 1)[-1].lower()
+        target = fields.get('target', '')
+        if kind in ('vbaproject', 'control', 'externallink', 'externallinkpath', 'attachedtemplate'):
+            raise EngineFailed('发现宏、活动控件或外部数据依赖，请先另存不含这些内容的副本')
+        external = fields.get('targetmode', '').strip().lower() == 'external' or _external_resource(target)
+        # A plain, user-activated web hyperlink is not a linked image or data source.
+        if external and not (kind == 'hyperlink' and urlsplit(target.strip()).scheme.lower() in ('http', 'https', 'mailto')):
+            raise EngineFailed('发现外部资源引用，请先将链接的资源嵌入文档或移除引用')
+    if local not in ('a', 'bookmark-ref') and 'href' in fields and _external_resource(fields['href']):
+        raise EngineFailed('发现外部资源引用，请先将链接的资源嵌入文档或移除引用')
+
+
+def inspect_office_input(ctx, source):
+    """Bounded check of staged package references, not isolation of LibreOffice."""
+    from .delivery_verify import BoundedZipReader
+    ext = source.suffix.lower().lstrip('.')
+    if ext not in _OOXML and ext not in _ODF:
+        return  # Binary Office and RTF are not ZIP packages.
+    try:
+        with source.open('rb') as stream, ZipFile(BoundedZipReader(stream)) as archive:
+            entries = archive.infolist()
+            if len(entries) > _MAX_ENTRIES or sum(part.file_size for part in entries) > _MAX_EXPANDED:
+                raise EngineFailed('文档展开后超过 2 GiB 或 20,000 项，请先拆分')
+            seen = set()
+            budget = 64 * 1024**2
+            for part in entries:
+                ctx.check()
+                name = unquote(part.filename).replace('\\', '/').casefold()
+                if (name in seen or name.startswith('/') or '..' in name.split('/') or
+                        part.filename != part.orig_filename or part.flag_bits & 1):
+                    raise ValueError
+                seen.add(name)
+                if (name.endswith(('vbaproject.bin', 'vbadata.xml')) or
+                        any(piece in name.split('/') for piece in ('activex', 'externallinks', 'basic', 'scripts'))):
+                    raise EngineFailed('发现宏、活动控件或外部数据依赖，请先另存不含这些内容的副本')
+                if not (name.endswith('.rels') or (ext in _ODF and name in ('content.xml', 'styles.xml'))):
+                    continue
+                budget -= part.file_size
+                if budget < 0:
+                    raise EngineFailed('文档引用检查超过 64 MiB，请先拆分')
+                parser = expat.ParserCreate(namespace_separator='|')
+                parser.StartElementHandler = _inspect_reference
+                parser.StartDoctypeDeclHandler = _reject_doctype
+                with archive.open(part) as xml:
+                    while block := xml.read(_CHUNK):
+                        ctx.check()
+                        parser.Parse(block, False)
+                    parser.Parse(b'', True)
+            main = _OOXML.get(ext, 'content.xml')
+            if main not in seen:
+                raise ValueError
+    except (BadZipFile, EOFError, NotImplementedError, ValueError, ZlibError, expat.ExpatError, LookupError):
+        raise EngineFailed('无法安全读取文档结构，请核对文件格式或先另存未加密副本') from None
+
+
+def _reject_doctype(*_args):
+    raise ValueError
+
+
 def _verify_pdf(stream, size, check):
     from pypdf import PdfReader
     from pypdf.errors import PyPdfError
@@ -64,15 +133,12 @@ def _xml_parser(expected):
     # Stream only the required XML parts. No DOM, external references or DTDs.
     parser = expat.ParserCreate(namespace_separator='|')
 
-    def reject_doctype(*_args):
-        raise ValueError
-
     def root(name, _attrs):
         if name.rsplit('|', 1)[-1] != expected:
             raise ValueError
         parser.StartElementHandler = None
 
-    parser.StartDoctypeDeclHandler = reject_doctype
+    parser.StartDoctypeDeclHandler = _reject_doctype
     parser.StartElementHandler = root
     return parser
 

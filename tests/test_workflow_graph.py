@@ -417,11 +417,10 @@ def test_video_auto_falls_back_after_hardware_runtime_error(tmp_path, monkeypatc
     subprocess.run([ffmpeg, '-v', 'error', '-i', result['files'][0], '-f', 'null', '-'], check=True, timeout=30)
 
 
-def test_review_pauses_and_reuses_real_redacted_docx(tmp_path):
+def test_custom_redaction_is_manual_and_never_written_to_review_checkpoint(tmp_path):
     from formabox.advanced_documents import body_paragraphs
     from formabox.pdfconversion import write_word
     from formabox.core import Context
-    from formabox.workflow import ApprovalRequired, workflow_status
 
     path = tmp_path / 'review.docx'
     write_word(Context(tmp_path), path, ['张三 13812345678\n公开说明'])
@@ -430,6 +429,27 @@ def test_review_pauses_and_reuses_real_redacted_docx(tmp_path):
     request['workflow'] = json.loads(
         Path(workflow.__file__).with_name('flow_templates.json').read_text(encoding='utf-8'))['redaction']
     request['workflow']['nodes'][1]['params'] = {'terms': '张三'}
+    with pytest.raises(InvalidRequest, match='遮盖词'):
+        execute(request)
+    assert not list(Path(request['output']).rglob('*'))
+    result = execute(dict(tool='privacy.docx_text', inputs=[str(path)], output=str(tmp_path / 'manual'),
+                          params={'terms': '张三'}))
+    assert body_paragraphs(Path(result['files'][0])) == ['████ ████', '公开说明']
+    assert path.read_bytes() == original
+
+
+def test_review_pauses_and_reuses_real_redacted_docx(tmp_path):
+    from formabox.advanced_documents import body_paragraphs
+    from formabox.pdfconversion import write_word
+    from formabox.core import Context
+    from formabox.workflow import ApprovalRequired, workflow_status
+
+    path = tmp_path / 'review.docx'
+    write_word(Context(tmp_path), path, ['13912345678 13812345678\n公开说明'])
+    original = path.read_bytes()
+    request = graph_request([path], tmp_path / 'output')
+    request['workflow'] = json.loads(
+        Path(workflow.__file__).with_name('flow_templates.json').read_text(encoding='utf-8'))['redaction']
     out, task = Path(request['output']), request['output_commit_id']
     with pytest.raises(ApprovalRequired):
         execute(request)

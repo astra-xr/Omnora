@@ -106,6 +106,9 @@ GridLayout {
         TextField {
             hoverEnabled: !!editor.hint
             text: String(editor.value ?? "")
+            placeholderText: editor.parameter.key === "terms" ? "仅限本次任务，不保存到预设或工作流" : ""
+            inputMethodHints: editor.parameter.key === "terms" || editor.parameter.kind === "password"
+                              ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText : Qt.ImhNone
             echoMode: editor.parameter.kind === "password" ? TextInput.Password : TextInput.Normal
             Accessible.name: editor.parameter.label
             Accessible.description: editor.hint

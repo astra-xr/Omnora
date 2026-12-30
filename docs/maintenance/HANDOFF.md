@@ -1,5 +1,13 @@
 # 接手指南
 
+## 3.1.4 · 独立开发目录
+
+本机直接启动 `build/Omnora-3.1.4-dev/Omnora.exe`。根启动器、原安装包和原运行目录仍保留 3.1.3。开发目录复用了本机引擎和 Python，模型测试目录仅在测试进程中指定。常规启动会使用当前账户的万象数据，做自动验收请使用自检开关。[构建命令、测试结果和限制](LOCAL-3.1.4.md)
+
+3.1.4 随包 Office 要保留同系列 Python 与 LibreOffice 程序目录内的 UNO 桥接文件。先执行 `scripts/test-windows-ocr-sandbox.ps1 -Sandbox <开发目录>/OmnoraOcrSandbox.exe -Office`，再将最后一个参数改为 `-Parser`。用开发目录中的 `python/python.exe -B -X utf8 tests/check_packaged_office.py` 验证真实路径。同一解释器执行 `tests/check_broker_owner.py <开发目录>/OmnoraOcrSandbox.exe` 验证 worker 强退。源码 pytest 成功不能替代随包测试。
+
+使用 Python 3.11 或更新版本执行 `scripts/runtime_sbom.py <静止的开发目录> <目录外新清单路径>`。生成后追加 `--check` 重算。勿将用户正在使用的安装目录当作构建来源。清单只用于离线比对。
+
 ## 3.1.3 · 拾光 2.0.8 当前本机构建
 
 双击根目录 `Omnora.exe` 启动 `build/Omnora-3.1.3-SG208/Omnora.exe`。本机安装包在 `build/Omnora-3.1.3-SG208-Full/`。开发与打包时保留 Go 1.26+、现有 Qt 和随包运行环境。共享引擎不需要另外安装 Go。在隔离配置运行 `--verify-shiguang` 时可通过 `OMNORA_TEST_HANDOFF` 指定本地测试清单，开启两轮真实窗口并验证追加、取消与去重。[构建命令、哈希和回退](SHIGUANG-2.0.8.md)。

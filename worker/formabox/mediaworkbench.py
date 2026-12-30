@@ -9,6 +9,7 @@ import tempfile
 
 from .core import choice, exe, integer, number, param, tool, truth
 from .mediaops import AUDIO, ff, ffmpeg_input
+from .media_sandbox import run_ffmpeg
 from .subtitles import Cue, MAX_TIMESTAMP, Subtitles, convert_text, read_subtitles, write_subtitles
 
 STREAM = re.compile(r'^\s*Stream #0:(\d+)(?:\[[^\]]*\])?(?:\(([^)]*)\))?: (Video|Audio|Subtitle): (\w+)([^\n]*)',
@@ -17,8 +18,8 @@ TEXT_CODECS = {'ass', 'ssa', 'subrip', 'mov_text', 'webvtt', 'text', 'srt', 'ttm
 
 
 def media_info(ctx, path):
-    log = ctx.run([*ffmpeg_input(path)[:2], '-loglevel', 'info', '-nostdin', '-protocol_whitelist', 'file,pipe',
-                   '-i', path, '-map', '0:v?', '-map', '0:a?', '-t', '0', '-f', 'null', '-'], timeout=20)
+    log = run_ffmpeg(ctx, [*ffmpeg_input(path)[:2], '-loglevel', 'info', '-nostdin', '-protocol_whitelist', 'file,pipe',
+                   '-i', path, '-map', '0:v?', '-map', '0:a?', '-t', '0', '-f', 'null', '-'], source=path, timeout=20)
     source = log.partition('Stream mapping:')[0]
     match = re.search(r'^  Duration: (\d+):(\d+):(\d+(?:\.\d+)?)', source, re.MULTILINE)
     if not match:
@@ -51,9 +52,9 @@ def waveform(ctx, path, track, duration):
         raise ValueError('波形支持最长 2 小时')
     rate = min(8000, max(1000, int(2_000_000 / duration)))
     with tempfile.TemporaryFile() as pcm:
-        ctx.run([*ffmpeg_input(path), '-map', f'0:a:{track}', '-vn', '-ac', '1',
+        run_ffmpeg(ctx, [*ffmpeg_input(path), '-map', f'0:a:{track}', '-vn', '-ac', '1',
                  '-ar', str(rate), '-acodec', 'pcm_s16le', '-f', 's16le', 'pipe:1'],
-                stdout_file=pcm, timeout=240)
+                source=path, stdout_file=pcm, timeout=240)
         pcm.seek(0, os.SEEK_END)
         count = pcm.tell() // 2
         pcm.seek(0)
@@ -122,11 +123,12 @@ def embed_subtitle(ctx, inputs, params):
     if target == 'mp4' and any(item['codec'] not in TEXT_CODECS for item in tracks['Subtitle']):
         raise ValueError('原视频含图像字幕，请选择 MKV 保留字幕轨')
     path = ctx.path(f'已写入字幕.{target}')
-    ctx.run([*ffmpeg_input(source), '-protocol_whitelist', 'file,pipe', '-f',
+    run_ffmpeg(ctx, [*ffmpeg_input(source), '-protocol_whitelist', 'file,pipe', '-f',
              'srt' if captions.suffix.lower() == '.srt' else 'webvtt', '-i', captions,
              '-map', '0:v', '-map', '0:a?', '-map', '0:s?', '-map', '1:s:0', '-c', 'copy',
              *(['-c:s', 'mov_text'] if target == 'mp4' else ['-c:s:' + str(len(tracks['Subtitle'])), 'srt']),
-             '-metadata:s:s:' + str(len(tracks['Subtitle'])), 'language=' + language, path])
+             '-metadata:s:s:' + str(len(tracks['Subtitle'])), 'language=' + language, path],
+             source=[source, captions], target=path)
     if not path.is_file() or not path.stat().st_size:
         raise ValueError('字幕封装未生成有效文件')
     return [path]

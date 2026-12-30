@@ -3,8 +3,8 @@ import csv, codecs
 from contextlib import contextmanager
 import logging
 from .file_snapshot import file_stamp
-from . import office_batch
-from .officefiles import copy_office_input, verify_office_format
+from . import office_batch, office_sandbox
+from .officefiles import copy_office_input, inspect_office_input, verify_office_format
 
 @tool('text.encoding','文档','文本编码转换',[param('source','原编码','utf-8','choice',['utf-8','utf-8-sig','gbk','gb18030','utf-16']),param('target','目标编码','utf-8','choice',['utf-8','utf-8-sig','gbk','gb18030','utf-16'])])
 def encoding(ctx,inputs,p):
@@ -154,7 +154,7 @@ def _clean_office_workspace(temporary):
 
 @contextmanager
 def office_workspace():
-    temporary = tempfile.TemporaryDirectory(prefix='formabox-lo-')
+    temporary = tempfile.TemporaryDirectory(prefix='omnora-office-')
     try:
         yield Path(temporary.name)
     except BaseException as failure:
@@ -185,6 +185,7 @@ def office_export(ctx, inputs, target_format, timeout=300, *, executable=None):
     engine = executable or office_engine()
     if not engine:
         raise MissingDependency('未找到 LibreOffice')
+    broker = office_sandbox.broker_for(engine)
     out = []
     total = len(inputs)
     for i, f in enumerate(inputs):
@@ -193,22 +194,34 @@ def office_export(ctx, inputs, target_format, timeout=300, *, executable=None):
         ctx.check()
         try:
             with office_workspace() as root:
-                profile = _office_profile(root)
                 target = root / 'out'
                 target.mkdir()
+                profile = _office_profile(target if broker else root)
                 phase = office_batch.READ
                 ctx.tick(i, total, f'{label} · {phase}')
                 source = root / ('document' + f.suffix.lower())
                 copy_office_input(ctx, f, source)
+                phase = office_batch.INSPECT
+                if broker:
+                    if source.suffix in ('.docx', '.odt', '.xlsx', '.ods', '.pptx', '.odp'):
+                        office_sandbox.run_parser(ctx, broker, source, 'inspect')
+                    phase = office_batch.PREPARE
+                    office_sandbox.stage_office(ctx, root, broker.parent)
+                else:
+                    inspect_office_input(ctx, source)
                 phase = office_batch.CONVERT
                 ctx.tick(i, total, f'{label} · {phase}')
-                ctx.run([engine, '-env:UserInstallation=' + profile.as_uri(), '--headless', '--norestore',
-                         '--convert-to', target_format, '--outdir', target, source], timeout=timeout)
+                if broker:
+                    ctx.run([broker, '--office', '-I', '-B', '-X', 'utf8', '-m', 'formabox.office_kit',
+                             source.suffix, target_format], cwd=root, timeout=timeout)
+                else:
+                    ctx.run([engine, '-env:UserInstallation=' + profile.as_uri(), '--headless', '--norestore',
+                             '--convert-to', target_format, '--outdir', target, source], timeout=timeout)
                 phase = office_batch.VERIFY
                 ctx.tick(i, total, f'{label} · {phase}')
                 result = target / (source.stem + '.' + target_format)
                 dest = ctx.path(f'{i+1:04d}-{f.stem}.{target_format}')
-                copy_office_result(ctx, result, dest, target_format)
+                copy_office_result(ctx, result, dest, target_format, broker=broker)
                 phase = office_batch.CLEANUP
             out.append(dest)
         except (OSError, RuntimeError, ValueError) as error:
@@ -231,7 +244,7 @@ def _office_profile(root):
     return profile
 
 
-def copy_office_result(ctx, result, dest, target_format):
+def copy_office_result(ctx, result, dest, target_format, *, broker=None):
     """Admit a staged engine result; this is not process isolation."""
     workspace = result.parent.parent
 
@@ -253,7 +266,10 @@ def copy_office_result(ctx, result, dest, target_format):
             opened = os.fstat(original.fileno())
             if file_stamp(opened) != expected or not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
                 raise EngineFailed('LibreOffice 输出在读取前发生变化')
-            verify_office_format(original, opened.st_size, target_format, check=ctx.check)
+            if broker:
+                office_sandbox.run_parser(ctx, broker, result, 'verify', expected=opened)
+            else:
+                verify_office_format(original, opened.st_size, target_format, check=ctx.check)
             original.seek(0)
             with dest.open('xb') as copied:
                 copy_content(ctx, original, copied)

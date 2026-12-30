@@ -766,6 +766,9 @@ def run_suite(root):
     check('privacy.xlsx_text', [sheet_source], lambda p: workbook_rows(next(file for file in p if file.suffix == '.xlsx'))
           == [('████', 'Omnora document')],
           {'worksheet': 'Sheet', 'columns': 'A', 'terms': 'Sheet value', 'preview': False})
+    check('privacy.office_copy', [sheet_source], lambda p: p[0].read_text(encoding='utf-8').splitlines()
+          == ['████', 'Omnora document'] and read_json(p[1])['changed_blocks'] == 1,
+          {'terms': 'Sheet value', 'preview': False})
 
     study = samples / '复习样本.pdf'
     writer = PdfWriter()

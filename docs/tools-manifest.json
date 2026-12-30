@@ -3149,7 +3149,10 @@
     "maximum": 2,
     "description": "同时选择一份音视频和一份可信、自包含的波形 ONNX 人声模型。校验 SHA-256 后本地 CPU 推理、不下载模型。仅支持 44.1kHz 双声道 [1,2,采样点] 进出模型。",
     "engines": [
-      "ffmpeg"
+      "ffmpeg",
+      "onnx",
+      "onnxruntime",
+      "numpy"
     ]
   },
   {
@@ -3580,6 +3583,38 @@
     "engines": [
       "openpyxl"
     ]
+  },
+  {
+    "id": "privacy.office_copy",
+    "category": "隐私",
+    "label": "Office 正文脱敏为纯文本",
+    "params": [
+      {
+        "key": "terms",
+        "label": "需要遮盖的原文，用 | 分隔",
+        "default": "",
+        "kind": "text",
+        "choices": []
+      },
+      {
+        "key": "numbers",
+        "label": "遮盖匹配的手机号、身份证号和车牌",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      },
+      {
+        "key": "preview",
+        "label": "仅生成统计报告，不导出正文",
+        "default": "true",
+        "kind": "bool",
+        "choices": []
+      }
+    ],
+    "minimum": 1,
+    "maximum": 1,
+    "description": "提取 DOCX 正文、XLSX 表格或 PPTX 幻灯片的常用文本。丢弃格式、公式、备注和附件，只生成统计或另存 TXT。无法识别所有隐藏样式，分享前逐行检查。",
+    "engines": []
   },
   {
     "id": "data.csv_quality",

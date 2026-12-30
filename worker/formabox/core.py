@@ -292,7 +292,7 @@ def register_tools():
     from . import file_compare, image_models, organize, visual_documents
     from . import scan_library
     from . import image_privacy
-    from . import sheet_redaction
+    from . import sheet_redaction, office_redaction
     from . import annotation_csv_reports, batch_handoff, media_print_extras, pdf_study_editions, sync_copy
     from . import pdf_print_checks, subtitle_health
     from . import csv_compare, tree_inventory, image_contact_sheet, subtitle_split
@@ -433,11 +433,26 @@ def execute(req,progress=emit):
         relative=[str(p.relative_to(staging)) for p in results]
         details = [ctx.result_details.get(path, auxiliary.get(path, {})) for path in results]
         if commit_id:
+            from .file_snapshot import transfer_stable_file
             outputs = []
+            # Bound work during synchronous desktop recovery. Older readers
+            # ignore the extra fields and still check path, kind and size.
+            digest_budget = 4 * 1024**2
+            digest_count = 0
             for path, detail in zip(results, details):
-                folder = path.is_dir()
-                outputs.append(dict(path=path.relative_to(staging).as_posix(), folder=folder,
-                                    bytes=-1 if folder else path.stat().st_size, details=detail))
+                ctx.check()
+                info = path.stat()
+                folder = stat.S_ISDIR(info.st_mode)
+                entry = dict(path=path.relative_to(staging).as_posix(), folder=folder,
+                             bytes=-1 if folder else info.st_size, details=detail)
+                if not folder:
+                    entry['modified_ms'] = info.st_mtime_ns // 1_000_000
+                    if digest_count < 64 and info.st_size <= digest_budget:
+                        _, entry['sha256'] = transfer_stable_file(
+                            ctx, path, '写入交付回执时输出已变化', expected=info, hash_bytes=True)
+                        digest_budget -= info.st_size
+                        digest_count += 1
+                outputs.append(entry)
             with (staging/'.omnora-commit.json').open('x', encoding='utf-8') as journal:
                 json.dump(dict(version=1, task_id=commit_id, outputs=outputs, **({'batch': batch} if batch else {})), journal, ensure_ascii=False)
                 journal.flush()

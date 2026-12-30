@@ -63,5 +63,45 @@ int main()
         }
     }
     CHECK(fixtures == 1364);
+    CHECK(canDispatch({2, 0, false, 0, false}, true));
+    CHECK(!canDispatch({2, 0, false, 191, true}, false));
+    CHECK(canDispatch({2, 0, false, 192, true}, false));
+    CHECK(!canDispatch({2, 1, false, 511, true}, false));
+    CHECK(canDispatch({2, 1, false, 512, true}, false));
+    CHECK(!canDispatch({2, 0, false, 767, true}, true));
+    CHECK(canDispatch({2, 0, false, 768, true}, true));
+    const Capacity low{2, 0, false, 400, true};
+    CHECK(waitingReason(low, false, false, true) == WaitReason::LowMemory);
+    CHECK(waitingReason(low, true, false, true) == WaitReason::Paused);
+    CHECK(waitingReason(low, false, true, false) == WaitReason::EarlierTask);
+    QList<Job> blocked{{false, {{"tool", "video.convert"}}}, {false, {{"tool", "file.hash"}}}};
+    CHECK(select(blocked, low) == blocked.cend());
+    blocked.front().paused = true;
+    CHECK(select(blocked, low) == blocked.cbegin() + 1);
+    Capacity disk{2, 0, false, 1024, true, 639};
+    QList<Job> office{{false, {{"tool", "doc.pdf"}}}, {false, {{"tool", "file.hash"}}}};
+    CHECK(select(office, disk) == office.cend());
+    CHECK(temporaryBudget({{"tool", "doc.epub_pdf"}}) == 640);
+    CHECK(temporaryBudget({{"tool", "doc.markdown"}, {"params", QJsonObject{{"format", "pdf"}}}}) == 640);
+    CHECK(temporaryBudget({{"tool", "doc.markdown"}, {"params", QJsonObject{{"format", "html"}}}}) == 0);
+    CHECK(waitingReason(disk, false, false, true, 640) == WaitReason::LowTempSpace);
+    office.front().paused = true;
+    CHECK(select(office, disk) == office.cbegin() + 1);
+    office.front().paused = false;
+    disk.tempFreeMiB = 640;
+    CHECK(select(office, disk) == office.cbegin());
+    office.front().json["tool"] = "privacy.office_copy";
+    disk.tempFreeMiB = 95;
+    CHECK(select(office, disk) == office.cend());
+    disk.tempFreeMiB = 96;
+    CHECK(select(office, disk) == office.cbegin());
+    disk.tempFreeMiB = -1;
+    CHECK(select(office, disk) == office.cbegin());
+#ifdef Q_OS_WIN
+    Capacity live{2, 0, false};
+    sampleMemory(live);
+    sampleTempSpace(live);
+    CHECK(live.memoryKnown);
+#endif
     std::printf("Queue scheduling matched 1364 legacy-policy cases.\n");
 }

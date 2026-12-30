@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .core import EngineFailed, choice, copy_file, exe, integer, number, param, report, tool
 from .mediaops import batch, ff, ffmpeg_input, media_input_options
+from .media_sandbox import join_segments, run_ffmpeg, two_pass
 
 H264_ENCODERS = ('libx264', 'h264_nvenc', 'h264_qsv', 'h264_amf')
 
@@ -19,7 +20,7 @@ def supported_encoders(ctx):
     for encoder in H264_ENCODERS[1:]:
         ctx.check()
         try:
-            ctx.run([exe('ffmpeg'), '-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
+            run_ffmpeg(ctx, [exe('ffmpeg'), '-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
                      'color=black:s=256x256:r=30', '-frames:v', '2', '-an', '-c:v', encoder,
                      '-pix_fmt', 'yuv420p', '-f', 'null', '-'], timeout=6)
         except (EngineFailed, TimeoutError):
@@ -54,9 +55,9 @@ def encoding_progress(ctx, path, before, duration, total, name):
 def probe(ctx, path, media):
     if not path.is_file():
         raise ValueError('请选择音视频文件')
-    log = ctx.run([exe('ffmpeg'), '-hide_banner', '-loglevel', 'info', '-nostdin',
+    log = run_ffmpeg(ctx, [exe('ffmpeg'), '-hide_banner', '-loglevel', 'info', '-nostdin',
                    *media_input_options(path), '-map', f'0:{media}:0',
-                   '-t', '0', '-f', 'null', '-'], timeout=30)
+                   '-t', '0', '-f', 'null', '-'], source=path, timeout=30)
     match = re.search(r'^  Duration: (\d+):(\d+):(\d+(?:\.\d+)?)', log, re.MULTILINE)
     if not match:
         raise ValueError('无法读取媒体时长')
@@ -90,13 +91,11 @@ def target_video(ctx, inputs, params):
                         raise ValueError(f'{source.name}: 目标太小，请提高上限或裁短视频')
                     scale = f'scale=-2:trunc(min(ih\\,{height})/2)*2'
                     opts = ['-map', '0:v:0', '-vf', scale, '-c:v', 'libx264', '-b:v', str(rate),
-                            '-preset', 'fast', '-pix_fmt', 'yuv420p', '-passlogfile', 'encode']
+                            '-preset', 'fast', '-pix_fmt', 'yuv420p']
                     ctx.tick(index-1, len(inputs), f'{source.name} · 分析编码第 {attempt+1} 轮')
-                    ctx.run([*ffmpeg_input(source), *opts, '-an', '-pass', '1', '-f', 'null', os.devnull], cwd=folder)
-                    ctx.tick(index-1, len(inputs), f'{source.name} · 生成并复核大小')
                     sound = ['-map', '0:a:0?', '-c:a', 'aac', '-b:a', str(audio_rate)] if audio else ['-an']
-                    ctx.run([*ffmpeg_input(source), *opts, '-pass', '2', *sound, '-map_metadata', '-1',
-                             '-movflags', '+faststart', out], cwd=folder)
+                    two_pass(ctx, ffmpeg_input(source), opts, sound, out, folder,
+                             lambda: ctx.tick(index-1, len(inputs), f'{source.name} · 生成并复核大小'))
                     size = out.stat().st_size
                     if 0 < size <= target:
                         break
@@ -181,18 +180,17 @@ def encode_timeline(ctx, segments, filters, out, encoder):
             names.append(name)
             silence = [] if audio else ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
             mapping = ['-map', '0:a:0'] if audio else ['-map', '1:a:0']
-            ctx.run([*ffmpeg_input(source), *silence, '-ss', str(start), '-t', str(duration), '-map', '0:v:0',
-                     *mapping, '-vf', filters, '-af', 'apad', '-ar', '48000', '-ac', '2',
-                     '-c:v', encoder, *options, '-pix_fmt', 'yuv420p', '-c:a', 'aac',
-                     '-progress', progress, '-map_metadata', '-1', folder/name],
-                    poll=encoding_progress(ctx, progress, processed, duration, total, source.name))
+            # Poll a parent-owned file. No path supplied by the encoder is opened here.
+            with progress.open('xb') as stream:
+                run_ffmpeg(ctx, [*ffmpeg_input(source), *silence, '-ss', str(start), '-t', str(duration),
+                            '-map', '0:v:0', *mapping, '-vf', filters, '-af', 'apad', '-ar', '48000', '-ac', '2',
+                            '-c:v', encoder, *options, '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+                            '-progress', 'pipe:1', '-map_metadata', '-1', folder/name],
+                           source=source, target=folder/name, stdout_file=stream,
+                           poll=encoding_progress(ctx, progress, processed, duration, total, source.name))
             processed += duration
-        playlist = folder/'clips.txt'
-        playlist.write_text(''.join(f"file '{name}'\n" for name in names), encoding='ascii')
         ctx.tick(98, 100, '正在封装视频')
-        ctx.run([exe('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-nostdin', '-n',
-                 '-protocol_whitelist', 'file,pipe', '-f', 'concat', '-safe', '1', '-i', playlist.name,
-                 '-c', 'copy', '-movflags', '+faststart', out], cwd=folder)
+        join_segments(ctx, exe('ffmpeg'), folder, names, out)
 
 
 def video_still(ctx, source, seconds, output, width=420):
@@ -236,9 +234,9 @@ def detect_silence(ctx, source, params):
     threshold = number(params, 'threshold', -85, -10)
     minimum = number(params, 'minimum', .2, 60)
     with tempfile.TemporaryFile() as log:
-        ctx.run([*ffmpeg_input(source), '-map', '0:a:0', '-vn',
+        run_ffmpeg(ctx, [*ffmpeg_input(source), '-map', '0:a:0', '-vn',
                  '-af', f'silencedetect=n={threshold}dB:d={minimum},ametadata=mode=print:file=-',
-                 '-f', 'null', os.devnull], stdout_file=log)
+                 '-f', 'null', '-'], source=source, stdout_file=log)
         log.seek(0)
         metadata = log.read().decode('utf-8', 'replace')
     spans = []

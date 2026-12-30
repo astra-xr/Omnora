@@ -198,6 +198,14 @@ def download(request, progress, *, transport=open_release):
         asset = validate_asset(request['asset'], request['current'])
     except ValueError:
         raise DownloadError('未找到可信的较新版本安装包，请重新检查更新。') from None
+
+    def revalidate():
+        # A long transfer or a cache check may straddle signature expiry.
+        try:
+            validate_asset(asset, request['current'])
+        except ValueError:
+            raise DownloadError('安装包的更新签名已失效，请重新检查更新。') from None
+
     target, cancel = _destination(request, asset)
     folder = target.parent
     before = folder.stat()
@@ -217,6 +225,7 @@ def download(request, progress, *, transport=open_release):
         if not os.path.samestat(before, _directory(str(folder)).stat()):
             raise DownloadError(CHANGED)
         if cached:
+            revalidate()
             return str(cached)
     # No second full-size allocation is required to reuse a verified package.
     if shutil.disk_usage(folder).free < asset['size']:
@@ -241,6 +250,7 @@ def download(request, progress, *, transport=open_release):
                 or file_stamp(part.lstat()) != file_stamp(verified)):
             raise DownloadError(CHANGED)
         check()
+        revalidate()
         # No replace(): a concurrent writer must win without being overwritten.
         if os.name == 'nt':
             os.rename(part, target)

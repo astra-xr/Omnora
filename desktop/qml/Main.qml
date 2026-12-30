@@ -200,7 +200,7 @@ ApplicationWindow {
     ]
     readonly property var presetCatalog: builtInPresets.concat(Array.from(backend.presets))
     readonly property var matchingPresets: matchingInputPresets()
-    readonly property bool canSavePreset: selected !== null && !selected.params.some(p => p.kind === "password")
+    readonly property bool canSavePreset: selected !== null && !params.terms && !selected.params.some(p => p.kind === "password")
     readonly property var editableParameters: selected ? selected.params.filter(parameter => {
         if (parameter.kind === "internal")
             return false
@@ -217,7 +217,7 @@ ApplicationWindow {
         index === 0 || param.kind === "password" || (index < 4 && ["format", "mode", "quality", "language", "target_kib", "pages"].includes(param.key)))
     readonly property var advancedParameters: editableParameters.filter(param => !basicParameters.includes(param))
     readonly property bool inputCountValid: countFits(selected)
-    readonly property bool canAddStep: selected !== null && !previewTools.includes(selected.id) && steps.length < 32
+    readonly property bool canAddStep: selected !== null && !params.terms && !previewTools.includes(selected.id) && steps.length < 32
                                        && !selected.params.some(p => p.kind === "password")
     readonly property var workflowTools: steps.map(step => backend.tools.find(tool => tool.id === step.tool))
     readonly property var workflowAdmission: AllToolsState.sequenceCompatibility(workflowTools, workspaceSelection)
@@ -729,7 +729,7 @@ ApplicationWindow {
                 if (!id) { workflowNotice = backend.status || qsTr("未能创建任务，请核对工具和输入。"); return }
                 workspaceJobId = id
                 for (const parameter of tool.params)
-                    if (parameter.kind === "password") setParam(parameter.key, "")
+                    if (parameter.kind === "password" || parameter.key === "terms") setParam(parameter.key, "")
             })
     }
     function submitLinearSteps() {
@@ -981,7 +981,7 @@ ApplicationWindow {
         parameterDrafts = AllToolsState.saveDraft(parameterDrafts, selected, params)
         const safe = Object.assign({}, params)
         for (const parameter of selected.params || [])
-            if (parameter.kind === "password" || parameter.kind === "internal")
+            if (parameter.kind === "password" || parameter.kind === "internal" || parameter.key === "terms")
                 safe[parameter.key] = parameter.default
         params = safe
     }
@@ -1026,6 +1026,8 @@ ApplicationWindow {
                 let tool = step && backend.tools.find(t => t.id === step.tool)
                 if (!tool || tool.params.some(p => p.kind === "password"))
                     throw Error("工作流包含未知工具或密码工具")
+                if (step.params?.terms)
+                    throw Error("自定义遮盖词仅限本次处理，请从工作流移除后重新导入")
                 if (step.params !== undefined && (step.params === null || typeof step.params !== "object"
                         || Array.isArray(step.params) || Object.keys(step.params).some(k => !tool.params.some(p => p.key === k))))
                     throw Error("工作流包含无效参数")

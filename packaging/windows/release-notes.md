@@ -1,6 +1,18 @@
-## 万象 3.1.3
+## 万象 3.1.4
 
-本版为 Windows x64 完整版。日常文件处理仍在本机进行，采集、分享和录制由你主动开启。
+Windows 10 和 Windows 11 x64 完整安装包。日常文件处理在本机完成，采集、分享和录制由你主动开启。
+
+### 文件安全与任务调度
+
+- 新增 Office 正文脱敏为纯文本。默认只生成统计，可选导出 TXT，无法识别全部隐藏样式，分享前请逐行核对。
+- 随包 Office 转换和文档检查放入隔离进程。临时空间不足时显示当前可用容量并自动复查。
+
+- 发现低于本机已核验版本的安装包时停止内置下载。任务异常恢复增加修改时间和限量内容核对。开发版尚无正式发布签名。
+
+- 随包语音转写、媒体信息读取、转码、分段、抽帧、两遍压缩和时间线拼接使用 Windows 隔离进程。处理时需要额外的临时磁盘空间。
+- 转换 OOXML 和 OpenDocument 文档前检查部分活动内容及外部资源引用。二进制 Office 和 RTF 不在此检查范围。
+- 加解密期间核对输入变化，模型安装不覆盖同名冲突文件。自定义遮盖词限单次手动任务，命令行通过 `--params-stdin` 输入。
+- 低内存时延迟启动新任务，已运行的任务不受影响。人声分离工具在提交前检查额外的推理组件。
 
 ### 工作窗口
 
@@ -11,7 +23,7 @@
 
 从侧栏或 Ctrl+K 打开工作台。拾光可在「下载设置 → 下载后处理」中启用「生成万象交接清单」。下载成功后导入清单，选择下载目录、预览并确认追加，再手动转码、提取音频或压缩。只处理自己拥有或获授权的内容。
 
-### 修复
+### 沿用 3.1.3 的改进
 
 - 保留原生抖音面板和任务记录。改进批量文案分隔、重复结果合并和末页封面加载，避免无效 TXT 或搜索断开后沿用失效的勾选。
 - 拾光增加「退出」，等待本机服务确认。修复关闭后不能及时重开的问题。
@@ -19,6 +31,6 @@
 
 ### 安装与升级
 
-下载 `Omnora-3.1.3-Windows-x64-Full-Setup.exe` 和同名 `.sha256`。已有安装请先保存工作、暂停下载、结束共享与录制，退出独立窗口及万象，再用原 Windows 账户运行安装器。无需另装 Go 或 Python。安装器未签名，SHA-256 用于核对文件完整性。
+下载完整安装包及对应的 `.sha256`，校验后运行安装器。升级时请先退出万象和工作窗口，使用原 Windows 账户和原安装目录。安装器未做 Authenticode 签名。
 
-[安装与升级](https://github.com/astra-xr/Omnora/blob/v3.1.3/docs/INSTALL.md) · [拾光指南](https://github.com/astra-xr/Omnora/blob/v3.1.3/docs/NETWORK-MEDIA.md) · [三个工作窗口](https://github.com/astra-xr/Omnora/blob/v3.1.3/docs/WORK-WINDOWS.md)
+[安装与升级](https://github.com/astra-xr/Omnora/blob/main/docs/INSTALL.md) · [拾光指南](https://github.com/astra-xr/Omnora/blob/main/docs/NETWORK-MEDIA.md) · [三个工作窗口](https://github.com/astra-xr/Omnora/blob/main/docs/WORK-WINDOWS.md)

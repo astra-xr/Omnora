@@ -37,6 +37,8 @@ if ($EngineBundleDirectory) {
     foreach ($required in @('ffmpeg/ffmpeg.exe', 'tesseract/tesseract.exe',
             'tesseract/tessdata/eng.traineddata', 'tesseract/tessdata/chi_sim.traineddata',
             'libreoffice/program/soffice.com', 'libreoffice/program/soffice.bin',
+            'libreoffice/program/mergedlo.dll', 'libreoffice/program/pyuno.pyd',
+            'libreoffice/program/uno.py', 'libreoffice/program/unohelper.py', 'libreoffice/program/fundamental.ini',
             'whisper/whisper-cli.exe', 'whisper/whisper.dll', 'whisper/ggml.dll', 'NOTICES.txt')) {
         $file = Join-Path $bundle.FullName $required
         if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {

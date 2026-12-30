@@ -113,7 +113,8 @@ const audio = ["mp3", "wav", "flac", "aac", "ogg", "opus", "m4a"]
 const recommendationRules = [
     {formats: office, tools: suffixes => ["doc.pdf"]
         .concat(suffixes.every(suffix => suffix === "xlsx") ? ["doc.sheet_to_word"] : [])
-        .concat(suffixes.every(suffix => suffix === "docx") ? ["privacy.docx_text"] : [])},
+        .concat(suffixes.every(suffix => suffix === "docx") ? ["privacy.docx_text"] : [])
+        .concat(suffixes.length === 1 && ["docx", "xlsx", "pptx"].includes(suffixes[0]) ? ["privacy.office_copy"] : [])},
     {formats: ["gif"], tools: ["image.animation", "image.privacy_clean"]},
     {formats: workbenchImages, tools: suffixes => ["image.compress", "image.convert", "pdf.from_images"]
         .concat(suffixes.every(suffix => suffix !== "ico") ? ["image.privacy_clean"] : [])

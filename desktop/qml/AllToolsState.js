@@ -276,7 +276,7 @@ function defaultParams(tool) {
 }
 
 function canKeepDraft(param) {
-    return param.kind !== "internal" && param.kind !== "password"
+    return param.kind !== "internal" && param.kind !== "password" && param.key !== "terms"
 }
 
 function saveDraft(drafts, tool, values) {

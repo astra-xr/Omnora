@@ -374,6 +374,7 @@ private:
  QString libraryIndexPath;
  FlowSchedule flowSchedule;
  QTimer triggerTimer;
+ QTimer memoryRetry;
  QString lastTriggerError;
  QVariantList m_projects;
  bool m_checkingLibraryReferences = false;

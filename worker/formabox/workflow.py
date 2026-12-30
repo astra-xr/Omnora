@@ -92,6 +92,8 @@ def normalize_workflow(graph):
             parameters = spec[0]['params']
             if any(p['kind'] == 'password' for p in parameters) or 'password' in params:
                 raise InvalidRequest(f'{node_id}：密码工具不能加入可恢复工作流')
+            if params.get('terms'):
+                raise InvalidRequest(f'{node_id}：自定义遮盖词不能加入可恢复工作流，请在单项工具中使用')
             if set(params) - {p['key'] for p in parameters if p['kind'] != 'internal'}:
                 raise InvalidRequest(f'{node_id}：存在未知或内部参数')
             if any(type(value) not in (str, int, float, bool) for value in params.values()):
@@ -651,7 +653,10 @@ def run_nodes(context, root, final, ordered, leaves, known, run_id, approval=Non
                                              checkpoint=record['path'].split('/files/')[0] + '/.flow-unit.json',
                                              **record) for record in records]))
     if len(run_id) == 32:
-        write_json(root / '.omnora-commit.json', dict(version=1, task_id=run_id, outputs=records))
+        receipt = [record if record['folder'] else
+                   dict(record, modified_ms=path.stat().st_mtime_ns // 1_000_000)
+                   for path, record in zip(final_paths, records)]
+        write_json(root / '.omnora-commit.json', dict(version=1, task_id=run_id, outputs=receipt))
     context.check()
     root.rename(final)
     return response(final, records)

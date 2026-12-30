@@ -1,7 +1,6 @@
 from pathlib import Path
 import tempfile
 import os
-import shutil
 import wave
 from zipfile import ZipFile
 
@@ -10,13 +9,14 @@ from pypdf import PdfReader
 
 from .core import Context, bundled_engine, find_executable
 from .imageops import run_tesseract
+from .media_sandbox import run_ffmpeg, run_whisper
 from .textops import office_export, office_engine
 
 
 def test_ffmpeg(ctx, engine):
     result = ctx.path('sample.wav')
-    ctx.run([engine, '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i',
-             'sine=frequency=440:sample_rate=16000:duration=0.2', '-c:a', 'pcm_s16le', result], timeout=15)
+    run_ffmpeg(ctx, [engine, '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i',
+             'sine=frequency=440:sample_rate=16000:duration=0.2', '-c:a', 'pcm_s16le', result], target=result, timeout=15)
     with wave.open(str(result), 'rb') as audio:
         if audio.getnframes() != 3200 or not any(audio.readframes(3200)):
             raise RuntimeError('FFmpeg 未输出有效音频')
@@ -106,13 +106,7 @@ def bundled_whisper(ctx, engine):
     with wave.open(str(sample), 'wb') as sound:
         sound.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
         sound.writeframes(b'\0' * 32000)
-    local = ctx.path('model.bin')
-    try:
-        os.link(model, local)
-    except OSError:
-        shutil.copyfile(model, local)
-    ctx.run([engine, '-m', 'model.bin', '-f', 'probe.wav', '-l', 'en', '-t', '2',
-             '-ng', '-nt', '-otxt', '-of', 'probe'], cwd=ctx.root, timeout=30)
+    run_whisper(ctx, engine, model, sample, ctx.root, 'en', 2, probe=True)
     if not (ctx.root/'probe.txt').is_file():
         raise RuntimeError('Whisper 未写出静音样本的结果文件')
     return 'exercised', '已校验本地模型并完成 1 秒静音样本推理；未验证语音识别准确率'

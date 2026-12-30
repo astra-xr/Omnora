@@ -7,6 +7,7 @@ from PIL import Image, ImageOps
 from .core import integer, param, tool
 from .imageops import ocr_engine, run_tesseract
 from .mediaops import ffmpeg_input
+from .media_sandbox import run_ffmpeg
 from .subtitles import Cue, Subtitles, write_subtitles
 
 
@@ -147,7 +148,8 @@ def pgs_ocr(ctx,inputs,p):
         png = Path(scratch)/'cue.png'
         cmd = ffmpeg_input(inputs[0])
         cmd.insert(1, '-copyts')
-        ctx.run([*cmd,'-map',f'0:s:{index}','-c:s','copy','-fs','134217728','-f','sup',str(source)],timeout=600)
+        run_ffmpeg(ctx, [*cmd,'-map',f'0:s:{index}','-c:s','copy','-fs','134217728','-f','sup',str(source)],
+                   source=inputs[0], target=source, timeout=600)
         if not source.is_file() or source.stat().st_size >= 134_217_728: raise ValueError('字幕轨过大或不是可读取的 PGS')
         active = None
         with source.open('rb') as stream:

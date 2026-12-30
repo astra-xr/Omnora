@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -23,7 +24,22 @@ const QRegularExpression shaPattern(QStringLiteral(R"(^[0-9a-f]{64}\z)"));
 constexpr qsizetype maxReplies = 2 * 1024 * 1024;
 const auto lastCheckKey = QStringLiteral("updates/lastSuccessfulCheckUtc");
 const auto cacheKey = QStringLiteral("updates/lastVerifiedFolder");
+const auto verifiedVersionKey = QStringLiteral("updates/highestVerifiedVersion");
 const QRegularExpression cachePattern(QStringLiteral(R"(^update-[a-zA-Z0-9]{6}\z)"));
+
+// A rollback guard for this Windows user, independent of the cache hint.
+// Never promote an advertised release until the complete package was checked.
+bool meetsVerifiedVersion(const QString &version)
+{
+    QSettings settings;
+    settings.sync();
+    const auto previous = settings.value(verifiedVersionKey, QStringLiteral("0.0.0")).toString();
+    return settings.status() == QSettings::NoError && versionPattern.match(previous).hasMatch() &&
+           versionPattern.match(version).hasMatch() &&
+           QVersionNumber::compare(QVersionNumber::fromString(version), QVersionNumber::fromString(previous)) >= 0;
+}
+
+const auto rollbackWarning = QStringLiteral("候选版本低于本机已核验的安装包版本，或版本记录无效。已停止内置下载，请核对官方发布。");
 
 bool plainDirectory(const QString &path)
 {
@@ -176,6 +192,11 @@ void AppUpdate::check()
 void AppUpdate::download()
 {
     if (!canDownload()) return;
+    if (!meetsVerifiedVersion(m_version)) {
+        m_asset = {};
+        setState("manual", rollbackWarning);
+        return;
+    }
     const auto base = m_localDirectory.isEmpty()
         ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) : m_localDirectory;
     const auto parent = QDir(base).absoluteFilePath(QStringLiteral("verified-updates"));
@@ -310,6 +331,13 @@ bool AppUpdate::acceptCheck()
             || size <= 0 || size > 2LL * 1024 * 1024 * 1024) {
             return false;
         }
+        if (!meetsVerifiedVersion(version)) {
+            m_version = version;
+            m_page = releaseRoot + "/tag/v" + version;
+            m_asset = {};
+            setState("manual", rollbackWarning);
+            return true;
+        }
         m_asset = asset;
     }
     m_version = version;
@@ -346,6 +374,17 @@ bool AppUpdate::acceptDownload()
     // probe or reveal an arbitrary path supplied by the worker.
     if (comparableTaskPath(m_reply.value("path").toString()) != file.absoluteFilePath()
         || !validPackage(file, packageBytes())) return false;
+    QLockFile lock(QFileInfo(directory).dir().filePath("verified-version.lock"));
+    if (!lock.tryLock(0) || !meetsVerifiedVersion(m_version)) {
+        m_asset = {};
+        setState("manual", QStringLiteral("无法确认本机已核验的最高版本，请稍后重新检查更新。"));
+        return true;
+    }
+    QSettings settings;
+    settings.setValue(verifiedVersionKey, m_version);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) return false;
+    lock.unlock();
     m_savedDir = directory;
     m_savedModified = file.lastModified().toMSecsSinceEpoch();
     if (!reused) {
@@ -391,6 +430,12 @@ void AppUpdate::openRelease()
 void AppUpdate::openDownloadFolder()
 {
     if (m_savedDir.isEmpty() || busy()) return;
+    if (!meetsVerifiedVersion(m_version)) {
+        m_savedDir.clear();
+        m_asset = {};
+        setState("manual", rollbackWarning);
+        return;
+    }
     const QFileInfo package(QDir(m_savedDir).filePath(m_asset.value("name").toString()));
     if ((!m_configure && !supportsInstaller()) || !validPackage(package, packageBytes())
         || package.lastModified().toMSecsSinceEpoch() != m_savedModified) {

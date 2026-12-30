@@ -53,6 +53,7 @@ def contracts():
     declare('doc.epub doc.epub_pdf', 'epub')
     declare('doc.sheet_to_word privacy.xlsx_text', 'xlsx')
     declare('privacy.docx_text', 'docx')
+    declare('privacy.office_copy', 'docx xlsx pptx')
     declare('text.join_with_index text.extract_lines text.number_lines text.find_context', 'txt')
     declare('text.normalize_newlines', {s.lstrip('.') for s in NEWLINE_EXTENSIONS})
     declare('data.convert data.table', DATA_EXTENSIONS)

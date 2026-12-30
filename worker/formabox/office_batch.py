@@ -18,6 +18,7 @@ PDF_SUFFIXES = frozenset('.' + ext for ext in _TEXT | _SHEET | _SLIDES)
 
 PREPARE = '准备临时目录'
 READ = '读取原件'
+INSPECT = '文档安全检查'
 CONVERT = '引擎转换'
 VERIFY = '核验并保存结果'
 CLEANUP = '清理临时副本'
@@ -61,6 +62,7 @@ def office_failure(label, phase, error):
         reason = {
             PREPARE: '请检查系统临时目录是否可写',
             READ: '请检查原件是否已移动、被占用或不可读，以及临时目录是否可写',
+            INSPECT: '无法读取临时文档，请重试',
             CONVERT: '请在引擎设置中检查 LibreOffice 是否可运行',
             VERIFY: '请检查暂存文件和输出目录是否可读写',
             CLEANUP: '请检查系统临时目录是否可清理',
@@ -77,7 +79,7 @@ def office_failure(label, phase, error):
         code = re.match(r'外部工具失败 \((-?\d{1,10})\):', str(error))
         status = f'（退出码 {code[1]}）' if code else ''
         return EngineFailed(prefix + f'LibreOffice 转换失败{status}，请检查引擎及原件能否正常打开')
-    if isinstance(error, EngineFailed) and phase in (VERIFY, CLEANUP):
+    if isinstance(error, EngineFailed) and phase in (INSPECT, VERIFY, CLEANUP):
         # These messages are authored by our own format checks and cleanup code.
         return EngineFailed(prefix + str(error))
     return RuntimeError(prefix + '处理失败，请单独重试这一份')

@@ -78,6 +78,9 @@ Controller::Controller(const QString &taskDirectory, QObject *parent)
    }),
    toolAdmission([this](QProcess &process, const QVariantMap *paths) { configure(process, paths); }),
    previews(inspection), taskStore(taskDirectory), projectCatalog(taskDirectory), extensionStore(taskDirectory), flowSchedule(taskDirectory) {
+ memoryRetry.setSingleShot(true);
+ memoryRetry.setInterval(3000);
+ connect(&memoryRetry, &QTimer::timeout, this, &Controller::startNext);
  loadHistory();
  connect(this, &Controller::projectsChanged, this, &Controller::draftTasksChanged);
  m_presets = QSettings().value("tools/presets").toList();
@@ -348,6 +351,8 @@ QStringList Controller::inputSuffixes(const QVariantList &paths) const {
 }
 
 QString Controller::presetParameters(const QString &tool, const QVariantMap &params, QVariantMap &values) const {
+ if (!params.value("terms").toString().isEmpty())
+  return QStringLiteral("自定义遮盖词仅限本次处理，不能保存到预设");
  if (tool == "pdf.compose")
   return QStringLiteral("页面布局无法保存为工具预设");
  const auto toolSpec = toolRegistry.find(tool);
@@ -1285,7 +1290,7 @@ void Controller::previewGraph(const QVariantMap &workflow, const QVariantList &i
   return;
  }
  if (TaskStore::hasPassword(QJsonObject::fromVariantMap(workflow))) {
-  emit flowPreviewReady({}, QStringLiteral("工作流不能保存密码"));
+  emit flowPreviewReady({}, QStringLiteral("工作流不能保存密码或自定义遮盖词"));
   return;
  }
  const auto request = QJsonObject::fromVariantMap({{"workflow", workflow}, {"inputs", inputs}});
@@ -1442,7 +1447,7 @@ QString Controller::submitGraphJob(const QVariantMap &workflow, const QVariantLi
      inputs.size() > 1000 || output.trimmed().isEmpty() || !QDir::isAbsolutePath(output))
   return QStringLiteral("请选择输入、绝对输出路径和有效的工作流节点");
  if (TaskStore::hasPassword(graph))
-  return QStringLiteral("工作流不能保存密码");
+  return QStringLiteral("工作流不能保存密码或自定义遮盖词");
  for (const auto &entry : nodes) {
   const auto node = entry.toObject();
   if (node.value("kind") != "tool") continue;
@@ -1573,6 +1578,9 @@ void Controller::update(int index, QVariantMap values, const QJsonObject *reques
 QueuePolicy::Capacity Controller::queueCapacity() const
 {
  QueuePolicy::Capacity result{static_cast<qsizetype>(workers.size()), 0, false};
+ QueuePolicy::sampleMemory(result);
+ if (engineRegistry.hasBundledEngines() && !pending.isEmpty())
+  QueuePolicy::sampleTempSpace(result);
  for (const auto &slot : workers)
   if (slot.index >= 0) {
    ++result.running;
@@ -1586,8 +1594,12 @@ void Controller::updateQueueReasons()
  const auto capacity = queueCapacity();
  bool hasPrior = false;
  for (const auto &request : pending) {
-  const auto reason = QueuePolicy::reasonText(QueuePolicy::waitingReason(
-      capacity, request.paused, hasPrior, QueuePolicy::requiresExclusive(request.json)));
+  const auto budget = QueuePolicy::temporaryBudget(request.json);
+  const auto state = QueuePolicy::waitingReason(
+      capacity, request.paused, hasPrior, QueuePolicy::requiresExclusive(request.json), budget);
+  auto reason = QueuePolicy::reasonText(state);
+  if (state == QueuePolicy::WaitReason::LowTempSpace)
+   reason += QStringLiteral("，启动至少需要 %1 MiB，当前可用 %2 MiB").arg(budget).arg(capacity.tempFreeMiB);
   if (!request.paused) hasPrior = true;
   if (m_jobs.at(request.index).toMap().value("message").toString() != reason)
    update(request.index, {{"message", reason}});
@@ -1596,14 +1608,24 @@ void Controller::updateQueueReasons()
 
 void Controller::startNext()
 {
+ memoryRetry.stop();
  for (auto &slot : workers) {
   if (slot.index >= 0)
    continue;
-  const auto next = QueuePolicy::next(pending.cbegin(), pending.cend(), queueCapacity(),
+  const auto capacity = queueCapacity();
+  const auto next = QueuePolicy::next(pending.cbegin(), pending.cend(), capacity,
       [](const Request &item) { return item.paused; },
       [](const Request &item) -> const QJsonObject & { return item.json; });
-  if (next == pending.cend())
+  if (next == pending.cend()) {
+   const auto first = std::find_if(pending.cbegin(), pending.cend(), [](const auto &item) { return !item.paused; });
+   if (first != pending.cend()) {
+    const auto state = QueuePolicy::waitingReason(capacity, false, false,
+        QueuePolicy::requiresExclusive(first->json), QueuePolicy::temporaryBudget(first->json));
+    if (state == QueuePolicy::WaitReason::LowMemory || state == QueuePolicy::WaitReason::LowTempSpace)
+     memoryRetry.start();
+   }
    break;
+  }
   const bool heavy = QueuePolicy::requiresExclusive(next->json);
   startJob(slot, pending.takeAt(next - pending.cbegin()), heavy);
   if (heavy) break;
