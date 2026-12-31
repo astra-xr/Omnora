@@ -2,7 +2,7 @@
 
 A free, open-source, privacy-first file processing and automation workspace for Windows.
 
-**3.1.5 local development build · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download stable 3.1.4](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) | [Documentation (Chinese)](docs/README.md)
+**3.1.5 · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download stable 3.1.5](https://github.com/astra-xr/Omnora/releases/tag/v3.1.5) | [Documentation (Chinese)](docs/README.md)
 
 [Quick start in English](docs/user/quickstart.en.md) · [185 tools](docs/features/README.md) · [Viewer formats](docs/user/viewer.md)
 
@@ -40,7 +40,7 @@ PDF pages are rendered visually. Office documents, ebooks and web pages mainly u
 
 ## Download and install
 
-[Full Windows x64 installer](https://github.com/astra-xr/Omnora/releases/download/v3.1.4/Omnora-3.1.4-Windows-x64-Full-Setup.exe) · [SHA-256](https://github.com/astra-xr/Omnora/releases/download/v3.1.4/Omnora-3.1.4-Windows-x64-Full-Setup.exe.sha256) · [Release notes](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) · [Installation guide](docs/INSTALL.md)
+[Full Windows x64 installer](https://github.com/astra-xr/Omnora/releases/download/v3.1.5/Omnora-3.1.5-Windows-x64-Full-Setup.exe) · [SHA-256](https://github.com/astra-xr/Omnora/releases/download/v3.1.5/Omnora-3.1.5-Windows-x64-Full-Setup.exe.sha256) · [Release notes](https://github.com/astra-xr/Omnora/releases/tag/v3.1.5) · [Installation guide](docs/INSTALL.md)
 
 Supports 64-bit Windows 10 (1809+) and Windows 11. The full installer bundles Qt, Python, FFmpeg, Tesseract, LibreOffice, whisper.cpp and OpenCV. Optional models and components have separate requirements. The installer is not Authenticode-signed; Windows may warn about an unknown publisher. A checksum verifies file consistency, not publisher identity.
 
@@ -49,6 +49,8 @@ Close Omnora and run the installer using the original installation account to up
 ## Getting started
 
 Drag files into the workspace or use Ctrl+K to find a tool. Set parameters and an output location, run the task, and inspect its outputs or diagnostics in the history. Save repeated operations as presets or workflows.
+
+Version 3.1.5 loads PDF metadata and the initial page together. Page rendering, search, annotation checks and PNG export run in isolated Windows processes. A failed preview preserves existing files.
 
 Version 3.1.4 isolates bundled Office conversion on Windows and adds Office body text redaction and temporary disk space checks.
 

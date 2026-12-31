@@ -1,5 +1,13 @@
 # 实际测试记录
 
+## 2026-12-31 · 3.1.5 正式安装包
+
+[首次 CI](https://github.com/astra-xr/Omnora/actions/runs/52943928002) 的桌面开发目录缺少隔离解析依赖的 Python 运行库。单独修正 CI 准备步骤并增加随包 PDF 阅读器对照后，[4 项检查全部通过](https://github.com/astra-xr/Omnora/actions/runs/52945683059)。该改动只涉及 CI，正式安装包仍来自提交 [cf9f4cd](https://github.com/astra-xr/Omnora/commit/cf9f4cd69fdc2eae53eef9ff2431496c236a2cbc)。
+
+Windows 发布构建的后端回归 2353 通过、10 跳过、0 失败，CTest 30/30 通过。跳过项涉及 Windows 文件名、文件系统差异、符号链接权限、未配置的 iPhone HEIC 和富士样本，以及个别测试所需的 pillow-heif、FFmpeg/ffprobe 或 ONNX 环境。详见[构建日志](https://github.com/astra-xr/Omnora/actions/runs/52943927964/job/163916730279)。
+
+[原工作流](https://github.com/astra-xr/Omnora/actions/runs/52943927964)的构建、全新安装、19 组升级回滚均通过。发布步骤因 HTTP 403 失败，手动为已验证的提交创建标签后重试又被已有标签保护拦截。[独立发布任务](https://github.com/astra-xr/Omnora/actions/runs/52954249665) 核对原始提交、标签、安装包哈希及验收结果后，把原附件上传到维护者创建的草稿，维护者账号核对 6 项附件后发布，随后复核了公开的校验文件。安装后工具检查 183 项通过、0 项失败、2 项受阻。HEIC 导出需要 pillow-heif 与 HEVC 编码器，ONNX 分轨需要兼容模型和运行时。[正式验收](maintenance/RELEASE-3.1.5.md)
+
 ## 2026-12-31 · 3.1.5 本地第二批 · PDF 阅读器
 
 Windows x64，沿用[本机工具链与构建目录](maintenance/LOCAL-3.1.5.md)。未联网发布。不同批次和不同筛选的用例有重叠，数字不累加。

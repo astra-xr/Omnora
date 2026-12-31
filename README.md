@@ -2,11 +2,11 @@
 
 免费、开源、隐私优先的 Windows 一站式文件处理与自动化工作台。
 
-[3.1.5 本地开发记录](docs/maintenance/LOCAL-3.1.5.md) · [3.1.4 发布验收](docs/maintenance/RELEASE-3.1.4.md) · [开发路线图](ROADMAP.md)
+[3.1.5 发布验收](docs/maintenance/RELEASE-3.1.5.md) · [开发路线图](ROADMAP.md)
 
 [飞渡 · 局域网互传、掠影 · 截图与录屏、摘星 · 网页采集](docs/WORK-WINDOWS.md) 已加入 3.1.3。
 
-**3.1.5 本地开发版 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载正式版 3.1.4](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) | [文档中心](docs/README.md)
+**3.1.5 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载正式版 3.1.5](https://github.com/astra-xr/Omnora/releases/tag/v3.1.5) | [文档中心](docs/README.md)
 
 [185 项工具](docs/features/README.md) · [查看器支持格式](docs/user/viewer.md) · [用户手册](docs/user/README.md) · [常见问题](docs/user/faq.md)
 
@@ -43,7 +43,7 @@
 
 ## 下载与安装
 
-[Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.4/Omnora-3.1.4-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.4/Omnora-3.1.4-Windows-x64-Full-Setup.exe.sha256) · [正式发行页](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) · [安装与覆盖升级](docs/INSTALL.md)
+[Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.5/Omnora-3.1.5-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.5/Omnora-3.1.5-Windows-x64-Full-Setup.exe.sha256) · [正式发行页](https://github.com/astra-xr/Omnora/releases/tag/v3.1.5) · [安装与覆盖升级](docs/INSTALL.md)
 
 支持 64 位 Windows 10（1809 及以上）和 Windows 11。完整包内置 Qt、Python、FFmpeg、Tesseract、LibreOffice、whisper.cpp 和 OpenCV；部分模型和 HEIC 等可选组件另有要求。安装器暂未做 Authenticode 签名，Windows 可能显示未知发布者；SHA-256 只能核验文件一致性，不能证明发布者身份。
 
@@ -56,6 +56,10 @@
 3. 提交任务，在历史记录中查看进度、产物或脱敏诊断。重复操作可保存为预设或工作流。
 
 [桌面工作台](docs/DESKTOP.md) · [工作流](docs/WORKFLOWS.md) · [文档查看器](docs/user/viewer.md) · [本地插件](docs/EXTENSIONS.md)
+
+## 3.1.5 更新
+
+PDF 阅读器同时读取文档信息与首屏。翻页、搜索、批注预检、PDF 转 PNG 和页面检查使用 Windows 隔离进程。工作台遇到同名文件或损坏插页时会撤回本次预览，保留原件。
 
 ## 3.1.4 更新
 
