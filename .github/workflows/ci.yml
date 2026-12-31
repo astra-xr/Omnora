@@ -89,6 +89,22 @@ jobs:
               }
           }
           Copy-Item -LiteralPath build/desktop/launcher/Release/Omnora.exe -Destination build/desktop-check/Omnora.exe
+          # PDF isolation copies its runtime from the installed tree, even
+          # when the development launcher uses the runner's interpreter.
+          $pythonDir = Join-Path $stage 'dist/python'
+          python packaging/windows/stage-runtime.py $pythonDir
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $crt = Get-ChildItem (Join-Path $vs 'VC/Redist/MSVC') -Directory |
+              Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |
+              Sort-Object { [version]$_.Name } -Descending |
+              ForEach-Object { Join-Path $_.FullName 'x64/Microsoft.VC143.CRT' } |
+              Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
+              Select-Object -First 1
+          Get-ChildItem -LiteralPath $crt -File -Filter '*.dll' | Copy-Item -Destination $pythonDir
+          & (Join-Path $pythonDir 'python.exe') -B -X utf8 tests/check_packaged_pdf_reader.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:FORMABOX_PYTHON = (Get-Command python).Source
           $env:QT_QUICK_BACKEND = 'software'
           $env:QT_FORCE_STDERR_LOGGING = '1'
