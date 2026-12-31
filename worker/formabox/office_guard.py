@@ -1,17 +1,29 @@
-"""Read a staged document. Only extract returns text via a private output stream."""
+"""Fixed entry point for the packaged document inspectors and PDF renderer."""
 import json
 from pathlib import Path
 import sys
 
-from .core import Context
-from .officefiles import inspect_office_input, verify_office_format
-
 
 def main(args):
+    if args == ['thumbnail', '.image']:
+        from .image_thumbnail import staged_thumbnail
+        print(json.dumps(staged_thumbnail()))
+        return 0
     if len(args) != 2 or args[1] not in ('.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.pdf'):
         return 2
     operation, suffix = args
     source = Path('document' + suffix)
+    if operation == 'reader' and suffix == '.pdf':
+        from .pdfreader import staged_reader
+        result = staged_reader(source)
+        sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False, allow_nan=False).encode('utf-8'))
+        return 0
+    if operation == 'raster' and suffix == '.pdf':
+        from .pdf_raster import staged_render
+        print(json.dumps(staged_render(source)))
+        return 0
+    from .core import Context
+    from .officefiles import inspect_office_input, verify_office_format
     try:
         if operation == 'extract' and suffix in ('.docx', '.xlsx', '.pptx'):
             from .office_extract import extract

@@ -1,5 +1,139 @@
 # 实际测试记录
 
+## 2026-12-31 · 3.1.5 本地第二批 · PDF 阅读器
+
+Windows x64，沿用[本机工具链与构建目录](maintenance/LOCAL-3.1.5.md)。未联网发布。不同批次和不同筛选的用例有重叠，数字不累加。
+
+- 离线 `scripts/build-windows.ps1 -TestOnly` 先筛选 `pdfreader or pdf_reader or pdf_reading or pdf_preview_isolation`，61 通过、1 跳过、2267 未选。新隔离测试首次单跑 32 通过。扩大范围后 261 通过、2 跳过，补充重复编辑与预检返回页数不符测试后，最终 **263 通过、0 失败、2 跳过、2098 未选**。Windows 文件名限制与符号链接权限各跳过 1 项。见 `.dev/p315/reader-regression-final.log`。沿用的虚拟环境仍有旧的 pip 版本摘要。
+- Qt 6.8.3、MSVC 2022 增量编译两次，后一次包含首屏合并、QML 和预览服务。主机 VMware 路径提示仍存在。CTest 30/30 通过，日志 `.dev/p315/ctest-reader.log`。4 个 Node 阅读器脚本分别通过，覆盖页码标签、恢复、请求身份和视图。
+- 随包脚本用 5 页真实 PDF 对照 PDFium 直读，禁止外层调用 PDFium 打开文档。测试 4 种旋转、跨页顺序与重复页、中文及 emoji 便签、矩形框、目录、罗马页码、范围搜索坐标、文字、批注预检、笔记内容不传入解析器、切换源文件、旧版本拒绝、损坏与加密输入、启动后取消和临时目录回收。解析器权限探针通过，验证 AppContainer、无关文件拒读、运行文件只读及回环网络拒绝。强退模拟确认启动器和子进程退出，未验证断电或强退后的所有磁盘副本回收。
+- 两次实际启动桌面 `--verify-pdf-reader`，合并首屏前后均退出 0。覆盖换页、参考页缓存淘汰、错误预览保留旧图、续读与源文件变化、页码标签、恢复、批注、搜索、笔记、选页和复习包导出以及关联项目。每轮跳过 4 项专用测试桌面剪贴板检查，`missing-preview.png` 为故意缺失的负面样本。合并版日志为 `.dev/p315/pdf-reader-merged.stderr`。最终两项预检校验和批注字符串长度防护在桌面阅读器专项后同步，由源码回归和随包脚本覆盖。本批未重跑整个 `--verify-runtime`。
+
+- 合并首屏与分开请求各做两次同页对照，PNG 字节一致。合并为 3.89、4.10 秒，分开为 7.57、9.19 秒。未缓存的后续页仍需单独启动隔离进程。数字只对应本机合成样本的 worker 调用，未计入桌面首次启动。最后一轮随包脚本 13 组通过，日志 `.dev/p315/reader-final.log`。最终目录运行 `--verify-pdf-workbench` 和 `--verify-install` 均退出 0，覆盖扫描报告回跳、源文件变更保护及「关于」页版本。未运行安装器。
+
+在仓库根目录使用下列筛选复测。随包测试前按下方「随包自检命令」清除外部 Python 和引擎路径，避免混用源码与开发目录。
+
+```powershell
+$app = (Resolve-Path build/Omnora-3.1.5-dev).Path
+$env:PIP_NO_INDEX = '1'
+$env:PIP_NO_BUILD_ISOLATION = 'false'
+$env:PYTEST_ADDOPTS = '-k "pdf_reader or pdfreader or pdf_reading or pdf_preview_isolation or pdf_render_isolation or pdf_export_preflight or pdf_match_pages or pdf_review_bundle or pdf_search or pdf_page_text or pdf_split_spread or pdf_page_labels or document_viewer or test_studio or test_feature_tools" --tb=short'
+./scripts/build-windows.ps1 -TestOnly
+foreach ($test in Get-ChildItem tests -Filter 'test_pdf_reader*.mjs') { & node $test.FullName }
+ctest --test-dir .dev/p315/release -C Release --output-on-failure --no-tests=error
+./scripts/test-windows-ocr-sandbox.ps1 -Sandbox "$app/OmnoraOcrSandbox.exe" -Parser
+& "$app/python/python.exe" -B -X utf8 tests/check_broker_owner.py "$app/OmnoraOcrSandbox.exe"
+& "$app/python/python.exe" -B -X utf8 tests/check_packaged_pdf_reader.py
+```
+
+## 2026-12-31 · 3.1.5 本地开发版
+
+环境与命令详见[本机记录](maintenance/LOCAL-3.1.5.md)。本节各轮用例有重叠，数字不累加。
+
+- `scripts/build-windows.ps1 -TestOnly` 采用已有依赖和离线筛选。初始基线 71 通过。扩展回归首次 641 通过、3 跳过、1 失败，另一次定向测试复现同一失败。重复页模块提前绑定隔离启动函数，测试替换未生效。改为通过模块调用统一入口并复测，保留父进程不得打开 PDF 的断言。
+- 最终筛选 **654 通过、0 失败、3 跳过、1670 未选**。跳过项为缺少 pillow-heif、Windows 不支持的文件名、当前系统的符号链接权限。日志 `.dev/p315/recheck.log`。既有 `.venv` 有多版包元数据，pip 的安装摘要仍显示 3.1.3。以实际导入的源码、随包 worker、可执行文件与四处版本定义核对版本。未清理原环境。
+- Windows 随包预览首轮 9 组通过，补充两组后重跑 **11 组全部通过**，见 `.dev/p315/preview-final.log`。65 页缩略图跨两批逐像素一致，核对混排、透明图 EXIF 方向、剩余容量、拒绝多帧 TIFF、装订镜像、非默认纸张单位与裁切旋转、扫描质量分页、重复页跨批分组、方向估计的前 20 页渲染上限、启动后取消和回收。JPEG、PNG、WebP、BMP、TIFF、AVIF、ICO 各一份插页与原处理结果逐像素一致。
+- 第 65 页遇到已有 `0064.png`，保留原文件并撤回前 64 页缩略图。65 页后追加损坏 PNG，撤回两批缩略图并核对原件。另加两项源码用例，在取消前移走缩略图，检查不会删除移出的文件或后来放入的同名文件。单跑预览隔离用例 26 通过，新增两项未计入前面的 654 项。
+- PDF 转 PNG 随包脚本 7 组通过，含 65 张逐像素对照、长路径和混合批次。解析器探针确认 AppContainer、无关文件拒读、运行目录只读及回环网络拒绝。强退测试确认启动器和子进程退出，未保证强退时所有磁盘副本均回收。以上导出及探针在图片插页接入前执行。
+- `ctest --test-dir .dev/p315/release -C Release --output-on-failure --no-tests=error` 通过 30/30，含 Go 引擎及 Qt 逻辑。初次构建因切换到并行编译而主动中止单线程 CL，记录 MSB6006。启用四路编译后重新构建。主机仍有 VMware 路径提示，未改系统配置。没有执行 GitHub Actions、正式打包或真实升级回滚。
+- 增量重编 `previewservice.cpp` 与 `desktopselftest_ui.cpp`，执行 CMake install 到本地开发目录。桌面 EXE、CLI、隔离启动器的 Windows 资源与 `omnora-cli.exe --version` 均为 3.1.5。源码与开发目录的 150 个 worker 文件逐字节一致。离线校验四处版本定义、19 个升级基线、更新的维护文档相对链接和 `scripts/build_tool_docs.py --check`。根目录启动器未变。
+- 开发版实际启动 `--verify-install` 和 `--verify-help` 均退出 0。「关于」页版本及历史初始化通过，帮助覆盖 185 项工具、369 个可见参数和 42 篇页面指南。此次未运行安装器。
+- `--verify-ui` 使用软件渲染，缩放参数 1.5，实际设备比例 2.25，退出 0。覆盖分类、拖放、转换、历史、收藏、工作流和设置。Qt 记录剪贴板不可用警告。专用桌面条件未满足，界面自检跳过 1 项剪贴板验证，运行时自检跳过 4 项。未提供签名插件样本，跳过其生命周期检查。
+- 首次 `--verify-runtime` 在工作流审批检查退出 3，扫描质量任务仍在运行。将该项自检等待从 8 秒改为 30 秒，保留报告和源文件校验。重编桌面程序后，新增的 `--verify-pdf-workbench` 和 `--verify-install` 均退出 0。复测含插页、旋转、导出、压缩预览、取消、样本清理、审批恢复、报告比较、页码回跳以及源文件变动后拒绝回跳。日志见 `.dev/p315/pdf-workbench.stderr`。
+
+```powershell
+# 根目录新建的测试终端，沿用本机可用的 FFmpeg、Tesseract 及 Python
+$app = (Resolve-Path build/Omnora-3.1.5-dev).Path
+$env:PYTHONPATH = (Resolve-Path worker).Path
+$env:PATH = "$app/engines/ffmpeg;$app/engines/tesseract;$env:PATH"
+$env:PIP_NO_INDEX = '1'
+$env:PIP_NO_BUILD_ISOLATION = 'false'
+$env:PYTEST_ADDOPTS = '-k "pdf or workbench or preflight or check_local_draft or local_release or windows_release or independent_batch or workflow_graph or office_isolation" --tb=short'
+./scripts/build-windows.ps1 -TestOnly
+Remove-Item Env:PYTEST_ADDOPTS
+& ./.dev/direct/venv/Scripts/python.exe -B -m pytest tests/test_pdf_preview_isolation.py --tb=short -q -p no:cacheprovider
+& "$app/python/python.exe" -B -X utf8 tests/check_packaged_pdf_preview.py
+& "$app/python/python.exe" -B -X utf8 tests/check_packaged_pdf_render.py
+./scripts/test-windows-ocr-sandbox.ps1 -Sandbox "$app/OmnoraOcrSandbox.exe" -Parser
+& "$app/python/python.exe" -B -X utf8 tests/check_broker_owner.py "$app/OmnoraOcrSandbox.exe"
+```
+
+- 最终桌面程序重跑完整 `--verify-runtime`，退出 0。先前失败的任务比较、扫描页回跳及审批恢复均通过，任务历史、工作流编辑、文件夹触发与定时触发通过。剪贴板和签名插件跳过项同上。阅读器日志中的 `missing-preview.png` 来自刻意缺失的对照页，切换失败后保留原图的检查通过。首轮和最终日志分别为 `.dev/p315/runtime.stderr` 与 `.dev/p315/runtime-final.stderr`。
+
+### 中文 OCR 对照
+
+用随包 `image.ocr` 处理白底黑字的微软雅黑合成图片。16、32、64、96 像素各测单行中文、中英数字混排和双行中文。去掉空白后按字符编辑距离计错，保留大小写。脚本核对每份原图未变，输出差异供检查。退出 0 只代表测量完成。日志见 `.dev/p315/ocr-compare.log`。
+
+| 处理方式 | 样本完全一致 | 编辑距离合计 / 原文字符数 |
+| --- | --- | --- |
+| 原图，`chi_sim+eng` | 11/12 | 11/132 |
+| 原图，`chi_sim` | 11/12 | 1/132 |
+| 只取 64 和 96 像素图片，等比缩至约 32 像素，`chi_sim+eng` | 5/6 | 1/66 |
+
+64 像素「万象本地文字识别测试」在默认语言下两次均得到 `ARANFIRBMin`，纯中文语言把「象」识别为「稼」。缩图后这行正确，但混排的「扫描文件」变成「扫擅文件」。这批样本不代表真实扫描件，不据此统一缩图或切换语言。
+
+### 随包自检命令
+
+下列命令用于独立的本地测试终端。随包 Python 和桌面程序使用开发目录内的引擎。模型目录沿用本机已有测试数据。各项自检单独运行并留存退出码。
+
+```powershell
+$app = (Resolve-Path build/Omnora-3.1.5-dev).Path
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:FORMABOX_MODEL_DIR = "$PWD/.dev/p314/models"
+$env:QT_FORCE_STDERR_LOGGING = '1'
+$env:QT_QPA_PLATFORM = 'windows'
+$env:QT_QUICK_BACKEND = 'software'
+$env:PATH = "$app;$env:SystemRoot/system32;$env:SystemRoot"
+foreach ($key in 'FORMABOX_FFMPEG','FORMABOX_TESSERACT','FORMABOX_WHISPER','FORMABOX_SOFFICE',
+                 'PYTHONHOME','PYTHONPATH','FORMABOX_PYTHON','FORMABOX_WORKER_DIR','TESSDATA_PREFIX',
+                 'QML2_IMPORT_PATH','QT_PLUGIN_PATH','QML_IMPORT_PATH') {
+    [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+}
+& "$app/python/python.exe" -B -X utf8 tests/measure_packaged_ocr.py
+foreach ($name in 'install','help','ui','pdf-reader','pdf-workbench','runtime') {
+    $env:QT_SCALE_FACTOR = if ($name -eq 'ui') { '1.5' } else { '1' }
+    $p = Start-Process "$app/Omnora.exe" -ArgumentList "--verify-$name" -WorkingDirectory $app `
+        -PassThru -WindowStyle Hidden -Wait -RedirectStandardError "$PWD/.dev/p315/$name-retest.stderr"
+    Write-Output "$name exit $($p.ExitCode)"
+}
+```
+
+## 2026-12-31 · 3.1.4 发布后本地 PDF 转 PNG
+
+Windows x64。源码与 `build/Omnora-3.1.4-dev` 本地开发目录，沿用已编译的 Windows 隔离启动器和 Qt 桌面程序。仅改 worker、测试和说明，未重新编译 C++、制作安装器或变更 GitHub。各轮用例有重合，结果不相加。
+
+- 初次随包启动缺 `pypdfium2_cfg`，修正运行文件清单后通过。小样本选页 `2,1,2`，交错测量单份 PDF 的隔离导出。逐文件暂存标准库两次为 4.17、4.12 秒，改成临时无压缩 ZIP 后为 3.37、3.34 秒。仅供本机比较，不包括额外的提交前预检。
+- 离线 `scripts/build-windows.ps1 -TestOnly` 指定下列筛选，566 通过、17 跳过、0 失败，另有 1719 项未选择。该轮在新增单份 10000 张限制前启动。旧 `.venv` 同时保留多版安装元数据，pip 最后显示 3.1.3，已核对实际导入路径为当前源码、版本 3.1.4。首轮窄筛选退出时另有 pyreadline3 句柄警告。补齐 PATH 后，音视频和英文 OCR 的 14 项跳过用例全部通过。余下 pillow-heif、Windows 不允许的文件名、符号链接权限 3 项未验。
+- 最终 Python 3.13.17 定向回归 **251 通过、0 失败、0 跳过**，含 22 项新测试。覆盖取整后的像素上限、重复页数上限、页序、断批、伪造回复、截断或多余字节、缺组件、取消和模拟空间不足。工具目录校验返回 0，已启动桌面 `--verify-help`，退出 0。
+- Windows 随包 PDF 脚本 6 组通过。中文文件名、损坏、加密、页码越界、超大页面中止、真实启动后的取消与清理均已验证。跨两批 65 张 PNG 按顺序对照原渲染逐像素一致，含彩色、旋转、重复页。Office 脚本 5 组均通过。开发目录的独立测试副本另跑解析器权限探针及强退模拟，确认 AppContainer 身份、私有文件拒读、运行目录只读、回环网络拒绝及启动器与子进程退出。强退时磁盘清理、真实满盘、长文档、多机性能和新版安装态仍待验收。
+
+- 另补 `check_long_path()`。首次 316 字符输入预检和混合导出成功，测试夹具清理时报 WinError 145。核对后清理了本次样本目录。夹具改用 Windows 扩展路径创建和回收，传给工具的仍是普通路径。单独复测 353 字符中文路径通过，首份损坏、第二份成功，核对彩色像素和两份原件，确认临时目录已回收。随包 PDF 脚本现有 7 组。
+- 对开发目录执行 `scripts/runtime_sbom.py` 生成清单，再以 `--check` 重算，均返回 `3.1.4 23340 0c61a536029aa980305e6ecac9af9e54f737da5159b9f246968657d42d185f43`。对照前一份清单，只有 6 个 Python 文件和 1 个帮助文件变化。清单为 `build/Omnora-3.1.4-dev.cdx.json`，只适用于本地开发目录。
+
+在项目根目录使用独立临时目录，命令如下。用例筛选仅用于本轮回归。
+
+```powershell
+$app = (Resolve-Path build/Omnora-3.1.4-dev).Path
+$py = '.dev/direct/venv/Scripts/python.exe'
+$env:PYTHONPATH = (Resolve-Path worker).Path
+$env:FORMABOX_FFMPEG = "$app/engines/ffmpeg/ffmpeg.exe"
+$env:FORMABOX_TESSERACT = "$app/engines/tesseract/tesseract.exe"
+$env:PIP_NO_INDEX = '1'
+$env:PIP_NO_BUILD_ISOLATION = 'false'
+$env:PYTEST_ADDOPTS = '-k "pdf or preflight or office_isolation or workflow_graph or independent_batch" --tb=short'
+./scripts/build-windows.ps1 -TestOnly
+Remove-Item Env:PYTEST_ADDOPTS
+& $py -B -m pytest -q -ra tests/test_pdf_render_isolation.py tests/test_tool_preflight.py tests/test_office_isolation.py tests/test_worker.py::test_pdf tests/test_workflow_graph.py --tb=short -p no:cacheprovider
+$env:PATH = "$app/engines/ffmpeg;$app/engines/tesseract;$env:PATH"
+& $py -B -m pytest -q -ra tests/test_independent_batch_formats.py tests/test_pdf_reader_ocr_copy.py -k 'video or audio or real_scan' --tb=short -p no:cacheprovider
+& $py scripts/build_tool_docs.py --check
+& "$app/python/python.exe" -B -X utf8 tests/check_packaged_pdf_render.py
+& "$app/python/python.exe" -B -X utf8 tests/check_packaged_office.py
+$qa = (Resolve-Path .dev/p314/pdf-dev).Path
+./scripts/test-windows-ocr-sandbox.ps1 -Sandbox "$qa/OmnoraOcrSandbox.exe" -Parser
+& "$qa/python/python.exe" -B -X utf8 tests/check_broker_owner.py "$qa/OmnoraOcrSandbox.exe"
+```
+
 ## 3.1.4 正式安装包
 
 - 发布前补测 Windows 标准账户的短路径。临时根目录和解释器改为核对文件身份，避免同一文件的两种路径写法被误判。

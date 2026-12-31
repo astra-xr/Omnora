@@ -85,15 +85,30 @@ def reader_page_labels(source, count):
     return dict(page_count=count, labels=labels)
 
 
-def render_pages(document, request, output):
+def requested_pages(request, count):
     pages = request.get('pages')
     if not isinstance(pages, list) or not 1 <= len(pages) <= 4:
         raise ValueError('单次渲染 1–4 页')
+    return list(dict.fromkeys(page_index(value, count) for value in pages))
+
+
+def render_pages(document, request, output=None, *, pixels=None):
     rows = []
-    for index in dict.fromkeys(page_index(value, len(document)) for value in pages):
+    for index in requested_pages(request, len(document)):
         with closing(document[index]) as page:
             width, height = page.get_size()
+            if not all(math.isfinite(dim) and 0.1 <= dim <= 100000 for dim in (width, height)):
+                raise ValueError('PDF 页面尺寸无效')
             scale = min(3.0, 1800 / max(width, height))
+            if pixels is not None:
+                with closing(page.render(scale=scale, draw_annots=True, rev_byteorder=True)) as bitmap:
+                    w, h = bitmap.width, bitmap.height
+                    if not (1 <= w <= 1801 and 1 <= h <= 1801 and bitmap.stride == w * 3):
+                        raise ValueError('PDF 页面预览无效')
+                    if pixels.write(bitmap.buffer) != w * h * 3:
+                        raise OSError('PDF 页面预览写入失败')
+                rows.append(dict(page=index, width=w, height=h, annotations=existing_annotations(page)))
+                continue
             name = f'page-{index}.png'
             with closing(page.render(scale=scale, draw_annots=True)) as bitmap, bitmap.to_pil() as image:
                 image.save(output / name)
@@ -114,7 +129,7 @@ def existing_annotations(page):
                 continue
             text = ''
             size = raw.FPDFAnnot_GetStringValue(annotation, b'Contents', None, 0)
-            if 2 < size <= 8192:
+            if 2 < size <= 8192 and size % 2 == 0:
                 value = (c_ushort * (size // 2))()
                 if raw.FPDFAnnot_GetStringValue(annotation, b'Contents', value, size) == size:
                     text = bytes(value)[:-2].decode('utf-16-le', errors='replace')
@@ -175,11 +190,10 @@ def search_snippet(text, total, start, count):
     return ('…' if first else '') + plain[:room] + ('…' if end < total or len(plain) > room else '')
 
 
-def search(document, request):
+def search_options(request, page_count):
     query = request.get('query')
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 120 or '\0' in query:
         raise ValueError('请输入 1–120 个字符搜索')
-    page_count = len(document)
     if 'start_page' in request or 'end_page' in request:
         if 'start_page' not in request or 'end_page' not in request:
             raise ValueError('搜索范围需要同时提供起始页和结束页')
@@ -194,6 +208,11 @@ def search(document, request):
         raise ValueError('全词匹配选项需要为布尔值')
     query = query.strip()
     match_case = request.get('match_case') is True
+    return query, match_case, whole_word, start_page, end_page
+
+
+def search(document, request):
+    query, match_case, whole_word, start_page, end_page = search_options(request, len(document))
     matches = []
     result = dict(matches=matches, limited=False, start_page=start_page, end_page=end_page)
     for index in range(start_page, end_page + 1):
@@ -572,14 +591,85 @@ def export_review_bundle(document, source, signature, request, output):
     return dict(export=target.name, size=size, page_count=len(indexes), pages=indexes)
 
 
+READ_FIELDS = {
+    'open': ('initial_page',), 'page-labels': (), 'pages': ('pages',), 'text': ('page',),
+    'search': ('query', 'match_case', 'whole_word', 'start_page', 'end_page'),
+    'preflight': ('annotations', 'bookmarks', 'existing_edits'),
+    'export-notes': (),  # Only a count is needed. Notes and source name stay outside.
+}
+
+
+def read_view(document, path, request, *, staged=False):
+    action = request['action']
+    if action == 'open':
+        result = metadata(document)
+        if staged and 'initial_page' in request:
+            index = min(request['initial_page'], len(document) - 1)
+            # Keep metadata usable even when the initial page needs a separate retry.
+            try:
+                with Path('out/pages.rgb').open('xb') as pixels:
+                    result.update(render_pages(document, {'pages': [index]}, pixels=pixels))
+            except (pdfium.PdfiumError, ValueError, OverflowError):
+                pass
+        return result
+    if action == 'page-labels':
+        return reader_page_labels(path, len(document))
+    if action == 'pages':
+        if staged:
+            with Path('out/pages.rgb').open('xb') as pixels:
+                return render_pages(document, request, pixels=pixels)
+        return render_pages(document, request, extended_path(checked_path(request.get('output'))))
+    if action == 'search':
+        return search(document, request)
+    if action == 'text':
+        return selection(document, request)
+    if action == 'preflight':
+        return annotated_copy(document, path, request)
+    if action == 'export-notes':
+        return {}
+    raise ValueError('未知的 PDF 阅读操作')
+
+
+def staged_reader(source):
+    """The isolated parser has no access to the caller's paths or cache."""
+    import errno
+    import json
+    request = json.loads(Path('request.json').read_bytes())
+    try:
+        with closing(pdfium.PdfDocument(str(source))) as doc:
+            if not 1 <= len(doc) <= MAX_PAGES:
+                return 'count'
+            return [len(doc), read_view(doc, source, request, staged=True)]
+    except pdfium.PdfiumError as exc:
+        return 'encrypted' if getattr(exc, 'err_code', None) == raw.FPDF_ERR_PASSWORD else 'invalid'
+    except OSError as exc:
+        return 'space' if exc.errno == errno.ENOSPC else 'invalid'
+    except (ValueError, OverflowError, IndexError, KeyError, RecursionError):
+        return 'invalid'
+
+
 def read_pdf(request):
     path = extended_path(checked_path(request.get('path')))
     signature = revision(path)
     if not path.is_file() or path.suffix.lower() != '.pdf' or path.stat().st_size > MAX_BYTES:
         raise ValueError('请选择不超过 256 MiB 的 PDF 文件')
     action = request.get('action')
+    if not isinstance(action, str):
+        raise ValueError('未知的 PDF 阅读操作')
     if action != 'open' and request.get('signature') != signature:
         raise ValueError('源 PDF 已变化，请重新打开')
+    if action in READ_FIELDS:
+        from . import pdf_sandbox
+        if broker := pdf_sandbox.packaged_broker():
+            from .pdf_reader_sandbox import isolated_view
+            count, result = isolated_view(broker, path, signature, request)
+            if action == 'export-notes':
+                output = extended_path(checked_path(request.get('output')))
+                notes = prepare_reading_notes(path, count, request)
+                result = write_reading_notes(path, signature, output, notes)
+            return dict(result, signature=signature)
+    elif action not in ('export-review-bundle', 'export-match-pages', 'export'):
+        raise ValueError('未知的 PDF 阅读操作')
     try:
         pdf = pdfium.PdfDocument(str(path))
     except pdfium.PdfiumError as error:
@@ -589,31 +679,19 @@ def read_pdf(request):
     with closing(pdf) as document:
         if not 1 <= len(document) <= MAX_PAGES:
             raise ValueError('阅读器支持 1–1500 页的 PDF')
-        if action == 'open':
-            result = metadata(document)
-        elif action == 'page-labels':
-            result = reader_page_labels(path, len(document))
-        elif action == 'pages':
-            result = render_pages(document, request, extended_path(checked_path(request.get('output'))))
-        elif action == 'search':
-            result = search(document, request)
-        elif action == 'text':
-            result = selection(document, request)
-        elif action == 'export-review-bundle':
+        if action == 'export-review-bundle':
             result = export_review_bundle(document, path, signature, request,
                                           extended_path(checked_path(request.get('output'))))
         elif action == 'export-match-pages':
             result = export_match_pages(document, path, signature, request,
                                         extended_path(checked_path(request.get('output'))))
-        elif action == 'preflight':
-            result = annotated_copy(document, path, request)
         elif action == 'export-notes':
             output = extended_path(checked_path(request.get('output')))
             result = prepare_reading_notes(path, len(document), request)
         elif action == 'export':
             result = annotated_copy(document, path, request, extended_path(checked_path(request.get('output'))))
         else:
-            raise ValueError('未知的 PDF 阅读操作')
+            result = read_view(document, path, request)
     if revision(path) != signature:
         raise ValueError('源 PDF 已变化，请重新打开')
     if action == 'export-notes':

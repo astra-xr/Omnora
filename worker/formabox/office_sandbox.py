@@ -21,11 +21,11 @@ def broker_for(engine):
 def required_broker():
     broker = Path(__file__).resolve().parents[2] / 'OmnoraOcrSandbox.exe'
     if not broker.is_file():
-        raise MissingDependency('缺少随包 Office 隔离组件，请修复万象安装')
+        raise MissingDependency('缺少随包文档隔离组件，请修复万象安装')
     return checked_path(str(broker))
 
 
-def copy_runtime(ctx, source, destination, include):
+def copy_runtime(ctx, source, destination, include, *, zip_stdlib=False):
     """Never give the isolated token access to the installed runtime itself."""
     source = checked_path(str(source))
     files = []
@@ -49,6 +49,25 @@ def copy_runtime(ctx, source, destination, include):
     collect(source, destination)
     if shutil.disk_usage(destination).free < sum(size for _, _, size in files):
         raise OSError(errno.ENOSPC, '隔离运行副本需要更多临时空间')
+    if zip_stdlib:
+        # A single uncompressed archive avoids hundreds of tiny file copies and
+        # inherited ACL changes. Keep native libraries and PDFium on disk.
+        from zipfile import ZipFile
+        loose = []
+        with ZipFile(destination / 'stdlib.zip', 'x') as archive:
+            for src, dst, size in files:
+                ctx.check()
+                rel = src.relative_to(source)
+                if rel.parts[0] == 'Lib' and rel.parts[1] != 'site-packages' and src.suffix == '.py':
+                    name = rel.relative_to('Lib').as_posix()
+                    archive.write(src, name)
+                    if archive.getinfo(name).file_size != size:
+                        raise EngineFailed('隔离标准库复制不完整')
+                elif rel.suffix == '._pth':
+                    dst.write_text('.\nstdlib.zip\nLib\nDLLs\nLib/site-packages\n../worker\n', encoding='ascii')
+                else:
+                    loose.append((src, dst, size))
+        files = loose
     def copy(entry):
         ctx.check()
         src, dst, size = entry
@@ -60,14 +79,16 @@ def copy_runtime(ctx, source, destination, include):
             ctx.check()
 
 
-def python_files(rel, directory):
+def python_files(rel, directory, packages=('pypdf',)):
     if '__pycache__' in rel.parts:
         return False
     if len(rel.parts) == 1:
         return rel.name in ('Lib', 'DLLs', 'python.exe') or rel.suffix in ('.dll', '._pth')
     if rel.parts[:2] == ('Lib', 'site-packages') and len(rel.parts) > 2:
-        if rel.parts[2] != 'pypdf':
+        if rel.parts[2] not in packages:
             return False
+        if rel.name == 'version.json' and rel.parts[2] in ('pypdfium2', 'pypdfium2_raw'):
+            return True
     return directory or rel.suffix in ('.py', '.pyd', '.dll')
 
 
@@ -111,14 +132,20 @@ def stage_office(ctx, root, package):
             raise EngineFailed('缺少文档隔离运行文件，请修复万象安装')
 
 
+def packaged_broker():
+    package = Path(__file__).resolve().parents[2]
+    if any((package / path).is_file() for path in ('python/python.exe', 'omnora-cli.exe', 'OmnoraOcrSandbox.exe')):
+        return required_broker()
+    return None
+
+
 def extract_body(ctx, source):
     from .office_extract import extract, MAX_FILE
     expected = source.lstat()
     if expected.st_size > MAX_FILE:
         raise ValueError('请选择不超过 32 MiB 的文档')
-    package = Path(__file__).resolve().parents[2]
-    if (package / 'python/python.exe').exists() or (package / 'omnora-cli.exe').is_file():
-        return run_parser(ctx, required_broker(), source, 'extract', expected=expected)
+    if broker := packaged_broker():
+        return run_parser(ctx, broker, source, 'extract', expected=expected)
     return extract(ctx, source)
 
 

@@ -295,7 +295,8 @@ static bool verifyWorkbench(QQmlApplicationEngine &engine, QObject *root, Contro
     const auto awaitPages = [&](const std::function<bool()> &request) {
         QEventLoop wait;
         QObject::connect(&controller, &Controller::pdfPreviewReady, &wait, &QEventLoop::quit);
-        QTimer::singleShot(6000, &wait, &QEventLoop::quit);
+        // Packaged previews stage the selected file and start a new AppContainer.
+        QTimer::singleShot(30000, &wait, &QEventLoop::quit);
         if (!request())
             return false;
         if (controller.inspecting())
@@ -706,8 +707,8 @@ static QByteArray pageLabelFixture(bool malformed)
          + QByteArray::number(pdf.size()) + "\n%%EOF\n";
 }
 
-static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObject *root,
-                                            Controller &controller)
+bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObject *root,
+                                     Controller &controller)
 {
     QTemporaryDir files;
     auto *imageDialog = root->findChild<QObject *>("imageWorkbench");
@@ -746,14 +747,15 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     };
     const auto initialPng = contents(png);
     const auto initialPdf = contents(pdf);
-    const auto waitUntil = [](const std::function<bool()> &ready) {
+    const auto waitUntil = [](const std::function<bool()> &ready, int timeout = 30000) {
         if (ready())
             return true;
         QEventLoop loop;
         QTimer check;
         QObject::connect(&check, &QTimer::timeout, &loop, [&] { if (ready()) loop.quit(); });
         check.start(25);
-        QTimer::singleShot(8000, &loop, &QEventLoop::quit);
+        // A new document needs both an isolated metadata read and a page render.
+        QTimer::singleShot(timeout, &loop, &QEventLoop::quit);
         loop.exec();
         return ready();
     };
@@ -763,11 +765,11 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     root->findChild<QObject *>("outputDirectory")->setProperty("text", files.filePath("exports"));
     window.setProperty("inputs", engine.toScriptValue(QVariantList{png}));
     if (!invokeQml(window, "openImageWorkbench") ||
-        !waitUntil([&] { return editor.property("currentPreview").toBool(); }))
+        !waitUntil([&] { return editor.property("currentPreview").toBool(); }, 8000))
         return false;
     editor.setProperty("rotation", 90);
     if (!invokeQml(editor, "change") || editor.property("currentPreview").toBool() ||
-        !waitUntil([&] { return editor.property("currentPreview").toBool(); }))
+        !waitUntil([&] { return editor.property("currentPreview").toBool(); }, 8000))
         return false;
 
     const auto preview = editor.property("preview");
@@ -783,7 +785,7 @@ static bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObj
     QVariantList firstRendered;
     const auto observeFirstPage = QObject::connect(&controller, &Controller::pdfReaderReady, &controller,
         [&](const QString &action, const QVariantMap &result, const QString &reason) {
-            if (action == "pages" && reason.isEmpty() && firstRendered.isEmpty())
+            if ((action == "pages" || action == "open") && reason.isEmpty() && firstRendered.isEmpty())
                 firstRendered = result.value("pages").toList();
         });
     // Inject a late reply before the real worker's first event. Old
@@ -2948,7 +2950,10 @@ static bool verifyFlowApproval(QQmlApplicationEngine &engine, QObject *root, Con
     if (!runTask(controller, [&] {
         controller.submit("pdf.scan_quality", {scanPdf}, {}, fixture.filePath("scan-out"));
         return true;
-    })) return false;
+    }, 30000)) {
+        qWarning() << "Isolated scan quality job did not complete successfully. Worker busy:" << controller.busy();
+        return false;
+    }
     const auto scanIndex = controller.jobs().size() - 1;
     const auto scanTask = controller.jobs().constLast().toMap();
     const auto scanReport = lastOutput(controller, "scan-quality.json").absoluteFilePath();
@@ -2985,6 +2990,16 @@ static bool verifyFlowApproval(QQmlApplicationEngine &engine, QObject *root, Con
     qInfo("Sample history cleanup passed: snapshots and sample output removed; source and regular output preserved.");
     qInfo("Workflow approval checks passed: pending state, stale credential rejection, and same-task resume.");
     return true;
+}
+
+bool verifyPdfWorkbench(QQmlApplicationEngine &engine, QObject *root, Controller &controller)
+{
+    if (!verifyWorkbench(engine, root, controller)) {
+        qWarning("PDF workbench check failed.");
+        return false;
+    }
+    qInfo("PDF workbench import, rotation, export, compression preview and cancellation passed.");
+    return verifyFlowApproval(engine, root, controller);
 }
 
 #ifdef Q_OS_WIN

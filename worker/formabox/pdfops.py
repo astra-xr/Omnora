@@ -1,4 +1,5 @@
 from .core import *
+from .pdf_raster import page_intervals
 from pypdf import PdfReader,PdfWriter
 
 def reader(f,password=''):
@@ -8,24 +9,6 @@ def reader(f,password=''):
 
 def save(w,ctx,name):
     out=ctx.path(name); w.write(out); return out
-
-def page_intervals(value, count):
-    """Validate and yield [start, stop) pairs; inspection never expands a page range."""
-    if not str(value).strip():
-        yield 0, count
-        return
-    for segment in str(value).split(','):
-        match = re.fullmatch(r'\s*(\d+)\s*(?:-\s*(\d+)\s*)?', segment)
-        if not match:
-            raise ValueError('页码格式应为 1,3-5；请用英文逗号分隔')
-        # Avoid expanding a range or formatting arbitrarily large decimal strings.
-        lo, hi = (piece.lstrip('0') or '0' for piece in (match[1], match[2] or match[1]))
-        label = segment.strip() if len(segment.strip()) <= 24 else '所选页码'
-        if len(lo) > len(str(count)) or len(hi) > len(str(count)) or not 1 <= int(lo) <= int(hi) <= count:
-            valid = '1' if count == 1 else f'1–{count}' if count else '无可用页面'
-            raise ValueError(f'页码超出范围：这份 PDF 共 {count} 页，{label} 不在有效范围或起止倒置。有效页码：{valid}')
-        yield int(lo) - 1, int(hi)
-
 
 def pages(s, n):
     return [page for start, stop in page_intervals(s, n) for page in range(start, stop)]
@@ -105,27 +88,9 @@ def text(ctx,inputs,p):
     return out
 
 @tool('pdf.render','PDF','PDF 转 PNG',[param('dpi','DPI','144','number'),param('pages','页码范围（空=全部）','')],engines=['pypdfium2'])
-def render(ctx,inputs,p):
-    try:
-        import pypdfium2 as pdfium
-    except ImportError:
-        raise RuntimeError('PDF 渲染需要 pypdfium2') from None
-    scale=integer(p,'dpi',36,300)/72; out=[]
-    for i,f in enumerate(inputs):
-        doc=pdfium.PdfDocument(str(f))
-        try:
-            for k,j in enumerate(pages(p['pages'],len(doc))):
-                ctx.check(); page=doc[j]
-                try:
-                    w,h=page.get_size()
-                    if w*h*scale**2>80_000_000: raise ValueError('页面渲染像素过大')
-                    bmp=page.render(scale=scale)
-                    try:
-                        path=ctx.path(f'{i+1:04d}-{f.stem}-{k+1:04d}.png'); bmp.to_pil().save(path); out.append(path)
-                    finally: bmp.close()
-                finally: page.close()
-        finally: doc.close()
-    return out
+def render(ctx, inputs, p):
+    from .pdf_sandbox import render_documents
+    return render_documents(ctx, inputs, integer(p, 'dpi', 36, 300), p['pages'])
 
 @tool('pdf.from_images', 'PDF', '图片转 PDF', [param('page_map', '附带 PDF 页码对照表', 'false', 'bool')],
       engines=['Pillow', 'pypdf'], description='按输入顺序组合图片，多页 TIFF 按原帧顺序展开；可保存逐页对照。')

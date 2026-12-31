@@ -11,6 +11,8 @@ class QString;
 // Installed self-test entry points. Startup owns argument parsing and exit codes.
 namespace SelfTest {
 bool verifyDesktop(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
+bool verifyPdfWorkbench(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
+bool verifyReadingAndImageWorkbenches(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool benchmarkPdfPages(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool verifyVisualUi(QQmlApplicationEngine &engine, QObject *root, Controller &controller);
 bool verifyToolHelp(QQmlApplicationEngine &engine, QObject *root, Controller &controller);

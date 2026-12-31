@@ -2,7 +2,7 @@
 
 A free, open-source, privacy-first file processing and automation workspace for Windows.
 
-**3.1.4 · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download stable 3.1.4](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) | [Documentation (Chinese)](docs/README.md)
+**3.1.5 local development build · Windows x64 · MIT** | [简体中文](README.md) | [Website](https://astra-xr.github.io/Omnora/) | [Download stable 3.1.4](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) | [Documentation (Chinese)](docs/README.md)
 
 [Quick start in English](docs/user/quickstart.en.md) · [185 tools](docs/features/README.md) · [Viewer formats](docs/user/viewer.md)
 

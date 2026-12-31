@@ -1,13 +1,14 @@
 import io
 import json
-import math
-from contextlib import closing
+import os
+from contextlib import closing, ExitStack
 
 from PIL import Image
 from pypdf import PdfWriter
 
 from .core import Context, checked_path, extended_path, integer, invoke
 from .imageops import load
+from .image_thumbnail import white_background
 from .pdfops import reader, save
 
 
@@ -28,15 +29,46 @@ def rgb_image(path, thumbnail_size=None):
     with load(path) as image:
         if thumbnail_size:
             image.thumbnail(thumbnail_size, Image.Resampling.LANCZOS)
-        with image.convert('RGBA') as transparent:
-            result = Image.new('RGB', transparent.size, 'white')
-            result.paste(transparent, mask=transparent.getchannel('A'))
-            return result
+        return white_background(image)
+
+
+def _thumbnails(ctx, path, remaining):
+    from .pdf_sandbox import isolated_pages, packaged_broker
+    from .pdf_raster import thumbnail_scale
+
+    kind = source_type(path)
+    if broker := packaged_broker():
+        mode = 'image' if kind == 'image' else {'thumbnails': remaining}
+        with closing(isolated_pages(ctx, broker, path, mode)) as pages:
+            for index, image, _, _ in pages:
+                yield index, image
+        return
+    if kind == 'image':
+        with rgb_image(path, (160, 210)) as image:
+            yield 0, image
+        return
+
+    import pypdfium2 as pdfium
+    with closing(pdfium.PdfDocument(str(path))) as doc:
+        if not len(doc):
+            raise ValueError(f'{path.name}: PDF 没有页面')
+        if len(doc) > remaining:
+            raise ValueError('工作台最多容纳 300 页')
+        for number in range(len(doc)):
+            with closing(doc[number]) as page:
+                with closing(page.render(scale=thumbnail_scale(page))) as bitmap, bitmap.to_pil() as image:
+                    yield number, image
+
+
+def _discard_thumbnail(path, created):
+    try:
+        if os.path.samestat(created, path.lstat()):
+            path.unlink()
+    except FileNotFoundError:
+        pass
 
 
 def preview_pages(request):
-    import pypdfium2 as pdfium
-
     inputs, limit = request.get('inputs'), request.get('limit')
     if not isinstance(inputs, list) or not 1 <= len(inputs) <= 32:
         raise ValueError('每次请选择 1–32 个文件')
@@ -45,33 +77,23 @@ def preview_pages(request):
     output = extended_path(checked_path(request.get('output')))
     rows = []
 
-    def record(index, page, thumbnail):
-        path = output / f'{len(rows):04d}.png'
-        thumbnail.save(path)
-        rows.append(dict(source=index, page=page, thumbnail=path.name))
+    ctx = Context(output)
+    with ExitStack() as rollback:
+        def record(index, page, thumbnail):
+            path = output / f'{len(rows):04d}.png'
+            with path.open('xb') as stream:
+                rollback.callback(_discard_thumbnail, path, os.fstat(stream.fileno()))
+                thumbnail.save(stream, format='PNG')
+            rows.append(dict(source=index, page=page, thumbnail=path.name))
 
-    for index, value in enumerate(inputs):
-        path = extended_path(checked_path(value))
-        if source_type(path) == 'image':
+        for index, value in enumerate(inputs):
             if len(rows) == limit:
                 raise ValueError('工作台最多容纳 300 页')
-            with rgb_image(path, (160, 210)) as image:
-                record(index, 0, image)
-            continue
-
-        with closing(pdfium.PdfDocument(str(path))) as doc:
-            if not len(doc):
-                raise ValueError(f'{path.name}: PDF 没有页面')
-            if len(rows) + len(doc) > limit:
-                raise ValueError('工作台最多容纳 300 页')
-            for number in range(len(doc)):
-                with closing(doc[number]) as page:
-                    width, height = page.get_size()
-                    if not all(math.isfinite(side) and side > 0 for side in (width, height)):
-                        raise ValueError(f'{path.name}: PDF 页面尺寸无效')
-                    scale = min(160 / width, 210 / height)
-                    with closing(page.render(scale=scale)) as bitmap, bitmap.to_pil() as thumbnail:
-                        record(index, number, thumbnail)
+            path = extended_path(checked_path(value))
+            with closing(_thumbnails(ctx, path, limit - len(rows))) as pages:
+                for number, thumbnail in pages:
+                    record(index, number, thumbnail)
+        rollback.pop_all()
     return rows
 
 

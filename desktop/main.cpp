@@ -66,6 +66,8 @@ int main(int argc, char **argv)
     const bool verifyWindows = options.contains("--verify-workspaces") || verifyShiguang;
     const bool verifyNetworkMode = options.contains("--verify-network-media");
     const bool verifyUiMode = options.contains("--verify-ui");
+    const bool verifyPdfWorkbench = options.contains("--verify-pdf-workbench");
+    const bool verifyPdfReader = options.contains("--verify-pdf-reader");
     const bool verifyHelpMode = options.contains("--verify-help");
     const bool verifyReviewWorkflowMode = options.contains("--verify-review-workflow");
     const bool benchmarkPdf = options.contains("--bench-pdf-pages");
@@ -79,7 +81,7 @@ int main(int argc, char **argv)
     const bool verifyReadingSoak = false;
 #endif
     const bool showPresets = options.contains("--quick-presets");
-    const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime ||
+    const bool verify = verifyQuick || verifyPresets || verifyImport || verifyInstall || verifyRuntime || verifyPdfWorkbench || verifyPdfReader ||
                         verifyWindows || verifyNativeMode || verifyImagePrivacyMode || verifyNetworkMode || verifyUiMode || verifyHelpMode || verifyReviewWorkflowMode || verifyVisualUiMode || verifyLibraryWorkflowMode ||
                         verifyTaskQueue || verifyStudyArchiveMode || verifyFolderIntakeMode || verifyReadingSoak || verifyTray || verifyRecovery || benchmarkPdf;
     const QString quickTool = options.contains("--quick-office") ? "doc.pdf" :
@@ -346,6 +348,17 @@ int main(int argc, char **argv)
                     displayed == app.applicationDisplayName() + " " + app.applicationVersion();
                 qInfo() << "Installed About label:" << displayed << app.applicationFilePath();
                 app.exit(controller.historyWarning().isEmpty() && versionOk ? 0 : 3);
+                return;
+            }
+            if (verifyPdfReader) {
+                const bool passed = SelfTest::verifyReadingAndImageWorkbenches(engine, root, controller);
+                if (!passed)
+                    qWarning("PDF reader and image workbench regression checks failed.");
+                app.exit(passed ? 0 : 3);
+                return;
+            }
+            if (verifyPdfWorkbench) {
+                app.exit(SelfTest::verifyPdfWorkbench(engine, root, controller) ? 0 : 3);
                 return;
             }
             if (verifyStudyArchiveMode) {

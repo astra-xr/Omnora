@@ -123,7 +123,8 @@ sys.exit("Windows junction was accepted")' $junction
     $application = Join-Path $target 'Omnora.exe'
     $runtimeLog = Join-Path $testRoot 'desktop-runtime.txt'
     $runtimeProcess = Start-Process -FilePath $application -ArgumentList '--verify-runtime' -WindowStyle Hidden -PassThru -RedirectStandardError $runtimeLog
-    $runtimeTimeoutSeconds = 420
+    # The installed reader launches a fresh AppContainer for uncached pages.
+    $runtimeTimeoutSeconds = 1200
     if (!$runtimeProcess.WaitForExit($runtimeTimeoutSeconds * 1000)) {
         $runtimeProcess.Kill()
         Get-Content -LiteralPath $runtimeLog -Encoding utf8 -Tail 60

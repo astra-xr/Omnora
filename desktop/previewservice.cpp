@@ -69,7 +69,10 @@ void PreviewService::previewPdf(const QVariantList &inputs, int remaining)
         emit pdfPreviewReady({}, QStringLiteral("无法创建预览目录"));
         return;
     }
-    m_inspection.start("preview-pdf", 60000, QJsonObject::fromVariantMap(
+    // Each PDF or image starts its own isolated renderer. Keep the original
+    // single-file deadline and allow startup time for the remaining inputs.
+    const int timeout = 60000 + 5000 * qBound(0, int(inputs.size()) - 1, 31);
+    m_inspection.start("preview-pdf", timeout, QJsonObject::fromVariantMap(
         {{"inputs", inputs}, {"limit", remaining}, {"output", m_batch->path()}}));
 }
 
@@ -373,10 +376,6 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
     const auto signature = row.value("signature").toString();
     if (error.isEmpty() && signature.isEmpty())
         error = QStringLiteral("PDF 工作进程返回的结果无效");
-    if (error.isEmpty() && action == "open") {
-        m_readerSourcePath = request.value("path").toString();
-        m_readerSourceSignature = signature;
-    }
     if (error.isEmpty() && action == "search") {
         const auto reply = result.toObject();
         const auto start = reply.value("start_page").toInt(-1);
@@ -474,12 +473,20 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
         }
         row.remove("export");
     }
-    if (action == "pages") {
+    const bool firstPage = action == "open" && result.toObject().contains("pages");
+    if (action == "pages" || firstPage) {
         QList<int> requested;
-        for (const auto &value : request.value("pages").toArray()) {
-            const int index = value.toInt(-1);
-            if (index >= 0 && !requested.contains(index))
-                requested.append(index);
+        if (firstPage) {
+            const int count = int(result.toObject().value("sizes").toArray().size());
+            const int hint = request.value("initial_page").toInt(-1);
+            if (count >= 1 && count <= 1500 && hint >= 0 && hint < 1500)
+                requested.append(qMin(count - 1, hint));
+        } else {
+            for (const auto &value : request.value("pages").toArray()) {
+                const int index = value.toInt(-1);
+                if (index >= 0 && !requested.contains(index))
+                    requested.append(index);
+            }
         }
         auto pending = requested;
         QVariantList pages, evicted;
@@ -494,7 +501,7 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
             pages.append(QVariantMap{{"page", index}, {"image", image}, {"annotations", page.value("annotations").toVariant()}});
         }
         if (error.isEmpty() && (requested.isEmpty() || !pending.isEmpty() ||
-                                request.value("signature") != result.toObject().value("signature")))
+                                (!firstPage && request.value("signature") != result.toObject().value("signature"))))
             error = QStringLiteral("PDF 页面预览与请求不符");
         if (!error.isEmpty()) {
             for (int index : requested) {
@@ -515,6 +522,10 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
         }
         row["pages"] = pages;
         row["evicted"] = evicted;
+    }
+    if (error.isEmpty() && action == "open") {
+        m_readerSourcePath = request.value("path").toString();
+        m_readerSourceSignature = signature;
     }
     if (!error.isEmpty())
         row.clear();

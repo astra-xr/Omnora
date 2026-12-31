@@ -364,7 +364,9 @@ SurfaceDialog {
         resetDocument()
         requestedPage = page
         sourcePath = path
-        request("open")
+        const saved = readingPositions.find(entry => entry.path === path)
+        const hint = page >= 0 ? page : (saved ? saved.page : 0)
+        request("open", {initial_page: Math.min(hint, 1499)})
     }
 
     function clearReferenceImages() {
@@ -1295,9 +1297,17 @@ SurfaceDialog {
                 pane.sizes = result.sizes
                 pane.outline = result.outline
                 pane.offerRecovery()
-                pane.goToPage(pane.readingStartPage(pane.requestedPage))
+                const start = pane.readingStartPage(pane.requestedPage)
+                // A remembered position is only a hint until the new revision is known.
+                const first = result.pages && result.pages.length === 1 ? result.pages[0] : null
+                if (first && first.page === start) {
+                    pane.images = ({[start]: first.image})
+                    pane.originalAnnotations = ({[start]: first.annotations})
+                }
+                pane.goToPage(start)
                 pane.requestedPage = -1
-                Qt.callLater(pane.fetchVisible)
+                if (!pane.images[start])
+                    Qt.callLater(pane.fetchVisible)
             } else if (action === "pages") {
                 const next = Object.assign({}, pane.images)
                 const notes = Object.assign({}, pane.originalAnnotations)

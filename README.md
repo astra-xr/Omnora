@@ -2,11 +2,11 @@
 
 免费、开源、隐私优先的 Windows 一站式文件处理与自动化工作台。
 
-[3.1.4 发布验收](docs/maintenance/RELEASE-3.1.4.md) · [开发路线图](ROADMAP.md)
+[3.1.5 本地开发记录](docs/maintenance/LOCAL-3.1.5.md) · [3.1.4 发布验收](docs/maintenance/RELEASE-3.1.4.md) · [开发路线图](ROADMAP.md)
 
 [飞渡 · 局域网互传、掠影 · 截图与录屏、摘星 · 网页采集](docs/WORK-WINDOWS.md) 已加入 3.1.3。
 
-**3.1.4 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载正式版 3.1.4](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) | [文档中心](docs/README.md)
+**3.1.5 本地开发版 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载正式版 3.1.4](https://github.com/astra-xr/Omnora/releases/tag/v3.1.4) | [文档中心](docs/README.md)
 
 [185 项工具](docs/features/README.md) · [查看器支持格式](docs/user/viewer.md) · [用户手册](docs/user/README.md) · [常见问题](docs/user/faq.md)
 

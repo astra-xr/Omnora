@@ -3,11 +3,11 @@ import json
 import re
 from tempfile import TemporaryFile
 from contextlib import closing
-from math import isfinite
 from statistics import median
 
 from .core import choice, extended_path, integer, param, tool, truth
-from .pdfops import pages, reader
+from .pdfops import reader
+from .pdf_raster import print_geometry, print_metadata, selected_pages, selection_count
 from .protocol import EngineFailed, MissingDependency
 
 PAPER = {'A3': (842, 1191), 'A4': (595, 842), 'A5': (420, 595), 'Letter': (612, 792), 'Legal': (612, 1008)}
@@ -20,36 +20,31 @@ def write_report(ctx, name, summary):
 
 
 def render_samples(ctx, path, range_text, osd=False):
-    import pypdfium2 as pdfium
+    from .pdf_sandbox import isolated_pages, packaged_broker
 
+    mode = 'osd' if osd else 'print'
+    if broker := packaged_broker():
+        with closing(isolated_pages(ctx, broker, path, mode, range_text)) as samples:
+            for index, image, info, _ in samples:
+                with image.convert('L') as gray:
+                    yield index + 1, *info, gray
+        return
+
+    import pypdfium2 as pdfium
     source = reader(extended_path(path))
-    selected = pages(range_text, len(source.pages))
-    if not selected or len(selected) > 150 or len(selected) != len(set(selected)):
-        raise ValueError('请选择 1–150 个互不重复的源页')
+    count = len(source.pages)
+    selection_count(mode, range_text, count)
     with closing(pdfium.PdfDocument(str(extended_path(path)))) as document:
-        for position, index in enumerate(selected):
+        if len(document) != count:
+            raise ValueError('PDF 页数不一致，请检查文件是否完整')
+        for position, index in enumerate(selected_pages(range_text, count)):
             ctx.check()
-            source_page = source.pages[index]
             with closing(document[index]) as page:
-                raster_width, raster_height = page.get_size()
-                # PDFium applies crop and rotation but leaves dimensions in PDF user space.
-                unit = source_page['/UserUnit'] if '/UserUnit' in source_page else 1
-                size_error = f'第 {index+1} 页尺寸无效'
-                if not isinstance(unit, (int, float)):
-                    raise ValueError(size_error)
-                try:
-                    width, height = raster_width * unit, raster_height * unit
-                except OverflowError as exc:
-                    raise ValueError(size_error) from exc
-                if not all(isfinite(v) and v > 0 for v in (raster_width, raster_height, width, height)):
-                    raise ValueError(size_error)
-                preview_scale = min(1.2, 1024 / max(raster_width, raster_height))
-                preview_size = (max(1, round(raster_width * preview_scale)),
-                                max(1, round(raster_height * preview_scale)))
-                scale = 2 * preview_scale if osd and position < 20 else preview_scale
+                meta = print_metadata(page, source.pages[index])
+                scale, info = print_geometry(*meta, osd and position < 20)
                 with closing(page.render(scale=scale, fill_color=(255, 255, 255, 255))) as bitmap:
                     with bitmap.to_pil() as image, image.convert('L') as gray:
-                        yield index+1, source_page.rotation, width, height, preview_size, gray
+                        yield index + 1, *info, gray
 
 
 def paper_name(width, height):

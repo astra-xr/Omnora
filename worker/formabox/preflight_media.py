@@ -22,16 +22,26 @@ def inspect_document(tool, path, params, context=None):
     if tool in PDF_INPUTS:
         from pypdf import PdfReader
         from pypdf.errors import PyPdfError
+        from .pdf_sandbox import EncryptedPDF, InvalidPDF, isolated_count
+        count = None
+        if tool == 'pdf.render':
+            try:
+                count = isolated_count(context or Context(path.parent), path)
+            except EncryptedPDF as exc:
+                raise Rejected('inputs', str(exc), '请提供未加密副本。', 'pdf_encrypted') from exc
+            except InvalidPDF as exc:
+                raise Rejected('inputs', str(exc), '请重新导出 PDF。', 'invalid_pdf') from exc
         try:
-            with path.open('rb') as stream:
-                doc = PdfReader(stream)
-                if doc.is_encrypted:
-                    password = str(params['password']) if tool == 'pdf.decrypt' else ''
-                    if not doc.decrypt(password):
-                        raise Rejected('password' if tool == 'pdf.decrypt' else 'inputs',
-                            'PDF 已加密：密码不正确或当前工具不能直接读取。',
-                            '请使用已知的正确密码打开文档，或先提供可正常打开的未加密副本。','pdf_encrypted')
-                count = len(doc.pages)
+            if count is None:
+                with path.open('rb') as stream:
+                    doc = PdfReader(stream)
+                    if doc.is_encrypted:
+                        password = str(params['password']) if tool == 'pdf.decrypt' else ''
+                        if not doc.decrypt(password):
+                            raise Rejected('password' if tool == 'pdf.decrypt' else 'inputs',
+                                'PDF 已加密：密码不正确或当前工具不能直接读取。',
+                                '请使用已知的正确密码打开文档，或先提供可正常打开的未加密副本。','pdf_encrypted')
+                    count = len(doc.pages)
         except Rejected: raise
         except PermissionError: raise
         except (PyPdfError, OSError, ValueError, KeyError, IndexError, RecursionError) as exc:
@@ -52,6 +62,10 @@ def inspect_document(tool, path, params, context=None):
                 raise Rejected(key, '页码组不能为空。','用 | 分组，例如 1-2|3；每组至少指定一页。')
             try:
                 for group in groups:
+                    if tool == 'pdf.render':
+                        from .pdf_raster import export_count
+                        export_count(group, count)
+                        continue
                     # Iterating pairs never allocates every selected page.
                     for _ in page_intervals(group,count): pass
             except ValueError as exc:
