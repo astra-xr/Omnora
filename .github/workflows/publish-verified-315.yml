@@ -47,7 +47,7 @@ jobs:
               throw "Invalid release attachment $name"
             }
           }
-      - name: Verify original run, tag and installer and publish all six assets
+      - name: Verify original run, tag and installer and upload all six assets
         shell: python
         env:
           GH_TOKEN: ${{ github.token }}
@@ -76,4 +76,14 @@ jobs:
           w.lookup=verified_draft
           files=w.assets('3.1.5',expected_sha='2565b85b0f9d139275304a7ab67365c8cde9e2c32dbce8c2f6b4f58a808470e8')
           notes=Path('packaging/windows/release-notes.md').read_text(encoding='utf8')
-          w.publish('3.1.5',sha,files,notes,before_write=check_tag)
+          def pending():
+              draft=verified_draft('v3.1.5')
+              assert draft and draft['id']==505260820
+              expected=dict(tag_name='v3.1.5',target_commitish=sha,prerelease=False,draft=True,
+                            name='万象 Omnora 3.1.5 · Windows 完整版',body=notes.rstrip())
+              return w.missing_assets(draft,expected,files,'astra-xr')
+          todo=pending()
+          if todo:
+              subprocess.run(['gh','release','upload','v3.1.5',*map(str,todo),'--repo',w.REPO],check=True)
+          assert not pending()
+          print('Verified 6 draft attachments')
