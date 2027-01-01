@@ -10,6 +10,8 @@ import re
 import shutil
 import tarfile
 import tempfile
+import unicodedata
+import stat
 import uuid
 import zipfile
 
@@ -21,28 +23,73 @@ from .office_batch import PDF_SUFFIXES, position as office_position
 LIMIT = 5000
 
 
-def safe_members(members):
+def safe_members(members, *, limit=LIMIT, allow_dot_root=True):
+    """Track each spelling relative to its parent without retaining every path prefix."""
     explicit, used = set(), {}
     for count, (name, size, is_dir, item) in enumerate(members, 1):
-        if count > LIMIT:
-            raise ValueError(f'归档最多支持 {LIMIT} 个条目')
-        name = name.replace('\\', '/').removesuffix('/')
-        if name.startswith('./'):
+        if count > limit:
+            raise ValueError(f'归档最多支持 {limit} 个条目')
+        if size < 0 or (is_dir and size):
+            raise ValueError('归档成员大小无效')
+        name = name.replace('\\', '/')
+        if is_dir:
+            name = name.removesuffix('/')
+        if allow_dot_root and name.startswith('./'):
             name = name[2:]
-        if name in ('', '.') and is_dir:
+        if allow_dot_root and name == '.' and is_dir:
             continue
         parts = name.split('/')
+        if len(name) > 16384 or len(parts) > 128:
+            raise ValueError('归档成员路径过长或层级过多')
+        parent = 0
         for depth, part in enumerate(parts, 1):
             safe_name(part)
-            original = tuple(parts[:depth])
-            key = tuple(p.casefold() for p in original)
-            entry = (original, depth < len(parts) or is_dir)
-            if used.setdefault(key, entry) != entry:
+            if (any(unicodedata.category(c) in {'Cc', 'Cs', 'Zl', 'Zp'} or
+                    unicodedata.bidirectional(c) in {'LRE', 'RLE', 'LRO', 'RLO', 'PDF', 'LRI', 'RLI', 'FSI', 'PDI'}
+                    for c in part) or len(part.encode('utf-16-le')) > 510):
+                raise ValueError('归档内包含无效文件名')
+            key = (parent, unicodedata.normalize('NFC', part).casefold())
+            directory = depth < len(parts) or is_dir
+            original, was_dir, parent = used.setdefault(key, (part, directory, len(used) + 1))
+            if original != part or was_dir != directory:
                 raise ValueError('归档内的文件或目录路径冲突')
-        if key in explicit or size < 0:
+            if len(used) > 200_000:
+                raise ValueError('归档目录节点过多')
+        if parent in explicit:
             raise ValueError('归档内有重复或无效条目')
-        explicit.add(key)
+        explicit.add(parent)
         yield name, size, is_dir, item
+
+
+def zip_members(archive, *, limit=LIMIT, allow_dot_root=True):
+    def entries():
+        for item in archive.infolist():
+            mode = stat.S_IFMT(item.external_attr >> 16)
+            if ('\x00' in item.orig_filename or item.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or mode not in (0, stat.S_IFDIR if item.is_dir() else stat.S_IFREG)):
+                raise ValueError('ZIP 含链接、无效路径或特殊文件')
+            yield item.filename, item.file_size, item.is_dir(), item
+    return safe_members(entries(), limit=limit, allow_dot_root=allow_dot_root)
+
+
+def archive_directory(root, parts):
+    folder = root
+    if path_is_link(folder) or not folder.is_dir():
+        raise ValueError('归档目标目录已变化')
+    for part in parts:
+        folder = folder / part
+        folder.mkdir(exist_ok=True)
+        if path_is_link(folder) or not folder.is_dir():
+            raise ValueError('归档目标含链接或重解析点')
+    return folder
+
+
+def verify_member(path, original, stream=None):
+    current = path.lstat()
+    if (not stat.S_ISREG(current.st_mode) or path_is_link(path) or current.st_nlink != 1
+            or not os.path.samestat(current, original)
+            or (stream is not None and not os.path.samestat(os.fstat(stream.fileno()), original))):
+        raise ValueError('解压期间成员文件已被替换或链接')
 
 
 def archive_format(path):
@@ -56,19 +103,18 @@ def archive_format(path):
 def read_archive(path, cap):
     kind = archive_format(path)
     if kind == 'zip':
-        import stat
-        with zipfile.ZipFile(path) as archive:
-            def entries():
-                for item in archive.infolist():
-                    mode = stat.S_IFMT(item.external_attr >> 16)
-                    if item.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT or mode not in (0, stat.S_IFREG, stat.S_IFDIR):
-                        raise ValueError('归档含链接或特殊文件')
-                    yield item.filename, item.file_size, item.is_dir(), item
-            yield kind, archive, list(safe_members(entries()))
+        from .delivery_verify import BoundedZipReader
+        with path.open('rb') as stream, zipfile.ZipFile(BoundedZipReader(stream)) as archive:
+            yield kind, archive, list(zip_members(archive))
     elif kind in ('tar', 'tgz'):
         with tarfile.open(path, 'r:*') as archive:
             def entries():
+                remaining = cap
                 for item in archive:
+                    # Iterating a compressed tar also expands skipped entries.
+                    remaining -= item.size
+                    if remaining < 0:
+                        raise ValueError('TAR 扫描超过解压大小限制')
                     if not (item.isfile() or item.isdir()) or item.issparse():
                         raise ValueError('归档含链接、稀疏文件或特殊条目')
                     yield item.name, item.size, item.isdir(), item
@@ -114,11 +160,11 @@ def extract_archive(ctx, path, destination, selected, cap):
             raise ValueError('没有要提取的文件，或超过解压大小限制')
         total = 0
 
-        def create(name):
-            file = destination.joinpath(*name.split('/'))
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.touch(exist_ok=False)
-            return file
+        identities = {}
+
+        def member_path(name):
+            *parents, filename = name.split('/')
+            return archive_directory(destination, parents) / filename
 
         def account(size):
             nonlocal total
@@ -132,17 +178,21 @@ def extract_archive(ctx, path, destination, selected, cap):
             aliases = {str(Path(name)): name for name in wanted}
             class MemberSink(Py7zIO):
                 def __init__(self, name):
-                    self.file = create(name)
+                    self.file = member_path(name)
+                    with self.file.open('xb') as stream:
+                        self.identity = identities[name] = os.fstat(stream.fileno())
                     self.offset = 0
                 def write(self, data):
                     account(len(data))
                     with self.file.open('r+b') as file:
+                        verify_member(self.file, self.identity, file)
                         file.seek(self.offset)
                         count = file.write(data)
                     self.offset += count
                     return count
                 def read(self, size=-1):
                     with self.file.open('rb') as file:
+                        verify_member(self.file, self.identity, file)
                         file.seek(self.offset)
                         data = file.read(-1 if size is None else size)
                     self.offset += len(data)
@@ -164,12 +214,16 @@ def extract_archive(ctx, path, destination, selected, cap):
         else:
             for name, (_, member) in wanted.items():
                 source = archive if kind == 'gz' else archive.open(member) if kind == 'zip' else archive.extractfile(member)
-                with source, create(name).open('r+b') as target:
+                with source, member_path(name).open('xb') as target:
+                    identities[name] = os.fstat(target.fileno())
                     while data := source.read(1024**2):
                         account(len(data))
                         target.write(data)
         for name, (size, _) in wanted.items():
-            file = destination.joinpath(*name.split('/'))
+            file = member_path(name)
+            if name not in identities:
+                raise ValueError('归档成员未成功提取')
+            verify_member(file, identities[name])
             if not file.is_file() or (kind != 'gz' and file.stat().st_size != size):
                 raise ValueError('归档成员大小校验失败')
 
@@ -187,7 +241,8 @@ def archive_tool(ctx, inputs, params):
     cap = integer(params, 'max_mib', 1, 8192)*1024**2
     operation = str(params['operation'])
     stamp = str(params['fingerprint'])
-    if stamp and archive_revision(source) != stamp:
+    revision = archive_revision(source)
+    if stamp and revision != stamp:
         raise ValueError('归档已变化，请重新预览')
     if operation == '浏览':
         from .core import report
@@ -196,7 +251,7 @@ def archive_tool(ctx, inputs, params):
         dest = ctx.path('归档内容')
         dest.mkdir()
         extract_archive(ctx, source, dest, str(params['selected']), cap)
-        if stamp and archive_revision(source) != stamp:
+        if archive_revision(source) != revision:
             raise ValueError('归档在解压期间发生变化')
         return [dest]
     if operation == '校验':

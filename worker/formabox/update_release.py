@@ -42,7 +42,7 @@ def validate_asset(asset: dict, current: str) -> dict:
             or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)):
         raise ValueError('安装包信息无效或不是较新版本')
     result = asset.copy()
-    if update_signature.PINNED_KEY_HEX is not None or 'proof' in result:
+    if update_signature.required() or 'proof' in result:
         proof = result.pop('proof', None)
         update_signature.verify(result, proof)
         result['proof'] = proof.copy()

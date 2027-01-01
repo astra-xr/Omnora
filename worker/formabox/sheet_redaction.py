@@ -12,7 +12,7 @@ from .advanced_documents import SENSITIVE_NUMBERS
 from .core import truth
 
 
-def _redact_text(value, patterns, literals):
+def _redaction_ends(value, patterns, literals):
     # All matches use the original text. One endpoint per start bounds
     # memory by the cell length even when many short terms overlap.
     ends = [0] * len(value)
@@ -26,6 +26,12 @@ def _redact_text(value, patterns, literals):
         while start != -1:
             ends[start] = max(ends[start], start + len(term))
             start = value.find(term, start + 1)
+    return ends
+
+
+def _redact_text(value, patterns, literals, *, ends=None):
+    if ends is None:
+        ends = _redaction_ends(value, patterns, literals)
     spans = []
     for start, end in enumerate(ends):
         if not end:

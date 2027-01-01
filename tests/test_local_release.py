@@ -20,7 +20,7 @@ def test_local_marker_and_matrix():
     assert "v*" in ci["on"]["push"]["tags-ignore"]
     assert "if" not in ci["jobs"]["worker"]
     assert "3.1.1" in local.cases("99.0.0")
-    assert local.cases("3.1.5")[-2:] == ["3.1.4", "smoke"]
+    assert local.cases("3.1.6")[-2:] == ["3.1.5", "smoke"]
     assert local.cases("99.0.0")[-1] == "smoke"
     with pytest.raises(ValueError, match="older"):
         local.cases("3.1.1")

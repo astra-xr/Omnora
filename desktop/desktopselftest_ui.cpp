@@ -3418,8 +3418,10 @@ static bool verifyPageAndTableOutputs(QQmlApplicationEngine &engine, QObject *ro
     const auto set = [&](const char *key, const QString &value) {
         return invokeQml(window, "setParam", {QJSValue(key), QJSValue(value)});
     };
+    // Admission now starts a separate AppContainer before the task is queued.
+    constexpr int pdfAdmissionAndTaskMs = 45000;
     if (!setUp("pdf.booklet", pdf, "paper") || !set("paper", "a4") || !set("binding", "right") ||
-        !runTask(controller, [&] { return invokeQml(window, "submitSelected"); }))
+        !runTask(controller, [&] { return invokeQml(window, "submitSelected"); }, pdfAdmissionAndTaskMs))
         return false;
     if (!verifyRendered(lastOutput(controller, "booklet.pdf"), 4))
         return false;
@@ -3450,7 +3452,7 @@ static bool verifyPageAndTableOutputs(QQmlApplicationEngine &engine, QObject *ro
     const auto spreadOriginal = read(spread);
     if (spreadOriginal.isEmpty() || !setUp("pdf.split_spread", spread, "cut_percent") ||
         !set("cut_percent", "45") || !set("order", "right_first") ||
-        !runTask(controller, [&] { return invokeQml(window, "submitSelected"); }) ||
+        !runTask(controller, [&] { return invokeQml(window, "submitSelected"); }, pdfAdmissionAndTaskMs) ||
         !verifyRendered(lastOutput(controller, "split-spread.pdf"), 2) || read(spread) != spreadOriginal)
         return false;
     const auto groupSource = samples.filePath(QStringLiteral("考核流水.tsv"));

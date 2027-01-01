@@ -65,7 +65,7 @@ def test_telemetry_opt_out_precedes_model_and_session(tmp_path, monkeypatch, mod
         seen.append('parse')
         raise ValueError('fixture: stop before loading')
 
-    runtime = SimpleNamespace()
+    runtime = SimpleNamespace(get_available_providers=lambda: ['CPUExecutionProvider'])
     if mode != 'missing':
         runtime.disable_telemetry_events = disable
     for module in ('numpy', 'onnx'):

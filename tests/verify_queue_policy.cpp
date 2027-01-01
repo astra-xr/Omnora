@@ -82,6 +82,9 @@ int main()
     QList<Job> office{{false, {{"tool", "doc.pdf"}}}, {false, {{"tool", "file.hash"}}}};
     CHECK(select(office, disk) == office.cend());
     CHECK(temporaryBudget({{"tool", "doc.epub_pdf"}}) == 640);
+    CHECK(temporaryBudget({{"tool", "pdf.render"}}) == 96);
+    CHECK(temporaryBudget({{"tool", "pdf.select"}}) == 192);
+    CHECK(temporaryBudget({{"tool", "pdf.merge"}}) == 192);
     CHECK(temporaryBudget({{"tool", "doc.markdown"}, {"params", QJsonObject{{"format", "pdf"}}}}) == 640);
     CHECK(temporaryBudget({{"tool", "doc.markdown"}, {"params", QJsonObject{{"format", "html"}}}}) == 0);
     CHECK(waitingReason(disk, false, false, true, 640) == WaitReason::LowTempSpace);

@@ -13,6 +13,7 @@ from .independent_batch import AllFilesFailed
 
 def engine_availability():
     from .textops import office_engine
+    from .optional_engines import available
 
     return {
         'Pillow': True,
@@ -28,9 +29,9 @@ def engine_availability():
         'regex': importlib.util.find_spec('regex') is not None,
         'charset-normalizer': importlib.util.find_spec('charset_normalizer') is not None,
         'OpenCV': importlib.util.find_spec('cv2') is not None,
-        'pillow-heif': importlib.util.find_spec('pillow_heif') is not None,
-        'onnx': importlib.util.find_spec('onnx') is not None,
-        'onnxruntime': importlib.util.find_spec('onnxruntime') is not None,
+        'pillow-heif': available('pillow_heif'),
+        'onnx': available('onnx'),
+        'onnxruntime': available('onnxruntime'),
         'numpy': importlib.util.find_spec('numpy') is not None,
     }
 

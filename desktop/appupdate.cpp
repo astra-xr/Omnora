@@ -25,21 +25,46 @@ constexpr qsizetype maxReplies = 2 * 1024 * 1024;
 const auto lastCheckKey = QStringLiteral("updates/lastSuccessfulCheckUtc");
 const auto cacheKey = QStringLiteral("updates/lastVerifiedFolder");
 const auto verifiedVersionKey = QStringLiteral("updates/highestVerifiedVersion");
+const auto signedReceiptKey = QStringLiteral("updates/verifiedSignatureV1");
 const QRegularExpression cachePattern(QStringLiteral(R"(^update-[a-zA-Z0-9]{6}\z)"));
 
 // A rollback guard for this Windows user, independent of the cache hint.
 // Never promote an advertised release until the complete package was checked.
-bool meetsVerifiedVersion(const QString &version)
+bool meetsVerifiedVersion(const QString &version, const QJsonObject &asset)
 {
     QSettings settings;
     settings.sync();
     const auto previous = settings.value(verifiedVersionKey, QStringLiteral("0.0.0")).toString();
-    return settings.status() == QSettings::NoError && versionPattern.match(previous).hasMatch() &&
-           versionPattern.match(version).hasMatch() &&
-           QVersionNumber::compare(QVersionNumber::fromString(version), QVersionNumber::fromString(previous)) >= 0;
+    const auto candidate = QVersionNumber::fromString(version);
+    if (settings.status() != QSettings::NoError || !versionPattern.match(previous).hasMatch()
+        || !versionPattern.match(version).hasMatch()
+        || QVersionNumber::compare(candidate, QVersionNumber::fromString(previous)) < 0) return false;
+    // Only the packaged worker verifies Ed25519. This receipt enforces continuity
+    // across checks, downloads, cache reuse and builds for this Windows profile.
+    const bool required = settings.contains(signedReceiptKey);
+    if (!asset.contains("proof")) return !required;
+    const auto proof = asset.value("proof").toObject();
+    const auto issued = proof.value("issued").toInteger(-1);
+    const auto expires = proof.value("expires").toInteger(-1);
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    static const QRegularExpression signaturePattern(QStringLiteral(R"(^[0-9a-f]{128}\z)"));
+    if (issued < 0 || issued > now || expires <= now || expires - issued > 90 * 86400
+        || proof.size() != 3 || !signaturePattern.match(proof.value("signature").toString()).hasMatch())
+        return false;
+    if (!required) return true;
+    const auto receipt = QJsonDocument::fromJson(settings.value(signedReceiptKey).toByteArray()).object();
+    const auto oldVersion = receipt.value("version").toString();
+    const auto oldDigest = receipt.value("sha256").toString();
+    const auto oldIssued = receipt.value("issued").toInteger(-1);
+    const auto verified = receipt.value("verified").toInteger(-1);
+    if (settings.status() != QSettings::NoError || !versionPattern.match(oldVersion).hasMatch()
+        || !shaPattern.match(oldDigest).hasMatch() || oldIssued < 0 || oldIssued > verified
+        || verified > now || issued < oldIssued) return false;
+    const int order = QVersionNumber::compare(candidate, QVersionNumber::fromString(oldVersion));
+    return order > 0 || (order == 0 && oldDigest == asset.value("sha256").toString());
 }
 
-const auto rollbackWarning = QStringLiteral("候选版本低于本机已核验的安装包版本，或版本记录无效。已停止内置下载，请核对官方发布。");
+const auto rollbackWarning = QStringLiteral("版本、签名、系统时间或本机核验记录不符合更新要求。已停止内置下载，请核对官方发布。");
 
 bool plainDirectory(const QString &path)
 {
@@ -192,7 +217,7 @@ void AppUpdate::check()
 void AppUpdate::download()
 {
     if (!canDownload()) return;
-    if (!meetsVerifiedVersion(m_version)) {
+    if (!meetsVerifiedVersion(m_version, m_asset)) {
         m_asset = {};
         setState("manual", rollbackWarning);
         return;
@@ -331,7 +356,7 @@ bool AppUpdate::acceptCheck()
             || size <= 0 || size > 2LL * 1024 * 1024 * 1024) {
             return false;
         }
-        if (!meetsVerifiedVersion(version)) {
+        if (!meetsVerifiedVersion(version, asset)) {
             m_version = version;
             m_page = releaseRoot + "/tag/v" + version;
             m_asset = {};
@@ -375,12 +400,18 @@ bool AppUpdate::acceptDownload()
     if (comparableTaskPath(m_reply.value("path").toString()) != file.absoluteFilePath()
         || !validPackage(file, packageBytes())) return false;
     QLockFile lock(QFileInfo(directory).dir().filePath("verified-version.lock"));
-    if (!lock.tryLock(0) || !meetsVerifiedVersion(m_version)) {
+    if (!lock.tryLock(0) || !meetsVerifiedVersion(m_version, m_asset)) {
         m_asset = {};
         setState("manual", QStringLiteral("无法确认本机已核验的最高版本，请稍后重新检查更新。"));
         return true;
     }
     QSettings settings;
+    if (m_asset.contains("proof")) {
+        const QJsonObject receipt{{"version", m_version}, {"sha256", packageDigest()},
+                                  {"issued", m_asset.value("proof").toObject().value("issued")},
+                                  {"verified", QDateTime::currentSecsSinceEpoch()}};
+        settings.setValue(signedReceiptKey, QJsonDocument(receipt).toJson(QJsonDocument::Compact));
+    }
     settings.setValue(verifiedVersionKey, m_version);
     settings.sync();
     if (settings.status() != QSettings::NoError) return false;
@@ -392,9 +423,12 @@ bool AppUpdate::acceptDownload()
         QSettings().setValue(cacheKey, QFileInfo(directory).fileName());
     }
     m_progress = 1;
-    setState("downloaded", reused
+    const auto identity = m_asset.contains("proof")
+        ? QStringLiteral("更新清单 Ed25519 签名已验证。")
+        : QStringLiteral("仅核验摘要，未验证发布者身份。");
+    setState("downloaded", identity + (reused
         ? QStringLiteral("本地安装包大小和 SHA-256 复核通过，已复用原包，无需重复下载。")
-        : QStringLiteral("安装包大小和 SHA-256 已核对。请先等任务结束并退出万象，再手动运行安装包原位升级。"));
+        : QStringLiteral("安装包大小和 SHA-256 已核对。请先等任务结束并退出万象，再手动运行安装包原位升级。")));
     return true;
 }
 
@@ -430,7 +464,7 @@ void AppUpdate::openRelease()
 void AppUpdate::openDownloadFolder()
 {
     if (m_savedDir.isEmpty() || busy()) return;
-    if (!meetsVerifiedVersion(m_version)) {
+    if (!meetsVerifiedVersion(m_version, m_asset)) {
         m_savedDir.clear();
         m_asset = {};
         setState("manual", rollbackWarning);

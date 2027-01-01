@@ -10,6 +10,11 @@ import re
 import stat
 import tempfile
 
+if __package__:
+    from . import runtime_graph
+else:
+    import runtime_graph
+
 
 def files(root):
     def visit(folder):
@@ -41,23 +46,29 @@ def python_packages(root, names):
             raise ValueError('依赖清单包含未固定或重复的版本')
         pinned[key(match[1])] = match[2]
     actual = {}
+    dist = {}
     for path in names:
         if not re.fullmatch(r'python/Lib/site-packages/[^/]+\.dist-info/METADATA', path):
             continue
         with (root / path).open('rb') as stream:
-            headers = BytesHeaderParser().parsebytes(stream.read(1024**2))
+            raw = stream.read(1024**2 + 1)
+        if len(raw) > 1024**2 and not re.search(rb'\r?\n\r?\n', raw[:1024**2]):
+            raise ValueError('Python 包元数据头超过限制')
+        headers = BytesHeaderParser().parsebytes(raw)
+        if headers.defects or len(headers.get_all('Name', [])) != 1 or len(headers.get_all('Version', [])) != 1:
+            raise ValueError('Python 包元数据头无效')
         name = key(headers.get('Name', ''))
         version = headers.get('Version', '')
         if not name or not version or name in actual:
             raise ValueError('Python 包元数据缺失或重复')
         actual[name] = version
+        dist[name] = (path, headers)
     if not pinned or pinned != actual:
         raise ValueError('Python 运行包与固定版本清单不一致')
-    return [dict(type='library', name=name, version=version, purl=f'pkg:pypi/{name}@{version}')
-            for name, version in sorted(actual.items())]
+    return runtime_graph.wheels(actual, dist, names, key)
 
 
-def inventory(root):
+def inventory(root, *, go=None, source_root=None):
     if root.is_symlink() or getattr(root.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise ValueError('请选择实际安装目录')
     before = files(root)
@@ -68,7 +79,15 @@ def inventory(root):
     version = re.search(r"""(?m)^__version__\s*=\s*['"](\d+\.\d+\.\d+)['"]""", source)
     if not version:
         raise ValueError('无法识别 worker 版本')
-    components = python_packages(root, before)
+    components, edges = python_packages(root, before)
+    imports = {}
+    if go is not None:
+        runtime_graph.add_go(root, before, components, edges, go)
+        imports = runtime_graph.linked_files(root, before, edges)
+    if source_root is not None:
+        if go is None:
+            raise ValueError('核对源码需要提供 --go')
+        runtime_graph.verify_sources(root, source_root, version[1], components, edges, key)
 
     def component(path):
         with (root / path).open('rb') as stream:
@@ -76,14 +95,17 @@ def inventory(root):
             if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != before[path]:
                 raise ValueError('扫描期间文件已变化')
             sha = hashlib.file_digest(stream, 'sha256').hexdigest()
-        return dict(type='file', name=path, hashes=[dict(alg='SHA-256', content=sha)])
+            if runtime_graph.stamp(os.fstat(stream.fileno())) != before[path]:
+                raise ValueError('读取文件期间身份或内容发生变化')
+        record = dict(type='file', name=path, hashes=[dict(alg='SHA-256', content=sha)])
+        if path in imports:
+            record['properties'] = imports[path]
+        return record
     with ThreadPoolExecutor(max_workers=4) as pool:
         components.extend(pool.map(component, sorted(before)))
     if files(root) != before:
         raise ValueError('扫描期间安装目录已变化，请在静止的暂存目录重试')
-    return dict(bomFormat='CycloneDX', specVersion='1.6', version=1,
-                metadata=dict(component=dict(type='application', name='Omnora', version=version[1])),
-                components=components)
+    return runtime_graph.document(version[1], components, edges)
 
 
 def main():
@@ -91,10 +113,12 @@ def main():
     parser.add_argument('root', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--go', type=Path, help='Trusted local Go binary. Include Go build and PE import graphs.')
+    parser.add_argument('--source', type=Path, help='Also check this matching Python, Go and embedded JS source tree.')
     args = parser.parse_args()
     if args.output.resolve().is_relative_to(args.root.resolve()):
         parser.error('清单必须位于待检查目录以外')
-    doc = inventory(args.root)
+    doc = inventory(args.root, go=args.go, source_root=args.source)
     encoded = (json.dumps(doc, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
     if args.check:
         if args.output.read_bytes() != encoded:

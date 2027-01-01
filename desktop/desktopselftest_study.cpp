@@ -439,6 +439,8 @@ bool verifyStudyArchive(QQmlApplicationEngine &engine, QObject *root, Controller
     QQmlComponent component(&engine);
     component.loadFromModule("Omnora", "LibraryWorkbench");
     std::unique_ptr<QObject> fresh(component.createWithInitialProperties({
+        {"workspaceInputs", QVariantList{}}, {"workspaceRevision", QStringLiteral("[\"\",0]")},
+        {"temporaryBatch", false},
         {"parent", QVariant::fromValue(window->contentItem())}, {"controller", QVariant::fromValue(&restored)}}));
     if (!fresh) { qWarning() << component.errors(); return fail("recreate library UI"); }
     auto freshLibrary = engine.newQObject(fresh.get());

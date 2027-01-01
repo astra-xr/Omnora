@@ -24,7 +24,7 @@ func send(w http.ResponseWriter, data any) {
 }
 func fail(w http.ResponseWriter, s string) { http.Error(w, s, 400) }
 func decode(w http.ResponseWriter, r *http.Request, d any) bool {
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(d) != nil {
+	if !host.DecodeJSON(w, r, d, 1<<20) {
 		fail(w, "请求内容无效或超过 1 MB")
 		return false
 	}
@@ -49,12 +49,17 @@ func site(addr string, api http.Handler, check func(*http.Request) bool, https b
 			if https {
 				scheme = "https://"
 			}
-			if origin := r.Header.Get("Origin"); origin != "" && origin != scheme+addr {
+			if !host.ValidAPIHeaders(r, scheme+addr) {
 				http.Error(w, "仅允许当前窗口操作", 403)
 				return
 			}
 			if r.URL.Path == "/api/get" && r.Method == "POST" && r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" {
 				r.Body = http.MaxBytesReader(w, r.Body, 65536)
+				if r.ParseForm() != nil || len(r.PostForm["session"]) != 1 || len(r.PostForm["device"]) != 1 ||
+					len(r.Header.Values("X-Session")) != 0 || len(r.Header.Values("X-Device")) != 0 {
+					http.Error(w, "下载凭据格式无效", 400)
+					return
+				}
 				r.Header.Set("X-Session", r.PostFormValue("session"))
 				r.Header.Set("X-Device", r.PostFormValue("device"))
 			}
@@ -81,6 +86,6 @@ func site(addr string, api http.Handler, check func(*http.Request) bool, https b
 	})
 }
 func server(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 50 * time.Second, MaxHeaderBytes: 32768}
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 3 * time.Minute, IdleTimeout: 50 * time.Second, MaxHeaderBytes: 32768}
 }
 func main() { os.Exit(host.Run("Feidu", secret(), site, initApp, shutdownApp, server)) }

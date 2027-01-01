@@ -4,18 +4,33 @@ from PIL import Image, ImageOps, ImageDraw, ImageFont
 from .core import *
 FORMATS={'jpg':'JPEG','jpeg':'JPEG','png':'PNG','webp':'WEBP','avif':'AVIF','bmp':'BMP','tiff':'TIFF','ico':'ICO'}
 
+def check_image_frame(image):
+    if min(image.size) <= 0 or max(image.size) > 131072 or image.width * image.height > 80_000_000:
+        raise ValueError('图片像素数过大或尺寸无效')
+    for key in ('icc_profile', 'exif', 'xmp', 'XML:com.adobe.xmp'):
+        value = image.info.get(key)
+        if isinstance(value, (str, bytes, bytearray)) and len(value) > 16 * 1024**2:
+            raise ValueError('图片元数据过大')
+
+
 def open_image(path):
     if path.suffix.lower() in ('.heic','.heif'):
         try:
             from pillow_heif import register_heif_opener
             register_heif_opener()
         except ImportError: raise RuntimeError('HEIC 输入需要 pillow-heif') from None
-    return Image.open(path)
+    image = Image.open(path)
+    try:
+        check_image_frame(image)
+        return image
+    except Exception:
+        image.close()
+        raise
 
 def load(path):
     with open_image(path) as im:
-        if getattr(im,'n_frames',1)>1: raise ValueError('此图片含多帧，请先拆分；不静默丢弃帧')
-        if im.width*im.height>80_000_000: raise ValueError('图片像素数过大')
+        if getattr(im, 'is_animated', False) or getattr(im, 'n_frames', 1) > 1:
+            raise ValueError('此图片含多帧，请先拆分；不静默丢弃帧')
         return ImageOps.exif_transpose(im)
 
 def encode(im,fmt,q,*,icc_profile=None):

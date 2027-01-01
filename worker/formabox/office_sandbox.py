@@ -28,12 +28,25 @@ def required_broker():
 def copy_runtime(ctx, source, destination, include, *, zip_stdlib=False):
     """Never give the isolated token access to the installed runtime itself."""
     source = checked_path(str(source))
+    # Only packaged Python code is shared at build time. Each AppContainer still
+    # receives independent copies with its own read-only ACL. Older development
+    # layouts use the original per-request archive builder.
+    archives = {}
+    if zip_stdlib and (source / 'parser-stdlib.zip').exists():
+        archives['stdlib.zip'] = source / 'parser-stdlib.zip'
+        if include(Path('Lib/site-packages/pypdf'), True):
+            archives['pypdf.zip'] = source / 'parser-pypdf.zip'
     files = []
     def collect(folder, target):
         target.mkdir()
         for item in folder.iterdir():
             ctx.check()
             rel = item.relative_to(source)
+            if archives and len(rel.parts) > 1 and rel.parts[0] == 'Lib':
+                if rel.parts[1] != 'site-packages':
+                    continue
+                if len(rel.parts) > 2 and rel.parts[2] == 'pypdf':
+                    continue
             info = item.lstat()
             directory = stat.S_ISDIR(info.st_mode)
             if not include(rel, directory):
@@ -47,9 +60,23 @@ def copy_runtime(ctx, source, destination, include, *, zip_stdlib=False):
             else:
                 raise EngineFailed('隔离运行文件类型无效')
     collect(source, destination)
-    if shutil.disk_usage(destination).free < sum(size for _, _, size in files):
+    stamps = {name: path.lstat() for name, path in archives.items()}
+    if any(not stat.S_ISREG(s.st_mode) or stat_is_link(s) or s.st_nlink != 1 or s.st_size == 0
+           for s in stamps.values()):
+        raise EngineFailed('隔离运行库不是独立的普通文件')
+    if shutil.disk_usage(destination).free < sum(size for _, _, size in files) + sum(s.st_size for s in stamps.values()):
         raise OSError(errno.ENOSPC, '隔离运行副本需要更多临时空间')
-    if zip_stdlib:
+    if archives:
+        for name, path in archives.items():
+            with (destination / name).open('xb') as sink:
+                transfer_stable_file(ctx, path, '隔离运行库已变化', expected=stamps[name], sink=sink)
+        for _, dst, _ in files:
+            if dst.suffix == '._pth':
+                paths = ['.', *archives, 'DLLs', 'Lib/site-packages', '../worker']
+                with dst.open('x', encoding='ascii') as f:
+                    f.write('\n'.join(paths) + '\n')
+        files = [entry for entry in files if entry[1].suffix != '._pth']
+    elif zip_stdlib:
         # A single uncompressed archive avoids hundreds of tiny file copies and
         # inherited ACL changes. Keep native libraries and PDFium on disk.
         from zipfile import ZipFile
@@ -139,35 +166,43 @@ def packaged_broker():
     return None
 
 
-def extract_body(ctx, source):
+def extract_body(ctx, source, *, include_layout=False):
     from .office_extract import extract, MAX_FILE
     expected = source.lstat()
     if expected.st_size > MAX_FILE:
         raise ValueError('请选择不超过 32 MiB 的文档')
     if broker := packaged_broker():
-        return run_parser(ctx, broker, source, 'extract', expected=expected)
-    return extract(ctx, source)
+        return run_parser(ctx, broker, source, 'extract', expected=expected, include_layout=include_layout)
+    return extract(ctx, source, include_layout=include_layout)
 
 
-def _body_reply(stream):
-    from .office_extract import COUNTERS, REJECT
+def _body_reply(stream, *, include_layout=False):
+    from .office_extract import COUNTERS, REJECT, valid_layout
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError
+        return result
     stream.seek(0)
     data = stream.read(8 * 1024**2 + 1)
     try:
         if len(data) <= 8 * 1024**2:
-            stats, blocks = json.loads(data.decode('utf-8'))
+            stats, blocks, layout = json.loads(data.decode('utf-8'), object_pairs_hook=unique)
             if (type(stats) is dict and set(stats) == set(COUNTERS)
                     and all(type(n) is int and 0 <= n <= 400000 for n in stats.values())
                     and type(blocks) is list and len(blocks) <= 100000
                     and all(type(x) is str and x and x.isprintable() for x in blocks)
-                    and sum(map(len, blocks)) <= 1000000):
+                    and sum(map(len, blocks)) <= 1000000
+                    and (layout is None or valid_layout(layout, len(blocks)))):
+                if include_layout:
+                    return stats, blocks, layout
                 return stats, blocks
     except (ValueError, TypeError, RecursionError):
         pass
     raise EngineFailed(REJECT)
 
 
-def run_parser(ctx, broker, source, operation, *, expected=None):
+def run_parser(ctx, broker, source, operation, *, expected=None, include_layout=False):
     suffix = source.suffix.lower()
     if operation not in ('inspect', 'verify', 'extract') or suffix not in (
             '.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.pdf'):
@@ -193,7 +228,7 @@ def run_parser(ctx, broker, source, operation, *, expected=None):
             with tempfile.TemporaryFile() as stream:
                 ctx.run(args, cwd=root, timeout=90, stdout_file=stream)
                 if operation == 'extract':
-                    return _body_reply(stream)
+                    return _body_reply(stream, include_layout=include_layout)
                 stream.seek(0)
                 reply = stream.read(256)
         except EngineFailed:

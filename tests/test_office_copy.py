@@ -105,3 +105,107 @@ def test_bad_xml(tmp_path, data):
 def test_parser_output_validation(data):
     with pytest.raises(EngineFailed):
         _body_reply(io.BytesIO(data))
+
+
+def word_sample(path, paragraphs, styles=''):
+    with ZipFile(path, 'w') as z:
+        z.writestr('word/document.xml', f'<document xmlns="{W[1:-1]}"><body>{paragraphs}</body></document>')
+        if styles:
+            z.writestr('word/styles.xml', f'<styles xmlns="{W[1:-1]}" xmlns:w="{W[1:-1]}">{styles}</styles>')
+        z.writestr('docProps/core.xml', '秘密属性')
+        z.writestr('word/comments.xml', '秘密批注')
+        z.writestr('word/embeddings/object.bin', '秘密附件')
+
+
+def test_across_paragraphs_and_full_width_text(tmp_path):
+    path = tmp_path / '段落.docx'
+    word_sample(path, ''.join(f'<p><r><t>{s}</t></r></p>' for s in
+                              ['保留机', '密', '文', '号码１３８', '00 13', '8000结束']))
+    text, stats = go(path)
+    assert text.splitlines() == ['保留████', '████', '████', '号码████', '████', '████结束']
+    assert stats['changed_blocks'] == 6
+    assert go(path, True)[1]['changed_blocks'] == 6
+
+
+def test_hidden_style_chains_and_nested_revisions(tmp_path):
+    path = tmp_path / '继承.docx'
+    word_sample(path, f'''<p xmlns:w="{W[1:-1]}"><pPr><pStyle w:val="derived"/></pPr>
+        <r><t>秘密段落</t></r></p>
+        <p xmlns:w="{W[1:-1]}"><r><rPr><rStyle w:val="derived"/><vanish w:val="0"/></rPr>
+        <t>秘密字符</t></r><ins><del><ins><r><t>秘密修订</t></r></ins></del></ins>
+        <moveFromRangeStart w:id="1"/><r><t>秘密移动</t></r></p>
+        <p xmlns:w="{W[1:-1]}"><customXmlDelRangeStart w:id="2"/><moveFromRangeEnd w:id="1"/>
+        <r><t>秘密嵌套</t></r><customXmlDelRangeEnd w:id="2"/><r><t>保留</t></r></p>''',
+        '''<style w:styleId="base"><rPr><vanish/></rPr></style>
+           <style w:styleId="nested"><basedOn w:val="base"/></style>
+           <style w:styleId="derived"><basedOn w:val="nested"/></style>''')
+    text, stats = go(path)
+    assert text.strip() == '保留'
+    assert stats['skipped']['hidden'] == 2 and stats['skipped']['revisions'] == 3
+
+
+@pytest.mark.parametrize('cycle', [True, False])
+def test_invalid_style_or_revision_range_fails_closed(tmp_path, cycle):
+    path = tmp_path / '无效.docx'
+    node = '<pPr><pStyle w:val="loop"/></pPr>' if cycle else '<moveFromRangeStart w:id="2"/>'
+    word_sample(path, f'<p xmlns:w="{W[1:-1]}">{node}<r><t>秘密</t></r></p>',
+                '<style w:styleId="loop"><basedOn w:val="loop"/></style>')
+    with pytest.raises((ValueError, EngineFailed)):
+        go(path)
+
+
+def test_hidden_custom_format_and_split_number(tmp_path):
+    path = tmp_path / '样例.xlsx'
+    book = Workbook()
+    page = book.active
+    page.append(['秘密', '号码1380', '0138000', '保留'])
+    page['A1'].number_format = ';;;'
+    book.save(path)
+    text, stats = go(path)
+    assert text.splitlines() == ['号码████', '████', '保留']
+    assert stats['skipped']['hidden'] == 1
+
+
+def test_layout_rebuild_drops_source_parts_and_keeps_geometry(tmp_path):
+    path = tmp_path / '布局.docx'
+    word_sample(path, f'''<p xmlns:w="{W[1:-1]}"><pPr><jc w:val="center"/>
+        <spacing w:before="120" w:after="240"/><pageBreakBefore/></pPr>
+        <r><t>保留 &amp; 机</t></r></p><p><r><t>密文</t></r></p>
+        <sectPr xmlns:w="{W[1:-1]}"><pgSz w:w="12000" w:h="16000"/>
+        <pgMar w:top="1000" w:left="1100"/></sectPr>''')
+    original = path.read_bytes()
+    job = dict(tool='privacy.office_copy', inputs=[str(path)], output=str(tmp_path / 'out'),
+               params=dict(preview=False, terms='机密文', layout=True))
+    files = execute(job, lambda *_a, **_kw: None)['files']
+    assert path.read_bytes() == original and Path(files[0]).suffix == '.docx'
+    with ZipFile(files[0]) as z:
+        assert set(z.namelist()) == {'[Content_Types].xml', '_rels/.rels', 'word/document.xml'}
+        for name in z.namelist():
+            data = z.read(name).decode()
+            assert all(s not in data for s in ('秘密', '机密', '密文', '附件', '批注', '属性'))
+        from xml.etree import ElementTree as ET
+        root = ET.fromstring(z.read('word/document.xml'))
+        assert [t.text for t in root.iter(W+'t')] == ['保留 & ████', '████']
+        assert next(root.iter(W+'jc')).get(W+'val') == 'center'
+        assert next(root.iter(W+'spacing')).get(W+'before') == '120'
+        assert len(list(root.iter(W+'pageBreakBefore'))) == 1
+        assert next(root.iter(W+'pgSz')).get(W+'w') == '12000'
+        assert next(root.iter(W+'pgMar')).get(W+'left') == '1100'
+    assert go(Path(files[0]))[0].splitlines() == ['保留 & ████', '████']
+
+
+def test_layout_rejects_unsupported_tables(tmp_path):
+    path = tmp_path / '表格.docx'
+    word_sample(path, '<tbl><tr><tc><p><r><t>内容</t></r></p></tc></tr></tbl>')
+    with pytest.raises(ValueError, match='版式重建'):
+        execute(dict(tool='privacy.office_copy', inputs=[str(path)], output=str(tmp_path / 'out'),
+                     params=dict(preview=False, layout=True)), lambda *_a, **_kw: None)
+    assert go(path)[0].strip() == '内容'
+
+
+@pytest.mark.parametrize('value', ['center" onclick="bad', 17, True])
+def test_reject_untrusted_layout_scalar(value):
+    from formabox.office_extract import COUNTERS
+    reply = [dict.fromkeys(COUNTERS, 0), ['保留'], [[1000, 1200, 1, 1, 1, 1], [[value, False, 0, 0]]]]
+    with pytest.raises(EngineFailed):
+        _body_reply(io.BytesIO(json.dumps(reply).encode()), include_layout=True)

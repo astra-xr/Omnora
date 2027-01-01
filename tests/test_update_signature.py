@@ -3,6 +3,7 @@ import hashlib
 from email.message import Message
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import secrets
@@ -12,6 +13,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from formabox import __version__, update_check, update_download, update_release, update_signature
+from formabox import update_authenticode
 
 
 @pytest.fixture
@@ -135,3 +137,101 @@ def test_unverifiable_release_has_no_download_button(signed, monkeypatch, case):
                         Reply(json.dumps(release).encode() if url == update_release.LATEST_URL else raw))
     result = update_check.check_for_updates(__version__)
     assert result['status'] == 'manual' and 'asset' not in result
+
+
+def test_key_migration_retirement_and_revocation(signed, monkeypatch):
+    request, _, _, _ = signed
+    asset = request['asset']
+    old = update_signature.PINNED_KEY_HEX
+    new = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    issued = asset['proof']['issued']
+    monkeypatch.setattr(update_signature, 'PINNED_KEY_HEX', new)
+    monkeypatch.setattr(update_signature, 'PREVIOUS_KEYS', ((old, issued, issued + 3600),))
+    monkeypatch.setattr(update_signature, 'time', lambda: issued + 3599)
+    assert update_release.validate_asset(asset, __version__) == asset
+    monkeypatch.setattr(update_signature, 'time', lambda: issued + 3600)
+    with pytest.raises(ValueError):
+        update_release.validate_asset(asset, __version__)
+    monkeypatch.setattr(update_signature, 'time', lambda: issued)
+    for revoked in (old, new):
+        monkeypatch.setattr(update_signature, 'REVOKED_KEYS', (revoked,))
+        with pytest.raises(ValueError):
+            update_release.validate_asset(asset, __version__)
+
+
+def test_strict_without_key_cannot_downgrade(signed, monkeypatch):
+    request, _, _, _ = signed
+    request['asset'].pop('proof')
+    monkeypatch.setattr(update_signature, 'PINNED_KEY_HEX', None)
+    monkeypatch.setattr(update_signature, 'REQUIRE_SIGNATURE', True)
+    with pytest.raises(update_download.DownloadError):
+        update_download.download(request, lambda *_: None, transport=lambda *_: pytest.fail('network'))
+
+
+def test_clock_rollback_within_validity(signed, monkeypatch):
+    request, _, _, data = signed
+    issued = request['asset']['proof']['issued']
+    monkeypatch.setattr(update_signature, 'time', lambda: issued + 600)
+    def incoming(*_):
+        monkeypatch.setattr(update_signature, 'time', lambda: issued + 60)
+        return Reply(data)
+    with pytest.raises(update_download.DownloadError, match='失效'):
+        update_download.download(request, lambda *_: None, transport=incoming)
+    assert not list(Path(request['output']).iterdir())
+
+
+@pytest.mark.parametrize('case', ['replacement', 'cancel', 'expired'])
+def test_final_publication_rechecked(signed, monkeypatch, case):
+    request, _, _, data = signed
+    target = Path(request['output']) / request['asset']['name']
+    operation = 'rename' if os.name == 'nt' else 'link'
+    original = getattr(os, operation)
+    def commit(src, dst, **kwargs):
+        original(src, dst, **kwargs)
+        if case == 'replacement':
+            other = target.with_suffix('.other')
+            other.write_bytes(b'X' * len(data))
+            os.replace(other, target)
+        elif case == 'expired':
+            monkeypatch.setattr(update_signature, 'time', lambda: request['asset']['proof']['expires'])
+        else:
+            Path(request['cancel']).touch()
+    monkeypatch.setattr(os, operation, commit)
+    error = update_download.Cancelled if case == 'cancel' else update_download.DownloadError
+    with pytest.raises(error):
+        update_download.download(request, lambda *_: None, transport=lambda *_: Reply(data))
+    if case == 'replacement':
+        assert target.read_bytes() == b'X' * len(data)
+    else:
+        assert not target.exists()
+
+
+def test_authenticode_pin_checked_on_cache_and_failure_keeps_original(signed, tmp_path, monkeypatch):
+    request, _, _, data = signed
+    root = tmp_path / 'verified-updates'
+    first, second = root / 'update-abc123', root / 'update-def456'
+    first.mkdir(parents=True)
+    second.mkdir()
+    request.update(output=str(first), cancel=str(first / 'cancel.request'))
+    pin = 'a' * 64
+    monkeypatch.setattr(update_signature, 'PUBLISHER_CERT_SHA256', pin)
+    calls = []
+    def verify(path, expected):
+        assert expected == pin and path.read_bytes() == data
+        calls.append(path)
+        if len(calls) > 1:
+            raise ValueError
+    monkeypatch.setattr(update_authenticode, 'verify', verify)
+    saved = update_download.download(request, lambda *_: None, transport=lambda *_: Reply(data))
+    request.update(output=str(second), cancel=str(second / 'cancel.request'), cache_id=first.name)
+    with pytest.raises(update_download.DownloadError, match='发布者'):
+        update_download.download(request, lambda *_: None, transport=lambda *_: pytest.fail('network'))
+    assert calls == [Path(saved)] * 2 and Path(saved).read_bytes() == data
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows Authenticode')
+def test_unsigned_fixture_fails_windows_verification(tmp_path):
+    path = tmp_path / '无签名 [test].exe'
+    path.write_bytes(b'unsigned fixture')
+    with pytest.raises(ValueError, match='证书'):
+        update_authenticode.verify(path, '0' * 64)

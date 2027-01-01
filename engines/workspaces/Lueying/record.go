@@ -17,7 +17,21 @@ type recording struct {
 	id, partial, final string
 	size               int64
 	done               bool
+	created            os.FileInfo
 }
+
+func (rec *recording) owns(path string, f *os.File) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != rec.size || !os.SameFile(rec.created, info) {
+		return false
+	}
+	if f == nil {
+		return true
+	}
+	current, err := f.Stat()
+	return err == nil && current.Size() == rec.size && os.SameFile(rec.created, current)
+}
+
 type shelf struct {
 	sync.Mutex
 	folder string
@@ -52,7 +66,11 @@ func registerRecords(m *http.ServeMux, folder string) {
 			fail(w, "无法创建录像文件，请检查磁盘和目录权限")
 			return
 		}
-		f.Close()
+		rec.created, e = f.Stat()
+		if f.Close() != nil || e != nil {
+			fail(w, "无法确认录像文件身份")
+			return
+		}
 		s.items[id] = rec
 		send(w, map[string]string{"id": id, "path": final})
 	})
@@ -81,6 +99,10 @@ func registerRecords(m *http.ServeMux, folder string) {
 			return
 		}
 		defer f.Close()
+		if !rec.owns(rec.partial, f) {
+			fail(w, "录像临时文件已被替换或修改")
+			return
+		}
 		if off < rec.size {
 			prev := make([]byte, len(b))
 			if off+int64(len(b)) != rec.size {
@@ -124,7 +146,15 @@ func registerRecords(m *http.ServeMux, folder string) {
 			return
 		}
 		if rec.done {
+			if !rec.owns(rec.final, nil) {
+				fail(w, "录像文件已移动或修改")
+				return
+			}
 			send(w, rec.final)
+			return
+		}
+		if !rec.owns(rec.partial, nil) {
+			fail(w, "录像临时文件已被替换或修改")
 			return
 		}
 		if rec.size == 0 {
@@ -137,16 +167,11 @@ func registerRecords(m *http.ServeMux, folder string) {
 			fail(w, "录像不完整，已保留临时文件 "+rec.partial)
 			return
 		}
-		st, e := os.Stat(rec.partial)
-		if e != nil || st.Size() != rec.size {
-			fail(w, "录像文件大小不符，保留临时文件 "+rec.partial)
-			return
-		}
-		if _, e = os.Lstat(rec.final); !os.IsNotExist(e) {
+		if _, e := os.Lstat(rec.final); !os.IsNotExist(e) {
 			fail(w, "目标文件已存在，保留临时文件 "+rec.partial)
 			return
 		}
-		if e = os.Rename(rec.partial, rec.final); e != nil {
+		if e := os.Rename(rec.partial, rec.final); e != nil {
 			fail(w, fmt.Sprintf("无法完成保存，临时文件 %s", rec.partial))
 			return
 		}
@@ -172,6 +197,10 @@ func registerRecords(m *http.ServeMux, folder string) {
 			return
 		}
 		defer f.Close()
+		if !rec.owns(name, f) {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "video/webm")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		http.ServeContent(w, r, "record.webm", time.Time{}, f)

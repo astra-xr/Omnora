@@ -14,8 +14,19 @@ def main(args):
     operation, suffix = args
     source = Path('document' + suffix)
     if operation == 'reader' and suffix == '.pdf':
-        from .pdfreader import staged_reader
-        result = staged_reader(source)
+        request = json.loads(Path('request.json').read_bytes())
+        if request['action'] in ('transform', 'check-transform'):
+            import errno
+            from .pdf_transform import staged_transform
+            try:
+                result = staged_transform(request)
+            except OSError as exc:
+                result = 'space' if exc.errno == errno.ENOSPC else 'invalid'
+            except (ValueError, OverflowError, IndexError, KeyError, RecursionError):
+                result = 'invalid'
+        else:
+            from .pdfreader import staged_reader
+            result = staged_reader(source, request)
         sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False, allow_nan=False).encode('utf-8'))
         return 0
     if operation == 'raster' and suffix == '.pdf':

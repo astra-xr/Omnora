@@ -111,6 +111,27 @@ def destination(raw):
     return out,d
 
 
+def parallel_merge_checks():
+    from .pdf_sandbox import packaged_broker
+    from .workflow import branch_capacity
+    return branch_capacity() >= 2 and packaged_broker() is not None
+
+
+def inspect_merge_pair(pending, params):
+    """One read-only AppContainer per document. Report errors in input order."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        tasks = [(index, pool.submit(inspect_document, 'pdf.merge', path, params))
+                 for index, path in pending]
+        for index, future in tasks:
+            try:
+                if future.result():
+                    raise RuntimeError('PDF preflight incomplete')
+            except (Rejected, OSError, ValueError, RuntimeError) as exc:
+                return denial(exc, index)
+    return None
+
+
 def inspect_request(request,availability=None):
     register_tools()
     steps=request.get('steps'); paths=request.get('inputs')
@@ -139,6 +160,11 @@ def inspect_request(request,availability=None):
     independent=(request.get('independent_batch') is True and len(steps)==1 and tool in INDEPENDENT_TOOLS
                  and 2<=n<=MAX_ITEMS and not p.get('retry_sources'))
     any_directory=False; any_file=False; estimate=n>0; total=0; failures=[]; deferred=0; scanned=0
+    pending=[]
+    try:
+        pair_checks = tool == 'pdf.merge' and n > 1 and parallel_merge_checks()
+    except (OSError, ValueError, RuntimeError) as exc:
+        return denial(exc)
     begin=time.monotonic(); header_bytes=0
     for ix,raw in enumerate(paths):
         if ix>=2048 or time.monotonic()-begin>6:
@@ -168,6 +194,13 @@ def inspect_request(request,availability=None):
             if scanned>=32 or info.st_size>64*1024**2 or header_bytes+info.st_size>192*1024**2:
                 deferred+=1; continue
             scanned+=1; header_bytes+=info.st_size
+            if pair_checks:
+                pending.append((ix,path))
+                if len(pending)==2:
+                    issue=inspect_merge_pair(pending,p)
+                    if issue: return issue
+                    pending.clear()
+                continue
             if inspect_document(tool,path,p): deferred+=1
         except (Rejected,OSError,ValueError,RuntimeError) as exc:
             issue=denial(exc,ix)
@@ -175,6 +208,9 @@ def inspect_request(request,availability=None):
             failures.append(dict(index=ix, message=issue['error'], code=issue['code'], field=issue['field']))
             if len(failures)==1: first=issue
             estimate=False
+    if pending:
+        issue=inspect_merge_pair(pending,p)
+        if issue: return issue
     failed=len(failures)
     if contract.get('one_file_one_folder') and not deferred and not (any_directory and any_file):
         return denial(Rejected('inputs','需要一份清单文件和一个文件夹。','请重新选择一份 JSON 清单与对应文件夹。'))

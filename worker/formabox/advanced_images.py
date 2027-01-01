@@ -2,7 +2,7 @@
 from PIL import Image, ImageChops, ImageFilter, ImageOps
 
 from .core import MissingDependency, choice, integer, param, report, tool
-from .imageops import each, load, open_image, quality
+from .imageops import check_image_frame, each, load, open_image, quality
 
 
 @tool('image.animation', '图片', '动图转换', [
@@ -15,21 +15,31 @@ def convert_animation(ctx, inputs, params):
     def convert(file, index):
         with open_image(file) as source:
             start = 1 if source.format == 'PNG' and source.info.get('default_image') else 0
-            count = source.n_frames if getattr(source, 'is_animated', False) else 1
-            if source.format not in ('GIF', 'WEBP', 'PNG') or not 2 <= count - start <= 240:
+            if source.format not in ('GIF', 'WEBP', 'PNG'):
                 raise ValueError('请选择含 2–240 个播放帧的 GIF、动态 WebP 或 APNG')
-            if source.width * source.height * (count - start) > 40_000_000:
-                raise ValueError('动图累计帧像素超过 4000 万')
+            pixels = 0
             repeat = source.info.get('loop')
             frames, durations = [], []
-            for frame in range(start, count):
+            # Avoid scanning an unbounded GIF to compute n_frames.
+            for frame in range(start, start + 241):
                 ctx.check()
-                source.seek(frame)
+                try:
+                    source.seek(frame)
+                except EOFError:
+                    break
+                if len(frames) >= 240:
+                    raise ValueError('动图最多 240 个播放帧')
+                check_image_frame(source)
+                pixels += source.width * source.height
+                if pixels > 40_000_000:
+                    raise ValueError('动图累计帧像素超过 4000 万')
                 # WebP populates its duration when it loads the requested frame.
                 rgba = source.convert('RGBA')
                 duration = max(1, int(source.info.get('duration', 100)))
                 durations.append(min(655_350, max(10, round(duration / 10) * 10)) if target == 'gif' else duration)
                 frames.append(rgba)
+        if len(frames) < 2:
+            raise ValueError('请选择含 2–240 个播放帧的 GIF、动态 WebP 或 APNG')
         options = {'duration': durations}
         if target == 'webp':
             options.update(quality=level, loop=1 if repeat is None else repeat)
@@ -55,12 +65,15 @@ def tiff_pages(ctx, inputs, params):
     for index, path in enumerate(inputs):
         ctx.tick(index, len(inputs), path.name)
         with open_image(path) as source:
-            count = getattr(source, 'n_frames', 1)
-            if (count > 1 and source.format != 'TIFF') or len(pages) + count > 160:
-                raise ValueError('支持静态图片及多页 TIFF，合并结果最多 160 页')
-            for frame in range(count):
+            for frame in range(161 - len(pages)):
                 ctx.check()
-                source.seek(frame)
+                try:
+                    source.seek(frame)
+                except EOFError:
+                    break
+                if (frame and source.format != 'TIFF') or len(pages) >= 160:
+                    raise ValueError('支持静态图片及多页 TIFF，合并结果最多 160 页')
+                check_image_frame(source)
                 pixels += source.width * source.height
                 if pixels > 40_000_000:
                     raise ValueError('TIFF 累计像素超过 4000 万')
@@ -76,10 +89,8 @@ def tiff_pages(ctx, inputs, params):
 @tool('image.heic', '图片', '导出 HEIC', [quality()], maximum=24, engines=['Pillow', 'pillow-heif'],
       description='将静态图片编码为 HEIC，需要本地 HEIC 编码组件。')
 def encode_heic(ctx, inputs, params):
-    try:
-        from pillow_heif import register_heif_opener
-    except ImportError:
-        raise MissingDependency('导出 HEIC 需要 pillow-heif 与可用的 HEVC 编码器') from None
+    from .optional_engines import heic_encoder
+    register_heif_opener = heic_encoder()
     register_heif_opener()
     level = integer(params, 'quality', 1, 100)
 

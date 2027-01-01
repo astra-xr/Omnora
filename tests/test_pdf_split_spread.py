@@ -51,7 +51,7 @@ def make_pdf(path, recipes, *, encrypted=False, layered=False):
         page[NameObject('/Contents')] = writer._add_object(contents.flate_encode())
     if recipes:
         writer.add_metadata({'/Title': 'SOURCE-ONLY-TITLE'})
-        writer.add_outline_item('SOURCE-ONLY-OUTLINE', 0)
+        writer.add_outline_item(title='SOURCE-ONLY-OUTLINE', page_number=0)
         writer.add_attachment('SOURCE-ONLY.txt', b'SOURCE-ONLY-ATTACHMENT')
         writer.add_annotation(0, Text(rect=(15, 15, 35, 40), text='SOURCE-ONLY-NOTE'))
         writer.add_annotation(0, Link(rect=(15, 15, 45, 65), target_page_index=0))

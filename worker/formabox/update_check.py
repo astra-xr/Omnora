@@ -162,7 +162,7 @@ def check_for_updates(current: str) -> dict:
     except (ValueError, OSError, HTTPException):
         return dict(result, status='manual', message='无法确认安装包的 SHA-256，已停用内置下载，请查看发布页。')
     suffix = update_signature.SUFFIX
-    signed = update_signature.PINNED_KEY_HEX is not None or any(
+    signed = update_signature.required() or any(
         a.get('name') == name + suffix or a.get('browser_download_url') == url + suffix for a in assets)
     try:
         if signed:

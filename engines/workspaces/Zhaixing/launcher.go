@@ -24,7 +24,7 @@ func send(w http.ResponseWriter, data any) {
 }
 func fail(w http.ResponseWriter, s string) { http.Error(w, s, 400) }
 func decode(w http.ResponseWriter, r *http.Request, d any) bool {
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(d) != nil {
+	if !host.DecodeJSON(w, r, d, 1<<20) {
 		fail(w, "请求内容无效或超过 1 MB")
 		return false
 	}
@@ -49,7 +49,7 @@ func site(addr string, api http.Handler, check func(*http.Request) bool, https b
 			if https {
 				scheme = "https://"
 			}
-			if origin := r.Header.Get("Origin"); origin != "" && origin != scheme+addr {
+			if !host.ValidAPIHeaders(r, scheme+addr) {
 				http.Error(w, "仅允许当前窗口操作", 403)
 				return
 			}
@@ -76,6 +76,6 @@ func site(addr string, api http.Handler, check func(*http.Request) bool, https b
 	})
 }
 func server(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 50 * time.Second, MaxHeaderBytes: 32768}
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 3 * time.Minute, IdleTimeout: 50 * time.Second, MaxHeaderBytes: 32768}
 }
 func main() { os.Exit(host.Run("Zhaixing", secret(), site, initApp, shutdownApp, server)) }

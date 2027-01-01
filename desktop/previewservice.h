@@ -71,6 +71,7 @@ private:
     qint64 m_compressionSize = 0;
     std::unique_ptr<QTemporaryDir> m_image;
     std::unique_ptr<QTemporaryDir> m_reader;
+    std::unique_ptr<QTemporaryDir> m_readerExport;
     QVariantMap m_imageResult;
     QString m_imageInput;
     QString m_readerInput;

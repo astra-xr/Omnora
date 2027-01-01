@@ -88,7 +88,7 @@ def dedupe_collection(ctx, inputs, params):
 
 def image_hash(path):
     with load(path) as image, image.convert('L').resize((9, 8), Image.Resampling.LANCZOS) as small:
-        samples = list(small.getdata())
+        samples = small.tobytes()
     return sum(1 << (y * 8 + x) for y in range(8) for x in range(8)
                if samples[y * 9 + x] > samples[y * 9 + x + 1])
 

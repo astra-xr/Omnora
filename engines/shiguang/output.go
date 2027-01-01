@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,6 +92,47 @@ func destination(j *job, v video, p int, title string) (string, string) {
 
 var publishing sync.Mutex
 
+// Preserve a validated source track even on filesystems without hard links.
+// All writes are to a fresh file in the job directory, never the final path.
+func stageAudio(ctx context.Context, src *os.File, out string) error {
+	info, err := src.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return errors.New("原始音轨不可用")
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = os.Link(src.Name(), out); err == nil {
+		if target, e := os.Lstat(out); e != nil || !os.SameFile(info, target) {
+			return errors.New("原始音轨已替换")
+		}
+		return nil
+	}
+	dst, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	reader := io.NewSectionReader(src, 0, info.Size())
+	for remaining := info.Size(); remaining > 0; {
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		var n int64
+		n, err = io.CopyN(dst, reader, min(remaining, 1<<20))
+		if err != nil {
+			break
+		}
+		remaining -= n
+	}
+	if err == nil {
+		err = dst.Sync()
+	}
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
 func (q *queue) outputs(ctx context.Context, j *job, v video, p int, title, media, tmp string) (string, error) {
 	r, old, err := repairInputs(ctx, j)
 	if err != nil {
@@ -145,12 +187,10 @@ func (q *queue) writeOutputs(ctx context.Context, j *job, v video, p int, title,
 			if r.Audio == "m4a" && r.Bitrate == 0 {
 				track := filepath.Join(tmp, "audio.mp4")
 				if f, e := os.Open(track); e == nil {
+					defer f.Close()
 					_, e = parseTrack(ctx, f, 2, "soun")
-					f.Close()
 					if e == nil {
-						if os.Link(track, out) == nil {
-							return nil
-						}
+						return stageAudio(ctx, f, out)
 					}
 				}
 			}

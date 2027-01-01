@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -95,7 +96,9 @@ func (s *service) openDir(k int) error {
 	return nil
 }
 func (s *service) api(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" || r.Header.Get("X-Session") != s.token || r.Header.Get("Origin") != "http://"+s.host || r.Header.Get("Content-Type") != "application/json" {
+	if r.Method != "POST" || s.token == "" || len(r.Header.Values("X-Session")) != 1 ||
+		len(r.Header.Values("Origin")) != 1 || len(r.Header.Values("Content-Type")) != 1 ||
+		r.Header.Get("X-Session") != s.token || r.Header.Get("Origin") != "http://"+s.host || r.Header.Get("Content-Type") != "application/json" {
 		http.Error(w, "forbidden", 403)
 		return
 	}
@@ -109,7 +112,8 @@ func (s *service) api(w http.ResponseWriter, r *http.Request) {
 		Rows             [][]string
 		Draft            draft
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&request) != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
+	if dec.Decode(&request) != nil || dec.Decode(&struct{}{}) != io.EOF {
 		http.Error(w, "bad request", 400)
 		return
 	}
@@ -312,7 +316,7 @@ var failureCode = 15
 func managed() bool { return os.Getenv("OMNORA_SHIGUANG") == "1" }
 func probing() bool { return managed() && os.Getenv("OMNORA_UI_PROBE") == "1" }
 
-func runApp() error {
+func runApp() (runErr error) {
 	release, e := instance()
 	if e != nil {
 		return e
@@ -352,6 +356,16 @@ func runApp() error {
 	failureCode = 12
 	if runtime.GOOS == "linux" && strings.TrimSpace(os.Getenv("BILIGLOW_DEV")) == "1" {
 		fmt.Println(addr)
+	} else if probing() && runtime.GOOS == "windows" {
+		stop, err := startProbeBrowser(q.exe, addr)
+		if err != nil {
+			return errors.New("无法启动受管的浏览器自检")
+		}
+		defer func() {
+			if err := stop(); err != nil && runErr == nil {
+				runErr = errors.New("未能确认浏览器自检进程已全部退出")
+			}
+		}()
 	} else if launched, err := launch(q.exe, addr); err != nil {
 		return errors.New("无法打开界面，请安装 Microsoft Edge 或 Chrome 后重试")
 	} else if !launched {

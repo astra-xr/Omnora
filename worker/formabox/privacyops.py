@@ -37,18 +37,45 @@ def decrypt(ctx,inputs,p):
             if size<hlen+16: raise ValueError('文件格式无效')
             header=a.read(hlen)
             if not header.startswith(MAGIC): raise ValueError('不是万象加密文件')
-            salt=header[len(MAGIC):len(MAGIC)+16]; nonce=header[-12:]; a.seek(-16,2); tag=a.read(16); a.seek(hlen)
-            cipher=Cipher(algorithms.AES(key(pw,salt)),modes.GCM(nonce,tag)).decryptor(); cipher.authenticate_additional_data(header); dest=ctx.path(f'{i+1:04d}-{f.stem}'); remaining=size-hlen-16
-            with tempfile.TemporaryFile(dir=ctx.root) as b:
-                while remaining:
-                    ctx.check(); block=a.read(min(remaining,1024**2))
-                    if not block: raise ValueError('文件被截断')
-                    remaining-=len(block); b.write(cipher.update(block))
-                try: b.write(cipher.finalize())
-                except InvalidTag: raise ValueError('密码错误或文件被篡改') from None
-                ctx.check(); b.seek(0)
+            if len(header) != hlen:
+                raise ValueError('文件被截断')
+            salt = header[len(MAGIC):len(MAGIC)+16]
+            dest = ctx.path(f'{i+1:04d}-{f.stem}')
+            # The temporary handle contains only ciphertext and the tag.
+            # Authenticate the snapshot before creating any plaintext file.
+            with tempfile.TemporaryFile(dir=ctx.root) as snapshot:
+                copy_content(ctx, a, snapshot)
+                if snapshot.tell() != size - hlen:
+                    raise ValueError('解密期间输入已变化，请重新选择')
+                snapshot.seek(-16, 2)
+                tag = snapshot.read(16)
+                algorithm = Cipher(algorithms.AES(key(pw, salt)), modes.GCM(header[-12:], tag))
+                def decrypt_snapshot(sink=None):
+                    snapshot.seek(0)
+                    cipher = algorithm.decryptor()
+                    cipher.authenticate_additional_data(header)
+                    remaining = size - hlen - 16
+                    while remaining:
+                        ctx.check()
+                        block = snapshot.read(min(remaining, 1024**2))
+                        if not block:
+                            raise ValueError('文件被截断')
+                        remaining -= len(block)
+                        chunk = cipher.update(block)
+                        if sink is not None:
+                            sink.write(chunk)
+                    try:
+                        tail = cipher.finalize()
+                    except InvalidTag:
+                        raise ValueError('密码错误或文件被篡改') from None
+                    if sink is not None:
+                        sink.write(tail)
+                decrypt_snapshot()
+                ctx.check()
                 with dest.open('xb') as verified:
-                    copy_content(ctx,b,verified)
+                    decrypt_snapshot(verified)
+                    verified.flush()
+                    os.fsync(verified.fileno())
         out.append(dest)
     return out
 

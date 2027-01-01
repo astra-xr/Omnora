@@ -72,14 +72,12 @@ def split_vocal(ctx, inputs, params):
         import numpy as np
         import onnx
         import onnxruntime as ort
-    except ImportError:
+    except (ImportError, OSError):
         raise MissingDependency('需要本地安装可选 vocal 运行依赖（onnx、onnxruntime、numpy），未发起下载') from None
     # The optional runtime has process-wide telemetry. Do not start a
     # session with model or audio data if its opt-out is unavailable.
-    try:
-        ort.disable_telemetry_events()
-    except Exception:
-        raise MissingDependency('无法关闭 ONNX Runtime 遥测，未启动模型推理；请核对可选运行库版本') from None
+    from .optional_engines import cpu_runtime
+    cpu_runtime(ort)
     check_onnx(onnx,data)
     opts=ort.SessionOptions()
     opts.intra_op_num_threads=2

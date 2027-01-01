@@ -15,6 +15,7 @@ from formabox.core import Context, checked_path
 from formabox.file_snapshot import read_stable_file, transfer_stable_file
 from formabox.update_release import MAX_INSTALLER_BYTES, installer_name, installer_url
 from formabox import update_signature as policy
+from formabox import update_authenticode
 
 
 def create_manifest(installer, version, private_key, password, days):
@@ -33,6 +34,8 @@ def create_manifest(installer, version, private_key, password, days):
     info = installer.stat()
     if not 0 < info.st_size <= MAX_INSTALLER_BYTES:
         raise ValueError('Invalid installer size')
+    if policy.PUBLISHER_CERT_SHA256 is not None:
+        update_authenticode.verify(installer, policy.PUBLISHER_CERT_SHA256)
     length, digest = transfer_stable_file(Context(installer.parent), installer, 'Installer changed',
                                           expected=info, hash_bytes=True)
     asset = dict(version=version, name=installer.name, url=installer_url(version), size=length, sha256=digest)

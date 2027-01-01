@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"github.com/skip2/go-qrcode"
 	"io"
@@ -49,6 +50,16 @@ var changing sync.Mutex
 var info = map[string]string{}
 var pending, active pair
 var denied string
+var pairExpires, pairWindow time.Time
+var pairIssued, invalidApprovals int
+
+// Guarded by mu. Polling an existing challenge never extends its lifetime.
+func expirePairLocked(now time.Time) {
+	if pending.key != "" && !now.Before(pairExpires) {
+		pending = pair{}
+	}
+}
+
 var files = []entry{}
 var parts = map[string]*part{}
 var inbox, cache, message, invite string
@@ -83,7 +94,14 @@ func initApp(m *http.ServeMux) {
 	m.HandleFunc("POST /api/approve", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		expirePairLocked(time.Now())
 		if expiredLocked() || pending.key == "" || pending.Code != r.URL.Query().Get("code") {
+			if pending.key != "" {
+				invalidApprovals++
+				if invalidApprovals >= 5 {
+					pending = pair{}
+				}
+			}
 			fail(w, "配对已过期")
 			return
 		}
@@ -121,6 +139,8 @@ func stopSession(expected string) {
 	active = pair{}
 	pending = pair{}
 	invite = ""
+	pairExpires, pairWindow = time.Time{}, time.Time{}
+	pairIssued, invalidApprovals = 0, 0
 	denied = ""
 	message = ""
 	var stale []*part
@@ -263,15 +283,17 @@ func routes(m *http.ServeMux, guest bool) {
 		m.HandleFunc("POST /api/pair", func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
 			defer mu.Unlock()
-			if expiredLocked() || r.Header.Get("X-Session") != invite {
+			if invite == "" || expiredLocked() || r.Header.Get("X-Session") != invite {
 				fail(w, "分享已停止")
 				return
 			}
 			k := r.Header.Get("X-Device")
-			if len(k) != 48 {
+			if _, err := hex.DecodeString(k); len(k) != 48 || err != nil {
 				fail(w, "无效的设备标识")
 				return
 			}
+			now := time.Now()
+			expirePairLocked(now)
 			if denied == k {
 				send(w, "denied")
 				return
@@ -286,7 +308,22 @@ func routes(m *http.ServeMux, guest bool) {
 			}
 			if pending.key == "" {
 				ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-				n, _ := rand.Int(rand.Reader, big.NewInt(1000000))
+				if !now.Before(pairWindow) {
+					pairWindow = now.Add(time.Minute)
+					pairIssued = 0
+				}
+				if pairIssued >= 6 {
+					http.Error(w, "配对请求过多，请稍后重试", http.StatusTooManyRequests)
+					return
+				}
+				n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+				if err != nil {
+					fail(w, "无法生成配对码")
+					return
+				}
+				pairIssued++
+				invalidApprovals = 0
+				pairExpires = now.Add(2 * time.Minute)
 				pending = pair{fmt.Sprintf("%06d", n), ip, k}
 			}
 			send(w, pending.Code)
@@ -312,6 +349,7 @@ func routes(m *http.ServeMux, guest bool) {
 			d["timedOut"] = timedOut
 			d["lan"] = info
 			d["ips"] = ips
+			expirePairLocked(time.Now())
 			d["pending"] = pending
 			d["peer"] = active.IP
 			d["inbox"] = inbox

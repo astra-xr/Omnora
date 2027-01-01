@@ -161,6 +161,7 @@ func Run(name, key string, site Site, init func(*http.ServeMux), shutdown func()
 		}
 	}()
 	srv := server(h)
+	defer srv.Close()
 	err = srv.Serve(l)
 	if timeout.Load() {
 		return 13

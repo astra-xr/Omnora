@@ -366,7 +366,7 @@ def test_cache_check_interrupted_before_handoff(job, previous, monkeypatch, caus
 @pytest.mark.skipif(os.name != 'nt', reason='Windows Internet zone stream requires Windows/NTFS')
 @pytest.mark.parametrize('zone', [None, b'[ZoneTransfer]\r\nZoneId=1\r\n'])
 def test_missing_or_changed_zone_is_a_miss_never_repaired(job, previous, monkeypatch, zone):
-    stream = Path(str(previous) + ':Zone.Identifier')
+    stream = ud.extended_path(Path(str(previous) + ':Zone.Identifier'))
     if zone is None:
         stream.unlink()
     else:

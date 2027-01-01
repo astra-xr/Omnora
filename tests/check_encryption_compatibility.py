@@ -13,7 +13,7 @@ def worker(package, *args, password=None):
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(('PYTHON', 'FORMABOX_'))}
     data = json.dumps({'password': password}).encode() if password else b''
-    return subprocess.run([package / 'python/python.exe', '-X', 'utf8', '-m', 'formabox', *args],
+    return subprocess.run([package / 'python/python.exe', '-B', '-X', 'utf8', '-m', 'formabox', *args],
                           cwd=package, env=env, input=data, capture_output=True, timeout=240)
 
 

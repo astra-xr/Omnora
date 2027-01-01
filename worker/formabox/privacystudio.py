@@ -50,7 +50,8 @@ def clean_metadata(ctx, inputs, params):
                 if isinstance(item, DictionaryObject):
                     for key in ('/Metadata', '/PieceInfo', '/LastModified'):
                         item.pop(NameObject(key), None)
-            writer.compress_identical_objects(remove_identicals=False, remove_orphans=True)
+            from .core import remove_unused_pdf_objects
+            remove_unused_pdf_objects(writer)
             writer.metadata = None
             writer.write(target)
         elif suffix in ('.docx', '.xlsx', '.pptx'):

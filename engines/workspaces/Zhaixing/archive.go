@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"omnora/workspaces/host"
 	"os"
 	"strconv"
 	"strings"
@@ -36,7 +37,7 @@ func initApp(m *http.ServeMux) {
 			URL, HTML, Selector string
 			Fields              []field
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&req) != nil {
+		if !host.DecodeJSON(w, r, &req, 16<<20) {
 			fail(w, "请输入网址或导入小于 12 MB 的 HTML")
 			return
 		}
@@ -79,7 +80,7 @@ func initApp(m *http.ServeMux) {
 }
 func archive(w http.ResponseWriter, r *http.Request) {
 	var doc result
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<20)).Decode(&doc) != nil || len(doc.Items) > 100 {
+	if !host.DecodeJSON(w, r, &doc, 24<<20) || len(doc.Items) > 100 {
 		fail(w, "单次最多 100 项，正文与清单合计不超过 24 MB")
 		return
 	}
@@ -221,7 +222,7 @@ func archive(w http.ResponseWriter, r *http.Request) {
 
 func batch(w http.ResponseWriter, r *http.Request) {
 	var docs []result
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 48<<20)).Decode(&docs) != nil || len(docs) == 0 || len(docs) > 30 {
+	if !host.DecodeJSON(w, r, &docs, 48<<20) || len(docs) == 0 || len(docs) > 30 {
 		fail(w, "合计最多 30 篇、48 MB，请减少本批文章")
 		return
 	}

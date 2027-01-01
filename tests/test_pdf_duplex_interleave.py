@@ -33,7 +33,7 @@ def make_pdf(path, rows, *, encrypted=False):
         page[NameObject('/Contents')] = writer._add_object(stream)
     if len(rows) > 1:
         writer.add_annotation(0, Link(rect=(1, 1, 2, 2), target_page_index=1))
-        writer.add_outline_item('PRIVATE-SOURCE-OUTLINE', 1)
+        writer.add_outline_item(title='PRIVATE-SOURCE-OUTLINE', page_number=1)
     writer.add_metadata({'/Title': 'PRIVATE-SOURCE-TITLE'})
     writer.add_attachment('source-private.txt', b'PRIVATE-SOURCE-ATTACHMENT')
     if encrypted:

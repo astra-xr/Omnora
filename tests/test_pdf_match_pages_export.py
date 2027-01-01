@@ -34,7 +34,7 @@ def match_pages(tmp_path):
     w.pages[2].cropbox.upper_right = (490, 190)
     w.add_annotation(0, Link(rect=(10, 10, 20, 20), target_page_index=1))
     w.pages[2][NameObject('/UnrelatedPage')] = w.pages[1].indirect_reference
-    w.add_outline_item('SOURCE_ONLY_OUTLINE', 1)
+    w.add_outline_item(title='SOURCE_ONLY_OUTLINE', page_number=1)
     w.add_metadata({'/Title': 'SOURCE_ONLY_TITLE'})
     w.add_attachment('source-only.txt', b'SOURCE_ONLY_ATTACHMENT')
     w.write(path)

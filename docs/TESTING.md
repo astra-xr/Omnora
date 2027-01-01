@@ -1,5 +1,21 @@
 # 实际测试记录
 
+## 2027-01-01 · 3.1.6 本地专项
+
+[交付记录与实际结果](maintenance/LOCAL-3.1.6.md) · [隔离矩阵](maintenance/ISOLATION-MATRIX-3.1.6.md)
+
+Windows 运行目录使用独立暂存路径。先跑 Python 的阅读器、事务故障、更新信任、Office 结构和解析器边界测试，再执行 CTest、Go、Node 及完整 Python 回归。安装包测试使用合成输入，历史包模拟与正式历史升级矩阵分开记录。
+
+最终 Python 全量 2472 通过、26 跳过，用时 1187.55 秒。前一轮 170 条书签 API 警告在修正调用后没有复现。CTest 30/30，Node 63/63，Go 普通测试 123 通过、3 跳过，另有 1 个 IPC 模糊测试。安装态冒烟、桌面首轮失败及复测分开记录在[本机记录](maintenance/LOCAL-3.1.6.md)。仅在测试目录中用 `tests/check_browser_lifecycle.py` 启动拾光验证任务，退出码 2 表示测试进程树需要额外回收。本轮修复后返回 0。
+
+- 随包解释器运行 `tests/check_packaged_pdf_reader.py` 和 `tests/check_packaged_pdf_transform.py`。前者校对导出、书签、批注、页面顺序和源文件，后者核对合并、选页、拆分、分组、压缩与提取文本。
+- `tests/test_local_hardening.py` 注入暂存、写入、刷新、核验、改名和归属变化。加解密同时核对认证失败时临时文件的内容。
+- `scripts/runtime_sbom.py` 的 `--go` 与 `--source` 用于核对编译模块与源依赖。生成后使用相同参数及 `--check` 离线复读。原生旁装使用 `scripts/check_native_payload.py` 比较安装包、安装目录和 SBOM。
+- 运行 `tests/measure_packaged_ocr.py` 比较不同字体、低对比、倾斜与混合语言。保留原图、候选结果、字符编辑距离和耗时。
+- 运行 `tests/measure_packaged_merge.py` 分段计时。自行创建两份合成 PDF，通过已安装命令行依次发起预检和正式任务，核对产物文件头与原件。两阶段合计超过 20 秒时返回 2。再使用同版 `Omnora.exe --verify-runtime` 验收实际窗口和资料库交接。
+
+最后旁装包的 185 项冒烟为 183 通过、2 项受阻、0 失败。合并计时为 15.378 秒，恢复和桌面综合回归均返回 0。4 项需专用测试桌面的剪贴板交互跳过。原始记录为 `.dev/p316/smoke4.json`、`serial4.log`、`serial4-recovery.stderr` 和 `serial4-runtime.stderr`。
+
 ## 2026-12-31 · 3.1.5 正式安装包
 
 [首次 CI](https://github.com/astra-xr/Omnora/actions/runs/52943928002) 的桌面开发目录缺少隔离解析依赖的 Python 运行库。单独修正 CI 准备步骤并增加随包 PDF 阅读器对照后，[4 项检查全部通过](https://github.com/astra-xr/Omnora/actions/runs/52945683059)。该改动只涉及 CI，正式安装包仍来自提交 [cf9f4cd](https://github.com/astra-xr/Omnora/commit/cf9f4cd69fdc2eae53eef9ff2431496c236a2cbc)。

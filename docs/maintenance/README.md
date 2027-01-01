@@ -1,5 +1,9 @@
 # 万象维护与交接
 
+[3.1.6 本机交付](LOCAL-3.1.6.md) · [解析入口矩阵](ISOLATION-MATRIX-3.1.6.md) · [更新信任](UPDATES-3.1.6.md) · [模块与 IPC](MODULES-3.1.6.md)
+
+[构建及依赖检查](SUPPLY-3.1.6.md) · [修改文件](FILES-3.1.6.md) · [本机接手](HANDOFF.md)
+
 [3.1.5 正式验收](RELEASE-3.1.5.md) · [3.1.5 分批记录](LOCAL-3.1.5.md) · [当前进度](STATUS.md) · [下一步](NEXT.md)
 
 [3.1.4 正式验收](RELEASE-3.1.4.md) · [3.1.4 分批记录](LOCAL-3.1.4.md) · [P0 与 P1 路线图](../../ROADMAP.md) · [3.1.3 正式验收](RELEASE-3.1.3.md)

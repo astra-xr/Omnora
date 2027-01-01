@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +18,17 @@ import (
 var snaps = make(chan []byte, 1)
 var hotkey = make(chan bool, 1)
 
+func decodeOCRPNG(r io.Reader) (image.Image, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width > 16384 || cfg.Height > 16384 || int64(cfg.Width)*int64(cfg.Height) > 32000000 {
+		return nil, fmt.Errorf("PNG 尺寸无效或过大")
+	}
+	return png.Decode(bytes.NewReader(data))
+}
 func shutdownApp() {}
 func initApp(m *http.ServeMux) {
 	home, _ := os.UserHomeDir()
@@ -40,9 +53,9 @@ func initApp(m *http.ServeMux) {
 			fail(w, "需要 Windows 系统的 OCR 语言包")
 			return
 		}
-		img, err := png.Decode(http.MaxBytesReader(w, r.Body, 40<<20))
+		img, err := decodeOCRPNG(http.MaxBytesReader(w, r.Body, 40<<20))
 		if err != nil {
-			fail(w, "仅支持 40 MB 以内的 PNG")
+			fail(w, "仅支持 40 MiB 以内、单边不超过 16384 且不超过 3200 万像素的 PNG")
 			return
 		}
 		tmp, err := os.CreateTemp("", "Lueying-*.png")

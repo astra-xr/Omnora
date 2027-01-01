@@ -39,6 +39,15 @@ def choice(p,k,allowed):
 
 def truth(v): return str(v).lower() in ('1','true','yes','on')
 
+def remove_unused_pdf_objects(writer):
+    # Never merge distinct annotations. Older source checkouts use pypdf 5.
+    from inspect import signature
+    compress = writer.compress_identical_objects
+    if 'remove_duplicates' in signature(compress).parameters:
+        compress(remove_duplicates=False, remove_unreferenced=True)
+    else:
+        compress(remove_identicals=False, remove_orphans=True)
+
 def safe_name(s):
     if not isinstance(s, str) or not s or any(c in s for c in '/\\:*?"<>|') or any(ord(c)<32 for c in s) or s.endswith(('.', ' ')):
         raise ValueError(f'不安全的文件名: {s!r}')
@@ -243,13 +252,15 @@ def regular_files(paths,ctx=None):
 def copy_content(ctx, source, destination):
     while block := source.read(1024**2):
         ctx.check()
-        destination.write(block)
+        if destination.write(block) != len(block):
+            raise OSError('未写入全部输出数据')
 
 def copy_file(ctx, source, destination):
-    with source.open('rb') as original, destination.open('xb') as copied:
-        copy_content(ctx, original, copied)
+    from .file_snapshot import transfer_stable_file
+    times = source.stat()
+    with destination.open('xb') as copied:
+        transfer_stable_file(ctx, source, '复制期间源文件发生变化', expected=times, sink=copied)
     if os.name=='nt':
-        times=source.stat()
         os.utime(destination,ns=(times.st_atime_ns,times.st_mtime_ns))
     else:
         shutil.copystat(source,destination)
@@ -270,7 +281,18 @@ def invoke(id,inputs,params,ctx):
     unknown=set(params)-set(defaults)
     if unknown: raise ValueError('未知参数: '+','.join(sorted(unknown)))
     defaults.update(params)
-    ctx.check(); results=fn(ctx,inputs,defaults); ctx.check()
+    ctx.check()
+    if id in ('pdf.merge', 'pdf.split', 'pdf.split_groups', 'pdf.select', 'pdf.compress', 'pdf.text'):
+        from .pdf_sandbox import packaged_broker
+        broker = packaged_broker()
+        if broker:
+            from .pdf_transform import isolated_transform
+            results = isolated_transform(ctx, broker, id, inputs, defaults)
+        else:
+            results = fn(ctx, inputs, defaults)
+    else:
+        results = fn(ctx, inputs, defaults)
+    ctx.check()
     if not results:
         raise ValueError('没有可处理的文件')
     for p in results:
@@ -398,6 +420,14 @@ def execute(req,progress=emit):
     if final.exists():
         raise FileExistsError(str(final))
     staging=Path(tempfile.mkdtemp(prefix='.formabox-',dir=output))
+    owner = staging.lstat()
+    cleanup_safe = True
+    def owns_stage():
+        try:
+            current = staging.lstat()
+        except FileNotFoundError:
+            return False
+        return not stat_is_link(current) and os.path.samestat(owner, current)
     try:
         auxiliary = {}
         batch = None
@@ -430,6 +460,16 @@ def execute(req,progress=emit):
             else:
                 results = invoke(req['tool'], inputs, req.get('params', {}), ctx)
         results = [*results, *auxiliary]
+        if not owns_stage():
+            raise RuntimeError('任务暂存目录已变化，已停止交付')
+        identities = []
+        from .file_snapshot import file_stamp
+        for path in results:
+            info = path.lstat()
+            if stat_is_link(info) or not (stat.S_ISDIR(info.st_mode) or
+                                         (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)):
+                raise RuntimeError('产物类型或链接数异常，已停止交付')
+            identities.append(file_stamp(info))
         relative=[str(p.relative_to(staging)) for p in results]
         details = [ctx.result_details.get(path, auxiliary.get(path, {})) for path in results]
         if commit_id:
@@ -459,6 +499,13 @@ def execute(req,progress=emit):
                 os.fsync(journal.fileno())
         with publication:
             if cancel and cancel.exists(): raise Cancelled('任务已取消')
+            if not owns_stage():
+                raise RuntimeError('任务暂存目录已变化，已停止交付')
+            for path, identity in zip(results, identities, strict=True):
+                ctx.check()
+                if file_stamp(path.lstat()) != identity:
+                    cleanup_safe = False
+                    raise RuntimeError('任务产物已变化，已停止交付')
             if final.exists(): raise FileExistsError(str(final))
             staging.rename(final)
         result = dict(directory=output_path(final),files=[output_path(final/p) for p in relative])
@@ -472,4 +519,4 @@ def execute(req,progress=emit):
             error.omnora_batch_rollback = independent_batch.rolled_back(len(req['inputs']), batch['failures'] if batch else [])
         raise
     finally:
-        if staging.exists(): shutil.rmtree(staging,ignore_errors=True)
+        if cleanup_safe and owns_stage(): shutil.rmtree(staging,ignore_errors=True)

@@ -19,7 +19,7 @@ def reading_document(tmp_path):
     writer.add_blank_page(320, 240)
     writer.add_blank_page(320, 240)
     writer.add_annotation(0, Text(rect=(10, 11, 30, 40), text='ORIGINAL-NOTE-PRIVATE'))
-    writer.add_outline_item('ORIGINAL-BOOKMARK-PRIVATE', 0)
+    writer.add_outline_item(title='ORIGINAL-BOOKMARK-PRIVATE', page_number=0)
     writer.add_metadata({'/Title': 'METADATA-PRIVATE'})
     writer.add_attachment('HIDDEN-ATTACHMENT', b'HIDDEN-ATTACHMENT-PRIVATE')
     writer.write(source)

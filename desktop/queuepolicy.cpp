@@ -27,7 +27,12 @@ qint64 temporaryBudget(const QJsonObject &request)
     if (tool == "doc.pdf" || tool == "doc.office_convert" || tool == "doc.epub_pdf" ||
         (tool == "doc.markdown" && request.value("params").toObject().value("format").toString().toLower() == "pdf"))
         return 640;
-    if (tool == "privacy.office_copy") return 96;
+    if (tool == "privacy.office_copy" || tool == "pdf.render" ||
+        tool == "pdf.binding_check" || tool == "pdf.scan_quality" ||
+        tool == "pdf.duplicate_page_report" || tool == "pdf.text") return 96;
+    // Generation and isolated verification can temporarily coexist.
+    if (tool == "pdf.merge" || tool == "pdf.compress" || tool == "pdf.select" ||
+        tool == "pdf.split" || tool == "pdf.split_groups") return 192;
     return 0;
 }
 

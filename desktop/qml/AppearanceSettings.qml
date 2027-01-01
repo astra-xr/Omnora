@@ -36,6 +36,7 @@ Item {
     signal outputSelected(string directory)
     signal openEngines()
     signal managePlugins()
+    signal reviewDiagnostics()
     signal clearHistory()
     signal openHelpCenter()
 
@@ -275,6 +276,43 @@ Item {
                     Layout.fillWidth: true
                     visible: pane.section === "privacy"
                     spacing: 10
+                    Label {
+                        objectName: "localSecurityCenter"
+                        text: "安全管理中心  ·  " + Qt.application.version
+                        font.weight: Font.DemiBold
+                    }
+                    SettingText {
+                        text: pane.controller.hasBundledEngines
+                            ? "检测到随包引擎。文件解析仅部分隔离，具体任务仍需核对引擎自检结果。"
+                            : "未检测到完整随包引擎。外置引擎的隔离状态未验证。"
+                    }
+                    SettingText {
+                        text: "拾光检索会话  ·  " + (pane.controller.networkMedia?.live ? "运行中" : "未运行")
+                            + "    本地插件  ·  " + (pane.controller.nativePluginsAvailable() ? "可用，授权见插件管理" : "不可用")
+                    }
+                    SettingText {
+                        text: "更新核验  ·  " + (pane.updateService?.message || "本次会话尚无核验结果")
+                        textFormat: Text.PlainText
+                    }
+                    SettingText {
+                        text: "本机程序签名和依赖漏洞库未在此页核验。摘要校验不能确认发布者身份。"
+                    }
+                    Flow {
+                        Layout.fillWidth: true; spacing: 6
+                        GlowButton {
+                            text: "离线引擎自检"
+                            enabled: !pane.controller.inspecting && !pane.waitingForEngines
+                            onClicked: {
+                                pane.section = "engines"
+                                pane.waitingForEngines = true
+                                pane.engineResults = ({})
+                                pane.engineMessage = ""
+                                pane.controller.checkBundledEngines()
+                            }
+                        }
+                        GlowButton { text: "更新详情"; onClicked: pane.section = "updates" }
+                        GlowButton { text: "预览并导出脱敏诊断"; onClicked: pane.reviewDiagnostics() }
+                    }
                     SettingText { text: "处理与任务记录均保存在本机。清除历史会保留原件与已导出的文件。" }
                     Flow {
                         Layout.fillWidth: true; spacing: 6

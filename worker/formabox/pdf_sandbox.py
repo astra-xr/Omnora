@@ -6,6 +6,9 @@ import json
 from math import ceil
 import shutil
 import tempfile
+import time
+import os
+from pathlib import Path
 
 from .core import EngineFailed, checked_path
 from .file_snapshot import read_stable_file, transfer_stable_file
@@ -25,17 +28,46 @@ class InvalidPDF(ValueError):
 
 
 @contextmanager
+def _parser_directory():
+    # Closing a broker job can race Windows releasing a mapped DLL. Do not
+    # let a transient sharing violation mask the timeout or cancellation.
+    path = Path(tempfile.mkdtemp(prefix='omnora-parser-'))
+    identity = path.lstat()
+    try:
+        yield path
+    finally:
+        for delay in (0, .05, .1, .2, .4, .8, 1.6):
+            if delay:
+                time.sleep(delay)
+            try:
+                if not os.path.samestat(identity, path.lstat()):
+                    raise EngineFailed('隔离临时目录已被替换，已停止清理')
+                shutil.rmtree(path)
+                break
+            except FileNotFoundError:
+                if not path.exists():
+                    break
+                raise
+            except PermissionError:
+                if delay == 1.6:
+                    raise
+
+
+@contextmanager
 def _workspace(ctx, broker, source, mode=None, *, reader_action=None, expected=None):
     ctx.check()
     if expected is None:
         expected = source.lstat()
-    with tempfile.TemporaryDirectory(prefix='omnora-parser-') as temp:
-        root = checked_path(temp)
+    with _parser_directory() as temp:
+        root = checked_path(str(temp))
         (root / 'out').mkdir()
         package = broker.parent
         image = mode == 'image'
+        transform = reader_action in ('transform', 'check-transform')
         packages = {'PIL'} if image else {'pypdfium2', 'pypdfium2_raw', 'pypdfium2_cfg'}
-        if mode in METADATA_MODES or reader_action in ('page-labels', 'preflight'):
+        if transform:
+            packages.clear()
+        if mode in METADATA_MODES or reader_action in ('page-labels', 'preflight', 'export', 'extract-pages', 'verify-copy', 'transform', 'check-transform'):
             packages.add('pypdf')
         copy_runtime(ctx, package / 'python', root / 'runtime',
                      lambda rel, folder: python_files(rel, folder, packages),
@@ -43,7 +75,11 @@ def _workspace(ctx, broker, source, mode=None, *, reader_action=None, expected=N
         (root / 'worker').mkdir()
         modules = {'__init__.py', 'office_guard.py'}
         if reader_action:
-            modules.update(('pdfreader.py', 'core.py', 'protocol.py'))
+            modules.update(('core.py', 'protocol.py'))
+            if transform:
+                modules.update(('pdfops.py', 'pdf_raster.py', 'pdf_transform.py'))
+            else:
+                modules.add('pdfreader.py')
             if reader_action == 'page-labels':
                 modules.update(('pdf_page_labels_index.py', 'pdf_duplex_interleave.py'))
         else:

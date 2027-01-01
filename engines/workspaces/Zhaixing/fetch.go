@@ -20,15 +20,21 @@ func address(s string) (*url.URL, error) {
 	if e != nil || u == nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Port() != "" && u.Port() != "80" && u.Port() != "443" {
 		return nil, fmt.Errorf("请使用公开 HTTP 或 HTTPS 网址，仅支持 80 和 443 端口")
 	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !public(ip) {
+		return nil, fmt.Errorf("不允许访问内网或保留地址")
+	}
 	u.Fragment = ""
 	return u, nil
 }
 
-var reserved = []string{"0.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001::/32", "2001:db8::/32", "2002::/16"}
+var reserved = []string{"0.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "192.88.99.0/24", "2001:2::/48", "2001:10::/28", "2001:20::/28", "3fff::/20", "2001::/32", "2001:db8::/32", "2002::/16"}
 
 func public(ip netip.Addr) bool {
+	if ip.Zone() != "" {
+		return false
+	}
 	ip = ip.Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" || ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) {
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) {
 		return false
 	}
 	for _, s := range reserved {
@@ -68,6 +74,7 @@ var client = &http.Client{Timeout: 22 * time.Second, Transport: &http.Transport{
 	if len(via) > 5 {
 		return fmt.Errorf("重定向次数过多")
 	}
+	r.Header.Del("Referer")
 	_, e := address(r.URL.String())
 	return e
 }}
@@ -85,11 +92,14 @@ func fetch(ctx context.Context, raw string, limit int64) ([]byte, string, string
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.7")
 	r, e := client.Do(req)
 	if e != nil {
-		return nil, "", "", e
+		if ctx.Err() != nil {
+			return nil, "", "", ctx.Err()
+		}
+		return nil, "", "", fmt.Errorf("请求失败，请检查网址、重定向或网络连接")
 	}
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
-		return nil, "", "", fmt.Errorf("站点返回 %s，请导入本地 HTML 或检查访问权限", r.Status)
+		return nil, "", "", fmt.Errorf("站点返回 %d，请导入本地 HTML 或检查访问权限", r.StatusCode)
 	}
 	b, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if e != nil {
@@ -115,6 +125,9 @@ func pageBody(ctx context.Context, raw string) (string, string, error) {
 	if e != nil {
 		return "", "", e
 	}
-	s, e := io.ReadAll(io.LimitReader(reader, 12<<20))
+	s, e := io.ReadAll(io.LimitReader(reader, (12<<20)+1))
+	if len(s) > 12<<20 {
+		return "", "", fmt.Errorf("转码后正文超过 12 MiB")
+	}
 	return string(s), final, e
 }

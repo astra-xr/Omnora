@@ -23,12 +23,27 @@ func TestRecordPieces(t *testing.T) {
 		return strings.TrimSpace(w.Body.String())
 	}
 	var start struct{ ID, Path string }
-	for _, mode := range []string{"normal", "unfinished", "collision", "mismatch", "empty"} {
+	for _, mode := range []string{"replaced", "normal", "unfinished", "collision", "mismatch", "empty"} {
 		if e := json.Unmarshal([]byte(call("start", "", 200)), &start); e != nil {
 			t.Fatal(e)
 		}
 		id := start.ID
 		path := start.Path
+		if mode == "replaced" {
+			part := path + ".part"
+			if err := os.Rename(part, part+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(part, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			call("write?id="+id+"&offset=0", "\x1a\x45\xdf\xa3abc", 400)
+			call("finish", fmt.Sprintf("{\"id\":\"%s\",\"size\":0}", id), 400)
+			if b, e := os.ReadFile(part); e != nil || len(b) > 0 {
+				t.Fatal("changed replacement")
+			}
+			continue
+		}
 		if mode == "empty" {
 			call("finish", fmt.Sprintf(`{"id":"%s","size":0}`, id), 400)
 			if _, e := os.Stat(path + ".part"); !os.IsNotExist(e) {
@@ -67,6 +82,18 @@ func TestRecordPieces(t *testing.T) {
 			m.ServeHTTP(w, r)
 			if w.Code != 206 || w.Body.String() != "end" {
 				t.Fatal("range error")
+			}
+			if err := os.Rename(path, path+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("0123456789"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			call("finish", data, 400)
+			w = httptest.NewRecorder()
+			m.ServeHTTP(w, r)
+			if w.Code != 404 {
+				t.Fatal("served replacement")
 			}
 		} else {
 			call("finish", data, 400)

@@ -58,7 +58,7 @@ def compress(ctx,inputs,p):
     for i,f in enumerate(inputs):
         ctx.tick(i,len(inputs),f.name); w=PdfWriter(clone_from=reader(f))
         for page in w.pages: ctx.check(); page.compress_content_streams()
-        w.compress_identical_objects(remove_identicals=True,remove_orphans=True)
+        w.compress_identical_objects()
         out.append(save(w,ctx,f'{i+1:04d}-{f.stem}.pdf'))
     return out
 

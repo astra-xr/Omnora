@@ -9,7 +9,7 @@ from unicodedata import category
 
 from . import pdfreader as reader
 from .core import Context, EngineFailed, checked_path, extended_path
-from .file_snapshot import file_stamp, read_stable_file
+from .file_snapshot import file_stamp, read_stable_file, transfer_stable_file
 from .pdf_sandbox import _workspace
 
 REJECT = '隔离阅读结果无效，请重新打开 PDF'
@@ -239,6 +239,121 @@ def publish_pages(ctx, raw, result, check_source, rollback):
                 rollback.callback(discard, dst, info)
 
 
+def run_reader(ctx, broker, root, data):
+    action = data['action']
+    (root / 'request.json').write_bytes(json.dumps(data, ensure_ascii=False).encode('utf-8'))
+    args = [broker, '--parser', '-I', '-B', '-X', 'utf8', '-m', 'formabox.office_guard', 'reader', '.pdf']
+    with tempfile.TemporaryFile() as stream:
+        try:
+            ctx.run(args, cwd=root, timeout=50 if action == 'pages' else 165, stdout_file=stream)
+        except EngineFailed:
+            raise EngineFailed('无法完成隔离阅读，请检查文档、安装和临时空间') from None
+        ctx.check()
+        stream.seek(0)
+        payload = stream.read(MAX_REPLY + 1)
+    require(len(payload) <= MAX_REPLY)
+    try:
+        reply = json.loads(payload.decode('utf-8'))
+    except (ValueError, RecursionError):
+        raise EngineFailed(REJECT) from None
+    return reply
+
+
+def copy_reply(reply, data, expected_count=None):
+    if isinstance(reply, str):
+        validate_reply(reply, data)
+    require(len(rows(reply, 2)) == 2)
+    count, result = reply
+    integer(count, 1, reader.MAX_PAGES)
+    if expected_count is not None:
+        require(count == expected_count)
+    fields(result, 'layout', 'report')
+    if data['action'] == 'export':
+        validate_reply([count, result['report']], dict(data, action='preflight'))
+    else:
+        require(result['report'] == {})
+    target = len(reader.checked_match_pages(data['pages'], count)) if 'pages' in data else count
+    layout = rows(result['layout'], target)
+    require(len(layout) == target)
+    for item in layout:
+        require(len(rows(item, 3)) == 3)
+        require(all(type(v) in (float, int) and 0.1 <= v <= 100000 for v in item[:2]))
+        require(type(item[2]) is int and item[2] in (0, 90, 180, 270))
+    return count, layout
+
+
+def isolated_export(broker, path, signature, request):
+    action = request['action']
+    bundle = action == 'export-review-bundle'
+    selected = action != 'export'
+    if selected:
+        pages = reader.checked_match_pages(request.get('pages'), reader.MAX_PAGES)
+        data = dict(action='extract-pages', pages=pages)
+        name = 'matched-pages.pdf'
+    else:
+        data = parser_request(dict(request, action='preflight'))
+        data['action'] = 'export'
+        name = 'annotated.pdf'
+    ctx = Context(extended_path(checked_path(request.get('output'))))
+    target = ctx.root / ('reading-review.zip' if bundle else name)
+    if os.path.lexists(target):
+        raise FileExistsError('导出缓存已有同名文件，请重新打开文档')
+    expected = path.lstat()
+
+    def check_source():
+        ctx.check()
+        if (expected.st_size > reader.MAX_BYTES or file_stamp(path.lstat()) != file_stamp(expected)
+                or reader.revision(path) != signature):
+            raise ValueError(CHANGED)
+
+    check_source()
+    with tempfile.TemporaryDirectory(prefix='.pdf-export-', dir=ctx.root) as scratch:
+        folder = Path(scratch)
+        candidate = folder / name
+        with _workspace(ctx, broker, path, reader_action=data['action'], expected=expected) as root:
+            count, layout = copy_reply(run_reader(ctx, broker, root, data), data)
+            check_source()
+            raw = root / 'out' / name
+            info = raw.lstat()
+            require(info.st_nlink == 1 and 0 < info.st_size <= reader.MAX_BYTES)
+            with candidate.open('xb') as stream:
+                size, digest = transfer_stable_file(ctx, raw, REJECT, expected=info, sink=stream, hash_bytes=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+
+        # The second process gets only the copy. Never expose the original, notes
+        # or the first process's output directory to the verifier.
+        check_source()
+        original = candidate.lstat()
+        verify = dict(action='verify-copy', selected=selected)
+        with _workspace(ctx, broker, candidate, reader_action='verify-copy', expected=original) as root:
+            require(transfer_stable_file(ctx, root / 'document.pdf', REJECT, hash_bytes=True) == (size, digest))
+            _, actual = copy_reply(run_reader(ctx, broker, root, verify), verify, len(layout))
+            require(actual == layout)
+        require(transfer_stable_file(ctx, candidate, REJECT, expected=original, hash_bytes=True) == (size, digest))
+        if bundle:
+            reader.export_review_bundle(range(count), path, signature, request, folder, verified=candidate)
+            candidate = folder / target.name
+            original = candidate.lstat()
+            with candidate.open('r+b') as stream:
+                os.fsync(stream.fileno())
+        check_source()
+        require(original.st_nlink == 1 and file_stamp(candidate.lstat()) == file_stamp(original))
+        with ExitStack() as rollback:
+            if os.name == 'nt':
+                candidate.rename(target)
+            else:
+                os.link(candidate, target)
+            rollback.callback(discard, target, original)
+            check_source()
+            require(os.path.samestat(original, target.lstat()))
+            rollback.pop_all()
+        result = dict(export=target.name, size=original.st_size)
+        if selected:
+            result.update(pages=pages, page_count=len(pages))
+        return result
+
+
 def isolated_view(broker, path, signature, request):
     data = parser_request(request)
     action = data['action']
@@ -255,21 +370,7 @@ def isolated_view(broker, path, signature, request):
     check_source()
     with ExitStack() as rollback:
         with _workspace(ctx, broker, path, reader_action=action, expected=expected) as root:
-            (root / 'request.json').write_bytes(json.dumps(data, ensure_ascii=False).encode('utf-8'))
-            args = [broker, '--parser', '-I', '-B', '-X', 'utf8', '-m', 'formabox.office_guard', 'reader', '.pdf']
-            with tempfile.TemporaryFile() as stream:
-                try:
-                    ctx.run(args, cwd=root, timeout=50 if action == 'pages' else 165, stdout_file=stream)
-                except EngineFailed:
-                    raise EngineFailed('无法完成隔离阅读，请检查文档、安装和临时空间') from None
-                ctx.check()
-                stream.seek(0)
-                payload = stream.read(MAX_REPLY + 1)
-            require(len(payload) <= MAX_REPLY)
-            try:
-                reply = json.loads(payload.decode('utf-8'))
-            except (ValueError, RecursionError):
-                raise EngineFailed(REJECT) from None
+            reply = run_reader(ctx, broker, root, data)
             count, result = validate_reply(reply, data)
             if want_pixels and 'pages' in result:
                 publish_pages(ctx, root / 'out/pages.rgb', result, check_source, rollback)

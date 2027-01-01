@@ -24,8 +24,10 @@ assert.deepEqual(pick(['tif', 'tiff']).slice(0, 5),
 assert.ok(pick(['png','jpg']).includes('image.contact_sheet'));
 assert.deepEqual(pick(['ico']).slice(0, 4), ['image.compress', 'image.convert', 'pdf.from_images', 'image.ocr']);
 assert.deepEqual(pick(['srt', 'vtt']), ['subtitle.convert', 'subtitle.shift', 'subtitle.transcript', 'subtitle.edit', 'subtitle.audit_health', 'subtitle.split_at', 'subtitle.merge_duplicates', 'subtitle.clip_range']);
-assert.deepEqual(pick(['docx']), ['doc.pdf', 'privacy.docx_text']);
-assert.deepEqual(pick(['xlsx']), ['doc.pdf', 'doc.sheet_to_word']);
+assert.deepEqual(pick(['docx']), ['doc.pdf', 'privacy.docx_text', 'privacy.office_copy']);
+assert.deepEqual(pick(['xlsx']), ['doc.pdf', 'doc.sheet_to_word', 'privacy.office_copy']);
+assert.deepEqual(pick(['pptx']), ['doc.pdf', 'privacy.office_copy']);
+assert.deepEqual(pick(['docx', 'docx']), ['doc.pdf', 'privacy.docx_text']);
 assert.deepEqual(pick(['xlsx', 'docx']), ['doc.pdf']);
 assert.deepEqual(pick(['zip']), ['file.archive', 'file.unzip', 'file.verify_zip_handoff']);
 assert.deepEqual(pick(['zip', 'tgz']), ['file.archive']);

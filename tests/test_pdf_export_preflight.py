@@ -20,7 +20,7 @@ def document(tmp_path):
     second[NameObject('/RC')] = TextStringObject('<body>旧格式</body>')
     writer.add_annotation(0, Link(rect=area, target_page_index=1))
     writer.add_annotation(0, Rectangle(area))
-    writer.add_outline_item('原书签', 0)
+    writer.add_outline_item(title='原书签', page_number=0)
     writer.write(path)
     request = dict(path=str(path), signature=read_pdf(dict(path=str(path), action='open'))['signature'],
                    annotations=[dict(kind='note', page=1, text='新增便签', rect=[100, 200, 800, 900])],

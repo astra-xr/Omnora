@@ -186,15 +186,16 @@ void PreviewService::previewReader(const QVariantMap &request)
         emit pdfReaderReady(action, {}, QStringLiteral("PDF 与当前阅读文档不符，请重新打开。"), requestId);
         return;
     }
-    if (action == "export")
-        m_readerSize = 0;
-    if (action == "export-notes")
-        m_readerNotesSize = 0;
-    if (action == "export-match-pages")
-        m_readerMatchPagesSize = 0;
-    if (action == "export-review-bundle")
-        m_readerBundleSize = 0;
-    values.insert("output", m_reader->path());
+    const bool exporting = action == "export" || action.startsWith("export-");
+    if (exporting) {
+        m_readerExport = std::make_unique<QTemporaryDir>();
+        m_readerSize = m_readerNotesSize = m_readerMatchPagesSize = m_readerBundleSize = 0;
+        if (!m_readerExport->isValid()) {
+            emit pdfReaderReady(action, {}, QStringLiteral("无法创建 PDF 导出目录"), requestId);
+            return;
+        }
+    }
+    values.insert("output", exporting ? m_readerExport->path() : m_reader->path());
     m_inspection.start("preview-pdf-reader", action == "pages" ? 60000 : 180000,
                        QJsonObject::fromVariantMap(values));
 }
@@ -224,6 +225,7 @@ void PreviewService::clearWorkbench(const QString &kind)
             return;
         }
         retire(std::move(m_reader));
+        retire(std::move(m_readerExport));
         m_readerCache.clear();
         m_readerSourcePath.clear();
         m_readerSourceSignature.clear();
@@ -261,13 +263,13 @@ PreviewService::SavedPreview PreviewService::saveWorkbench(const QString &kind, 
                             {"target_bytes", m_imageResult.value("target")}}, {m_imageInput});
     }
     if (kind == "reader-review-bundle")
-        return savePreview(m_reader.get(), "reading-review.zip", "reading-review.zip", m_readerBundleSize, output, {}, {});
+        return savePreview(m_readerExport.get(), "reading-review.zip", "reading-review.zip", m_readerBundleSize, output, {}, {});
     if (kind == "reader-match-pages")
-        return savePreview(m_reader.get(), "matched-pages.pdf", "matched-pages.pdf", m_readerMatchPagesSize, output, {}, {});
+        return savePreview(m_readerExport.get(), "matched-pages.pdf", "matched-pages.pdf", m_readerMatchPagesSize, output, {}, {});
     if (kind == "reader-notes")
-        return savePreview(m_reader.get(), "reading-notes.md", "reading-notes.md", m_readerNotesSize, output, {}, {});
+        return savePreview(m_readerExport.get(), "reading-notes.md", "reading-notes.md", m_readerNotesSize, output, {}, {});
     if (kind == "reader")
-        return savePreview(m_reader.get(), "annotated.pdf", "annotated.pdf", m_readerSize, output, {}, {m_readerInput});
+        return savePreview(m_readerExport.get(), "annotated.pdf", "annotated.pdf", m_readerSize, output, {}, {m_readerInput});
     return {QStringLiteral("请等待当前编辑的预览完成"), {}, {}};
 }
 
@@ -364,7 +366,10 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
     // InspectionRunner returns its original request; identity is never
     // taken from the worker reply. Reject obsolete output before touching
     // the current document's cache or export state.
-    if (!m_reader || request.value("output").toString() != m_reader->path())
+    const auto operation = request.value("action").toString();
+    const auto *directory = operation == "export" || operation.startsWith("export-")
+                                ? m_readerExport.get() : m_reader.get();
+    if (!m_reader || !directory || request.value("output").toString() != directory->path())
         return;
     if (std::exchange(m_discardReaderPending, false)) {
         clearWorkbench("reader");
@@ -432,7 +437,7 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
         const QString exportName = bundle ? "reading-review.zip" : "matched-pages.pdf";
         const auto reply = result.toObject();
         const auto expectedPages = request.value("pages").toArray();
-        const auto candidate = previewFile(*m_reader, exportName);
+        const auto candidate = previewFile(*directory, exportName);
         const auto size = row.value("size").toLongLong();
         if (reply.value("export").toString() != exportName ||
             request.value("signature") != reply.value("signature") ||
@@ -448,7 +453,7 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
     }
     if (error.isEmpty() && action == "export-notes") {
         const auto reply = result.toObject();
-        const auto candidate = previewFile(*m_reader, "reading-notes.md");
+        const auto candidate = previewFile(*directory, "reading-notes.md");
         const auto size = row.value("size").toLongLong();
         if (reply.value("export").toString() != "reading-notes.md" ||
             request.value("signature") != reply.value("signature") ||
@@ -463,9 +468,11 @@ void PreviewService::finishReader(const QJsonObject &request, const QJsonValue &
         row.remove("export");
     }
     if (error.isEmpty() && action == "export") {
-        const auto candidate = previewFile(*m_reader, "annotated.pdf");
+        const auto candidate = previewFile(*directory, "annotated.pdf");
         const auto size = row.value("size").toLongLong();
-        if (candidate.isEmpty() || size <= 0 || QFileInfo(candidate.toLocalFile()).size() != size)
+        if (candidate.isEmpty() || size <= 0 || size > 256LL * 1024 * 1024 ||
+            row.value("export").toString() != "annotated.pdf" ||
+            request.value("signature").toString() != signature || QFileInfo(candidate.toLocalFile()).size() != size)
             error = QStringLiteral("PDF 导出结果无效");
         else {
             m_readerSize = size;

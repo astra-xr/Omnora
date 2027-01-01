@@ -70,7 +70,7 @@ def test_original_pdf_annotation_edit_and_remove_writes_a_copy(tmp_path):
     writer.add_blank_page(400, 400)
     writer.add_annotation(0, Text(rect=(10, 10, 40, 40), text='Original note'))
     writer.add_annotation(0, Rectangle((70, 70, 100, 100)))
-    writer.add_outline_item('Keep', 0)
+    writer.add_outline_item(title='Keep', page_number=0)
     writer.write(source)
     original = source.read_bytes()
     dest = tmp_path / 'preview'

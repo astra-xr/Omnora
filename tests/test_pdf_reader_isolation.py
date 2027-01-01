@@ -18,7 +18,7 @@ def document(tmp_path):
     writer.add_blank_page(160, 100)
     writer.add_blank_page(140, 110).rotate(90)
     writer.add_annotation(1, Text(rect=(10, 20, 30, 40), text='阅读😀'))
-    writer.add_outline_item('第二页', 1)
+    writer.add_outline_item(title='第二页', page_number=1)
     writer.write(source)
     cache = tmp_path / 'cache'
     cache.mkdir()
@@ -176,3 +176,79 @@ def test_untrusted_page_reply(row):
 def test_untrusted_reader_reply(req, result):
     with pytest.raises(EngineFailed):
         sandbox.validate_reply([1, result], req)
+
+
+@pytest.mark.parametrize('action', ['export', 'export-match-pages', 'export-review-bundle'])
+def test_copy_verifier_stages_only_generated_document(document, broker, action):
+    source = Path(document['path'])
+    before = source.read_bytes()
+    request = dict(document, action=action, annotations=[], bookmarks=[dict(title='书签', page=1)], pages=[1])
+    result = pdfreader.read_pdf(request)
+    assert len(broker) == 2 and broker[1][1] == dict(action='verify-copy', selected=action != 'export')
+    assert broker[0][0] != broker[1][0] and not any(root.exists() for root, _ in broker)
+    if action != 'export':
+        assert broker[0][1] == dict(action='extract-pages', pages=[1])
+    target = Path(document['output']) / result['export']
+    assert target.stat().st_size == result['size'] > 0
+    with pytest.raises(FileExistsError):
+        pdfreader.read_pdf(request)
+    assert len(broker) == 2 and source.read_bytes() == before
+
+
+@pytest.mark.parametrize('fault', ['cancel', 'timeout', 'modify', 'replace', 'delete', 'capacity',
+                                   'race', 'corrupt', 'wrong-layout', 'write', 'flush', 'commit'])
+def test_no_delivery_after_failure(document, broker, monkeypatch, fault):
+    source = Path(document['path'])
+    before = source.read_bytes()
+    cache = Path(document['output'])
+    target = cache / 'matched-pages.pdf'
+    original = sandbox.run_reader
+
+    def fail(*args, **kwargs):
+        raise OSError(28, 'controlled test quota')
+
+    def stage(ctx, program, root, data):
+        if data['action'] == 'verify-copy':
+            if fault == 'cancel':
+                raise Cancelled()
+            if fault == 'timeout':
+                raise TimeoutError()
+            if fault == 'modify':
+                source.write_bytes(before + b'changed')
+            if fault == 'replace':
+                temp = source.with_suffix('.replacement')
+                temp.write_bytes(before)
+                temp.replace(source)
+            if fault == 'delete':
+                source.unlink()
+            if fault == 'race':
+                target.write_bytes(b'owned elsewhere')
+            if fault == 'commit':
+                if sandbox.os.name == 'nt':
+                    monkeypatch.setattr(Path, 'rename', fail)
+                else:
+                    monkeypatch.setattr(sandbox.os, 'link', fail)
+        reply = original(ctx, program, root, data)
+        if data['action'] == 'extract-pages':
+            if fault == 'corrupt':
+                (root / 'out/matched-pages.pdf').write_bytes(b'bad')
+            if fault == 'write':
+                monkeypatch.setattr(sandbox, 'transfer_stable_file', fail)
+        elif fault == 'wrong-layout':
+            reply[1]['layout'][0][2] = 180
+        return reply
+
+    if fault == 'capacity':
+        monkeypatch.setattr(pdf_sandbox.shutil, 'disk_usage', lambda root: type('Usage', (), {'free': 0})())
+    if fault == 'flush':
+        monkeypatch.setattr(sandbox.os, 'fsync', fail)
+    monkeypatch.setattr(sandbox, 'run_reader', stage)
+    with pytest.raises((ValueError, EngineFailed, Cancelled, OSError)):
+        pdfreader.read_pdf(dict(document, action='export-match-pages', pages=[1]))
+    assert not any(root.exists() for root, _ in broker)
+    if fault == 'race':
+        assert list(cache.iterdir()) == [target] and target.read_bytes() == b'owned elsewhere'
+    else:
+        assert not list(cache.iterdir())
+    if fault not in ('modify', 'delete'):
+        assert source.read_bytes() == before

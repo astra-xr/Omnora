@@ -12,12 +12,13 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 from time import monotonic
 
-from . import __version__
-from .core import Cancelled, checked_path, display_path, stat_is_link
+from . import __version__, update_authenticode, update_signature
+from .core import Cancelled, checked_path, display_path, extended_path, stat_is_link
 from .file_snapshot import file_stamp, read_stable_file
 from .update_release import open_release, validate_asset
 
@@ -80,7 +81,8 @@ def _destination(request, asset):
 def _internet_zone(part, *, create=False):
     # Mark only our fresh staging file, never an existing user's file. Keep
     # Windows' Internet provenance even though a browser did not do the download.
-    zone = Path(str(part) + ':Zone.Identifier')
+    # The stream suffix can exceed MAX_PATH even when the EXE itself fits.
+    zone = extended_path(Path(str(part) + ':Zone.Identifier'))
     try:
         if create:
             with zone.open('xb') as stream:
@@ -187,7 +189,7 @@ def _recheck(cache_id, target, cancel, asset, check):
         # A miss is not permission to remove or alter an older file. Timeout
         # and cancellation are rechecked by the caller before any fallback.
         return None
-    return package
+    return package, verified, before
 
 
 def download(request, progress, *, transport=open_release):
@@ -199,9 +201,13 @@ def download(request, progress, *, transport=open_release):
     except ValueError:
         raise DownloadError('未找到可信的较新版本安装包，请重新检查更新。') from None
 
+    signed_start = update_signature.time() if 'proof' in asset else None
+
     def revalidate():
         # A long transfer or a cache check may straddle signature expiry.
         try:
+            if signed_start is not None and update_signature.time() + 2 < signed_start:
+                raise ValueError
             validate_asset(asset, request['current'])
         except ValueError:
             raise DownloadError('安装包的更新签名已失效，请重新检查更新。') from None
@@ -218,6 +224,24 @@ def download(request, progress, *, transport=open_release):
         if monotonic() >= deadline:
             raise DownloadError('下载已超时，请稍后重试。')
 
+    def finish(package, verified, directory):
+        pin = update_signature.PUBLISHER_CERT_SHA256
+        if pin is not None:
+            try:
+                update_authenticode.verify(package, pin)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                raise DownloadError('无法验证安装包的 Windows 发布者证书及时间戳。') from None
+        revalidate()
+        check()
+        if not os.path.samestat(directory, _directory(str(package.parent)).stat()):
+            raise DownloadError(CHANGED)
+        if os.name == 'nt':
+            _internet_zone(package)
+        current = package.lstat()
+        if stat_is_link(current) or current.st_nlink != 1 or file_stamp(current) != file_stamp(verified):
+            raise DownloadError(CHANGED)
+        return str(package)
+
     check()
     if 'cache_id' in request:
         cached = _recheck(request['cache_id'], target, cancel, asset, check)
@@ -225,8 +249,7 @@ def download(request, progress, *, transport=open_release):
         if not os.path.samestat(before, _directory(str(folder)).stat()):
             raise DownloadError(CHANGED)
         if cached:
-            revalidate()
-            return str(cached)
+            return finish(*cached)
     # No second full-size allocation is required to reuse a verified package.
     if shutil.disk_usage(folder).free < asset['size']:
         raise DownloadError('可用空间不足，无法下载完整安装包。')
@@ -264,7 +287,20 @@ def download(request, progress, *, transport=open_release):
                 pending = part.lstat()
                 if not stat_is_link(pending) and os.path.samestat(original, pending):
                     part.unlink()
-    return str(target)
+    try:
+        # Re-open the final name after no-replace publication. Verify both file
+        # identity and bytes even on filesystems with coarse modification times.
+        if not os.path.samestat(before, _directory(str(folder)).stat()):
+            raise DownloadError(CHANGED)
+        return finish(target, _verify_disk(target, verified, asset, check), before)
+    except Exception:
+        with suppress(OSError, ValueError):
+            pending = target.lstat()
+            if (not stat_is_link(pending) and pending.st_nlink == 1
+                    and os.path.samestat(original, pending)
+                    and os.path.samestat(before, _directory(str(folder)).stat())):
+                target.unlink()
+        raise
 
 
 def _unique(pairs):

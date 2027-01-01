@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTransfer(t *testing.T) {
@@ -38,12 +40,30 @@ func TestTransfer(t *testing.T) {
 	mu.Unlock()
 	url, key, _ := strings.Cut(raw, "/#")
 	dev := secret()
-	c := http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
-		if fmt.Sprintf("%X", sha256.Sum256(cs.PeerCertificates[0].Raw)) != fp {
-			return fmt.Errorf("wrong test certificate")
-		}
-		return nil
-	}}}}
+	mismatch := errors.New("wrong test certificate")
+	// This fixture uses the out-of-band leaf pin as its trust anchor.
+	client := func(pin string) *http.Client {
+		return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 || fmt.Sprintf("%X", sha256.Sum256(cs.PeerCertificates[0].Raw)) != pin {
+					return mismatch
+				}
+				return nil
+			},
+		}}}
+	}
+	rejected := client(strings.Repeat("0", 64))
+	defer rejected.CloseIdleConnections()
+	resp, err := rejected.Post(url+"/api/list", "application/json", nil)
+	if resp != nil {
+		resp.Body.Close()
+		t.Fatal("wrong pin reached HTTP")
+	}
+	if !errors.Is(err, mismatch) {
+		t.Fatal("expected leaf pin rejection", err)
+	}
+	c := client(fp)
+	defer c.CloseIdleConnections()
 	call := func(route, body string, want int) string {
 		r, _ := http.NewRequest("POST", url+"/api/"+route, strings.NewReader(body))
 		r.Header.Set("X-Session", key)
@@ -63,6 +83,10 @@ func TestTransfer(t *testing.T) {
 	pin := strings.Trim(call("pair", "", 200), "\"")
 	host("approve?allow=yes&code=" + pin)
 	call("list", "", 200)
+	validKey := key
+	key = secret()
+	call("list", "", 403)
+	key = validKey
 	var init struct {
 		ID     string
 		Offset int
@@ -70,6 +94,7 @@ func TestTransfer(t *testing.T) {
 	json.Unmarshal([]byte(call("new", `{"name":"../文件.txt","size":6}`, 200)), &init)
 	id := init.ID
 	call("chunk?id="+id+"&offset=0", "abc", 200)
+	c.CloseIdleConnections() // The next request must use a new TLS connection.
 	call("chunk?id="+id+"&offset=0", "xyz", 400)
 	json.Unmarshal([]byte(call("new", `{"resume":"`+id+`","name":"../文件.txt","size":6}`, 200)), &init)
 	if init.Offset != 3 || init.ID != id {

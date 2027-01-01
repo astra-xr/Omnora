@@ -775,8 +775,8 @@ def run_suite(root):
     for width, height in [(595, 842), (612, 792), (612, 792)]:
         writer.add_blank_page(width, height)
     writer.add_annotation(0, Text(rect=(100, 100, 130, 130), text='Smoke note'))
-    writer.add_outline_item('Intro', 0)
-    writer.add_outline_item('Answers', 2)
+    writer.add_outline_item(title='Intro', page_number=0)
+    writer.add_outline_item(title='Answers', page_number=2)
     writer.write(study)
     check('pdf.annotations_markdown', [study], lambda p: 'Smoke note' in p[0].read_text(encoding='utf-8'))
     check('pdf.study_editions', [study], lambda p: [pdf_pages(file) for file in p] == [2, 1], {'answer_pages': '3'})

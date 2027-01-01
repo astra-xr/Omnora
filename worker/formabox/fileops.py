@@ -1,6 +1,6 @@
 from .core import *
 from .rename_files import preview_rename, run_rename
-import zipfile, stat, mimetypes
+import zipfile, mimetypes
 
 @tool('file.hash','文件','文件哈希校验',[param('algorithm','算法','sha256','choice',['sha256','sha512','sha1','md5']),param('expected','预期值（单文件，可空）','')])
 def hashes(ctx,inputs,p):
@@ -184,38 +184,32 @@ def zip_files(ctx,inputs,p):
 
 @tool('file.unzip','文件','安全解压 ZIP',[param('max_mib','最大解压 MiB','4096','number')])
 def unzip(ctx,inputs,p):
+    from .delivery_verify import BoundedZipReader
+    from .studio_files import archive_directory, verify_member, zip_members
     cap=integer(p,'max_mib',1,1048576)*1024**2; total=0; entries=0; results=[]
     for i,f in enumerate(inputs):
-        root=ctx.path(f'{i+1:04d}-{f.stem}'); root.mkdir(); used={}; explicit=set()
-        with zipfile.ZipFile(f) as z:
+        root=ctx.path(f'{i+1:04d}-{f.stem}'); root.mkdir()
+        with f.open('rb') as stream, zipfile.ZipFile(BoundedZipReader(stream)) as z:
             infos=z.infolist()
             entries+=len(infos)
             if entries>100000: raise ValueError('ZIP 条目过多')
             if sum(x.file_size for x in infos)+total>cap: raise ValueError('超出解压大小限制')
-            for info in infos:
-                ctx.check(); name=info.filename.replace('\\','/'); parts=name.rstrip('/').split('/')
-                if not parts: raise ValueError('无效 ZIP 路径')
-                mode=info.external_attr>>16
-                if info.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT or stat.S_IFMT(mode) not in (0,stat.S_IFREG,stat.S_IFDIR):
-                    raise ValueError('ZIP 含特殊文件')
-                if stat.S_IFMT(mode) and stat.S_ISDIR(mode) != info.is_dir():
-                    raise ValueError('ZIP 条目类型无效')
-                for depth, part in enumerate(parts, 1):
-                    safe_name(part)
-                    original=tuple(parts[:depth]); key=tuple(x.casefold() for x in original)
-                    directory=depth<len(parts) or info.is_dir()
-                    entry=(original,directory)
-                    if used.setdefault(key,entry)!=entry: raise ValueError('ZIP 路径冲突')
-                if key in explicit: raise ValueError('ZIP 路径冲突')
-                explicit.add(key)
-                dest=root.joinpath(*parts)
-                if info.is_dir(): dest.mkdir(parents=True,exist_ok=True); continue
-                dest.parent.mkdir(parents=True,exist_ok=True)
+            for name, _, _, info in zip_members(z, limit=100000, allow_dot_root=False):
+                ctx.check()
+                parts = name.split('/')
+                if info.is_dir():
+                    archive_directory(root, parts)
+                    continue
+                dest = archive_directory(root, parts[:-1]) / parts[-1]
                 with z.open(info) as src,dest.open('xb') as out:
+                    identity = os.fstat(out.fileno())
                     for b in iter(lambda:src.read(1024**2),b''):
                         ctx.check(); total+=len(b)
                         if total>cap: raise ValueError('超出解压大小限制')
                         out.write(b)
+                verify_member(dest, identity)
+                if dest.stat().st_size != info.file_size:
+                    raise ValueError('ZIP 成员大小校验失败')
         results.append(root)
     return results
 

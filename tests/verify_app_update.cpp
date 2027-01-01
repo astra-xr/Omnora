@@ -38,12 +38,21 @@ int respond(const QString &mode)
             const auto digest = fixture.startsWith("reuse")
                 ? QString::fromLatin1(QCryptographicHash::hash("testfile", QCryptographicHash::Sha256).toHex())
                 : QString(64, 'a');
+            QJsonObject asset{{"version", TEST_OMNORA_NEWER}, {"name", fileName},
+                              {"size", 8}, {"sha256", digest},
+                              {"url", fixture == "wrongHost" ? "https://invalid.test/untrusted.exe" : official}};
+            if (fixture.startsWith("signed")) {
+                // Simulated trusted-worker response tests desktop policy only.
+                // Real test-key verification lives in test_update_signature.py.
+                const auto now = QDateTime::currentSecsSinceEpoch();
+                asset.insert("proof", QJsonObject{{"issued", now - (fixture == "signedReplay" ? 7200 : 60)},
+                                                   {"expires", now + 3600}, {"signature", QString(128, 'a')}});
+                if (fixture == "signedChanged") asset.insert("sha256", QString(64, 'b'));
+            }
             emitReply({{"status", "update"}, {"version", TEST_OMNORA_NEWER},
                 {"notes", fixture == "oversize" ? QString(4097, 'a') : QStringLiteral("可用说明")},
                 {"notes_truncated", fixture == "oversize"}, {"published_at", "2024-02-30T25:00:00Z"},
-                {"asset", QJsonObject{{"version", TEST_OMNORA_NEWER}, {"name", fileName},
-                    {"size", 8}, {"sha256", digest},
-                    {"url", fixture == "wrongHost" ? "https://invalid.test/untrusted.exe" : official}}}});
+                {"asset", asset}});
         }
         return 0;
     }
@@ -318,6 +327,26 @@ int main(int argc, char **argv)
     REQUIRE(inCache().size() == 2 && QSettings().value(cacheKey).toString() != id);
     REQUIRE(changed.open(QIODevice::ReadOnly) && changed.readAll() == "badbytes");
     changed.close();
+    REQUIRE(next->message().contains(QStringLiteral("未验证发布者身份")));
+    const auto receiptKey = QStringLiteral("updates/verifiedSignatureV1");
+    auto authenticated = make("signed", true);
+    authenticated->check();
+    REQUIRE(waitFor([&]{ return !authenticated->busy(); }) && authenticated->canDownload());
+    REQUIRE(!QSettings().contains(receiptKey));
+    authenticated->download();
+    REQUIRE(waitFor([&]{ return !authenticated->busy(); }) && authenticated->hasDownload());
+    REQUIRE(authenticated->message().contains("Ed25519") && QSettings().contains(receiptKey));
+    for (const auto bad : {"unsigned", "signedReplay", "signedChanged"}) {
+        auto rejected = make(bad, true);
+        rejected->check();
+        REQUIRE(waitFor([&]{ return !rejected->busy(); }) && rejected->status() == "manual");
+        REQUIRE(!rejected->canDownload());
+    }
+    auto receipt = QJsonDocument::fromJson(QSettings().value(receiptKey).toByteArray()).object();
+    receipt.insert("verified", QDateTime::currentSecsSinceEpoch() + 3600);
+    QSettings().setValue(receiptKey, QJsonDocument(receipt).toJson());
+    authenticated->openDownloadFolder();
+    REQUIRE(authenticated->status() == "manual" && !authenticated->hasDownload());
     qInfo("Update bridge passed: explicit check/download, verified reuse after restart, stale fallback, path guards, temp cleanup and cancel.");
     return 0;
 }

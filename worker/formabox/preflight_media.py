@@ -24,7 +24,7 @@ def inspect_document(tool, path, params, context=None):
         from pypdf.errors import PyPdfError
         from .pdf_sandbox import EncryptedPDF, InvalidPDF, isolated_count
         count = None
-        if tool == 'pdf.render':
+        if tool != 'pdf.decrypt':
             try:
                 count = isolated_count(context or Context(path.parent), path)
             except EncryptedPDF as exc:

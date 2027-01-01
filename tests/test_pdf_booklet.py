@@ -53,7 +53,7 @@ def write_source(path, n=4, *, geometry=False, password=None, layers=False, exte
     if n:
         writer.add_metadata({'/Title': 'SOURCE-ONLY-TITLE'})
         writer.add_attachment('SOURCE-ONLY.txt', b'SOURCE-ONLY-ATTACHMENT')
-        writer.add_outline_item('SOURCE-ONLY-OUTLINE', 0)
+        writer.add_outline_item(title='SOURCE-ONLY-OUTLINE', page_number=0)
         writer.add_annotation(0, Text(rect=(8, 9, 40, 32), text='SOURCE-ONLY-ANNOTATION'))
         writer.add_annotation(0, Link(rect=(8, 9, 40, 32), target_page_index=0))
         writer.root_object[NameObject('/OpenAction')] = ArrayObject(

@@ -22,15 +22,15 @@ def fixture(path, outline=None):
             page.cropbox = RectangleObject((2, 3, 800, 580))
             page.rotate(90)
     if outline == 'unordered':
-        pdf.add_outline_item('Later', 3)
-        pdf.add_outline_item('Earlier', 1)
+        pdf.add_outline_item(title='Later', page_number=3)
+        pdf.add_outline_item(title='Earlier', page_number=1)
     elif outline:
-        first = pdf.add_outline_item('First', 1)
-        pdf.add_outline_item('Sub A', 1, parent=first)
-        pdf.add_outline_item('Sub B', 2, parent=first)
-        second = pdf.add_outline_item('Second', 3)
-        pdf.add_outline_item('Same destination', 3)
-        pdf.add_outline_item('Sub C', 4, parent=second)
+        first = pdf.add_outline_item(title='First', page_number=1)
+        pdf.add_outline_item(title='Sub A', page_number=1, parent=first)
+        pdf.add_outline_item(title='Sub B', page_number=2, parent=first)
+        second = pdf.add_outline_item(title='Second', page_number=3)
+        pdf.add_outline_item(title='Same destination', page_number=3)
+        pdf.add_outline_item(title='Sub C', page_number=4, parent=second)
     pdf.write(path)
     return path
 

@@ -351,7 +351,8 @@ def apply_existing_edits(writer, removed, text_edits):
         items = writer.pages[page]['/Annots']
         items[:] = [value for index, value in enumerate(items) if index not in indexes]
     if removed:
-        writer.compress_identical_objects(remove_identicals=False, remove_orphans=True)
+        from .core import remove_unused_pdf_objects
+        remove_unused_pdf_objects(writer)
 
 
 def bookmark_fields(bookmark, count):
@@ -403,9 +404,9 @@ def annotated_copy(document, source, request, output=None):
         for index, annotation in native:
             writer.add_annotation(index, annotation)
         if outline:
-            parent = writer.add_outline_item('万象书签', outline[0][1])
+            parent = writer.add_outline_item(title='万象书签', page_number=outline[0][1])
             for title, index in outline:
-                writer.add_outline_item(title, index, parent=parent)
+                writer.add_outline_item(title=title, page_number=index, parent=parent)
         writer.write(path)
     return dict(export=path.name, size=path.stat().st_size)
 
@@ -510,7 +511,7 @@ def checked_match_pages(pages, count):
     return indexes
 
 
-def export_match_pages(document, source, signature, request, output):
+def export_match_pages(document, source, signature, request, output, *, staged=False):
     from pypdf import PageObject, PdfReader, PdfWriter
 
     count = len(document)
@@ -535,6 +536,11 @@ def export_match_pages(document, source, signature, request, output):
                 page = PageObject()
                 page.update({key: value for key, value in original.pages[index].items() if key in kept})
                 writer.add_page(page)
+            if staged:
+                # The AppContainer can create files but cannot rename or delete them.
+                with target.open('xb') as stream:
+                    writer.write(stream)
+                return
             with new_export_file(output, 'matched-pages') as stream:
                 temporary = Path(stream.name)
                 writer.write(stream)
@@ -553,7 +559,7 @@ def export_match_pages(document, source, signature, request, output):
     return dict(export=target.name, size=size, page_count=len(indexes), pages=indexes)
 
 
-def export_review_bundle(document, source, signature, request, output):
+def export_review_bundle(document, source, signature, request, output, *, verified=None):
     count = len(document)
     indexes = checked_match_pages(request.get('pages'), count)
     notes, _ = prepare_reading_notes(source, count,
@@ -565,13 +571,18 @@ def export_review_bundle(document, source, signature, request, output):
     temporary = None
     try:
         with review_workspace(output) as scratch:
-            selected = export_match_pages(document, source, signature, request, scratch)
+            if verified is None:
+                selected = export_match_pages(document, source, signature, request, scratch)
+                pdf_path = scratch / selected['export']
+            else:
+                pdf_path = verified
+                selected = dict(size=pdf_path.stat().st_size)
             if selected['size'] + len(notes) + len(mapping) > MAX_BYTES:
                 raise ValueError('复习包内容超过 256 MiB')
             with new_export_file(output, 'reading-review') as stream:
                 temporary = Path(stream.name)
                 with ZipFile(stream, 'w', compression=ZIP_DEFLATED, compresslevel=3) as archive:
-                    with (scratch / selected['export']).open('rb') as source_pdf, \
+                    with pdf_path.open('rb') as source_pdf, \
                             archive.open('selected-pages.pdf', 'w') as member:
                         copyfileobj(source_pdf, member, 1024 * 1024)
                     archive.writestr(ZipInfo('reading-notes.md'), notes)
@@ -630,15 +641,18 @@ def read_view(document, path, request, *, staged=False):
     raise ValueError('未知的 PDF 阅读操作')
 
 
-def staged_reader(source):
+def staged_reader(source, request=None):
     """The isolated parser has no access to the caller's paths or cache."""
     import errno
     import json
-    request = json.loads(Path('request.json').read_bytes())
+    if request is None:
+        request = json.loads(Path('request.json').read_bytes())
     try:
         with closing(pdfium.PdfDocument(str(source))) as doc:
             if not 1 <= len(doc) <= MAX_PAGES:
                 return 'count'
+            if request['action'] in ('export', 'extract-pages', 'verify-copy'):
+                return [len(doc), staged_copy(doc, source, request)]
             return [len(doc), read_view(doc, source, request, staged=True)]
     except pdfium.PdfiumError as exc:
         return 'encrypted' if getattr(exc, 'err_code', None) == raw.FPDF_ERR_PASSWORD else 'invalid'
@@ -646,6 +660,32 @@ def staged_reader(source):
         return 'space' if exc.errno == errno.ENOSPC else 'invalid'
     except (ValueError, OverflowError, IndexError, KeyError, RecursionError):
         return 'invalid'
+
+
+def staged_copy(document, source, request):
+    """Run inside a single-document container. Only fixed filenames may be created."""
+    action = request['action']
+    indexes = range(len(document))
+    report = {}
+    if action == 'export':
+        report = annotated_copy(document, source, request)
+        annotated_copy(document, source, request, Path('out'))
+    elif action == 'extract-pages':
+        indexes = checked_match_pages(request['pages'], len(document))
+        export_match_pages(document, source, revision(source), request, Path('out'), staged=True)
+    else:
+        from pypdf import PdfReader
+        with source.open('rb') as stream:
+            copy = PdfReader(stream, strict=True)
+            if copy.is_encrypted or len(copy.pages) != len(document):
+                raise ValueError('PDF 副本页数异常')
+            if request['selected'] and any('/Annots' in p for p in copy.pages):
+                raise ValueError('选页副本不应包含批注')
+    layout = []
+    for index in indexes:
+        with closing(document[index]) as page:
+            layout.append([*page.get_size(), page.get_rotation()])
+    return dict(layout=layout, report=report)
 
 
 def read_pdf(request):
@@ -668,7 +708,13 @@ def read_pdf(request):
                 notes = prepare_reading_notes(path, count, request)
                 result = write_reading_notes(path, signature, output, notes)
             return dict(result, signature=signature)
-    elif action not in ('export-review-bundle', 'export-match-pages', 'export'):
+    elif action in ('export-review-bundle', 'export-match-pages', 'export'):
+        from . import pdf_sandbox
+        if broker := pdf_sandbox.packaged_broker():
+            from .pdf_reader_sandbox import isolated_export
+            result = isolated_export(broker, path, signature, request)
+            return dict(result, signature=signature)
+    else:
         raise ValueError('未知的 PDF 阅读操作')
     try:
         pdf = pdfium.PdfDocument(str(path))

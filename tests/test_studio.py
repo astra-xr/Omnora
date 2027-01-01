@@ -112,7 +112,7 @@ def test_pdf_reader_searches_and_writes_portable_annotations(tmp_path):
     writer.pages[0].cropbox.lower_left = (10, 12)
     writer.pages[0].cropbox.upper_right = (385, 268)
     writer.add_blank_page(240, 320)
-    writer.add_outline_item('原目录', 0)
+    writer.add_outline_item(title='原目录', page_number=0)
     writer.write(source)
     original = source.read_bytes()
     folder = tmp_path / '预览'

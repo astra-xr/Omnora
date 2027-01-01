@@ -8,7 +8,9 @@ from time import perf_counter
 from unittest.mock import patch
 
 from PIL import Image
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
+from io import BytesIO
+from zipfile import ZipFile
 from pypdf.annotations import Text, Rectangle
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 import pypdfium2 as pdfium
@@ -34,7 +36,7 @@ def fixture(path):
         page.rotate(i % 4 * 90)
     writer.add_annotation(1, Text(rect=(10, 20, 30, 40), text='中文便签😀'))
     writer.add_annotation(1, Rectangle((40, 50, 120, 170)))
-    writer.add_outline_item('目录', 1)
+    writer.add_outline_item(title='目录', page_number=1)
     writer.set_page_label(0, 4, style='/r')
     writer.write(path)
 
@@ -159,6 +161,37 @@ def check():
                 raise AssertionError('ignored cancellation')
         assert source.read_bytes() == original
         print('PASS cancellation after launch, cache empty, source intact', flush=True)
+
+        for action in ('export', 'export-match-pages', 'export-review-bundle'):
+            req = dict(base, **actions[-1], pages=[1, 3])
+            req['action'] = action
+            workspaces.clear()
+            with patch.object(Context, 'run', trace), patch.object(pdfium, 'PdfDocument', side_effect=AssertionError), \
+                    patch('pypdf.PdfReader', side_effect=AssertionError):
+                result = read_pdf(req)
+            assert len(workspaces) == 2 and workspaces[0] != workspaces[1]
+            assert not any(p.exists() for p in workspaces)
+            out = cache / result['export']
+            payload = out.read_bytes()
+            assert result['size'] == len(payload)
+            if action == 'export-review-bundle':
+                with ZipFile(out) as archive:
+                    assert set(archive.namelist()) == {'selected-pages.pdf', 'reading-notes.md', 'page-map.csv'}
+                    assert '重点' in archive.read('reading-notes.md').decode('utf8')
+                    assert archive.read('page-map.csv') == b'source_page,bundle_page\n2,1\n4,2\n'
+                    payload = archive.read('selected-pages.pdf')
+            copy = PdfReader(BytesIO(payload), strict=True)
+            if action == 'export':
+                assert len(copy.pages) == 5 and len(copy.pages[1]['/Annots']) == 2
+                assert copy.pages[1]['/Annots'][0].get_object()['/Contents'] == '新便签'
+                assert copy.pages[1]['/Annots'][1].get_object()['/Subtype'] == '/Highlight'
+                assert copy.outline[-1][0].title == '重点'
+            else:
+                assert [p.rotation for p in copy.pages] == [90, 270]
+                assert [p.extract_text() for p in copy.pages] == ['Omnora page 1', 'Omnora page 3']
+                assert all('/Annots' not in p for p in copy.pages)
+            assert source.read_bytes() == original
+            print('PASS isolated generation and independent validation', action, flush=True)
 
 
 if __name__ == '__main__':

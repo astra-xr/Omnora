@@ -1,8 +1,14 @@
 # 接手指南
 
-## 3.1.5 · 本地开发
+## 3.1.6 · 本地旁装
 
-本机使用独立的 `build/Omnora-3.1.5-dev`。先看[本机记录](LOCAL-3.1.5.md)。源码变更后还需将 worker 同步到开发目录。用该目录的 Python 执行 `tests/check_packaged_pdf_preview.py` 和 `tests/check_packaged_pdf_render.py` 验证真实 AppContainer。只运行源码测试不会进入 Windows 隔离路径。日常根启动器和 3.1.4 正式下载保持原状。
+本机验收目录为 `build/Omnora-3.1.6-local-x64`，安装包与配套清单位于 `build/Omnora-3.1.6-delivery`。构建目录为 `.dev/p316/release`。先读[本机记录](LOCAL-3.1.6.md)和[未结项](NEXT.md)。本地环境没有 Git 元数据，按[变更清单](FILES-3.1.6.md)和本地快照追踪。公开版本为 [3.1.5](RELEASE-3.1.5.md)。
+
+重新验收时使用独立的空目录，保持交付目录和原安装不变。应从新安装包生成并比对 SBOM，同时核对 Go 模块、实际 Python 依赖与源码。桌面恢复、安装器、安装态冒烟及性能测量应串行执行，另存压力测试结果。
+
+## 3.1.5 · 历史开发目录
+
+保留 `build/Omnora-3.1.5-dev` 用于兼容性对照。见[本机记录](LOCAL-3.1.5.md)。用对应目录的 Python 执行 `tests/check_packaged_pdf_preview.py` 和 `tests/check_packaged_pdf_render.py` 验证真实 AppContainer。只运行源码测试不会进入 Windows 隔离路径。
 
 桌面端可以用 `Omnora.exe --verify-pdf-workbench` 单独重跑工作台和工作流审批，覆盖扫描质量报告对比、页码回跳和源文件变化后的拒绝操作。用 `--verify-pdf-reader` 单独运行阅读器、图片工作台及关联项目检查。随包 Python 运行 `tests/check_packaged_pdf_reader.py`，对照合并首屏和分开请求的结果及时间，核对隔离渲染与直接渲染的像素、坐标和批注。复测时同时查看退出码和标准错误日志。完整桌面回归另跑 `--verify-runtime`。见[测试命令](../TESTING.md)。
 

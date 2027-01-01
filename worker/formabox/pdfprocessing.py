@@ -95,7 +95,7 @@ def best_pdf(ctx, source_path, destination, target_bytes):
             writer = PdfWriter(clone_from=source)
             if quality is not None:
                 resize_images(ctx, writer, scale, quality)
-            writer.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+            writer.compress_identical_objects()
             writer.write(candidate)
             size = candidate.stat().st_size
             if size < best_size:

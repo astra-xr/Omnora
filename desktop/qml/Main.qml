@@ -1446,6 +1446,7 @@ ApplicationWindow {
         onOutputSelected: directory => { root.preferredOutput = directory; output.text = directory || backend.outputDefault }
         onOpenEngines: root.showMissingEngines()
         onManagePlugins: extensionManager.show(root.inputs, output.text)
+        onReviewDiagnostics: taskHistory.showBatchSelector()
         onClearHistory: clearHistoryPrompt.open()
         onOpenHelpCenter: root.showHelpCenter("")
     }
