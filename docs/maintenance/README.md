@@ -1,6 +1,6 @@
 # 万象维护与交接
 
-[3.1.6 本机交付](LOCAL-3.1.6.md) · [解析入口矩阵](ISOLATION-MATRIX-3.1.6.md) · [更新信任](UPDATES-3.1.6.md) · [模块与 IPC](MODULES-3.1.6.md)
+[3.1.6 正式验收](RELEASE-3.1.6.md) · [3.1.6 本机交付](LOCAL-3.1.6.md) · [解析入口矩阵](ISOLATION-MATRIX-3.1.6.md) · [更新信任](UPDATES-3.1.6.md) · [模块与 IPC](MODULES-3.1.6.md)
 
 [构建及依赖检查](SUPPLY-3.1.6.md) · [修改文件](FILES-3.1.6.md) · [本机接手](HANDOFF.md)
 

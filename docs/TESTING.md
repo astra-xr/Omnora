@@ -1,5 +1,9 @@
 # 实际测试记录
 
+## 2027-01-02 · 3.1.6 正式发布
+
+[Windows 正式包验收](maintenance/RELEASE-3.1.6.md) 完成安装冒烟、20 组升级和回滚。本机运行发布脚本测试 42 项通过。修正启动器构建路径后，根目录程序执行 `--verify-install` 返回 0。
+
 ## 2027-01-01 · 3.1.6 本地专项
 
 [交付记录与实际结果](maintenance/LOCAL-3.1.6.md) · [隔离矩阵](maintenance/ISOLATION-MATRIX-3.1.6.md)

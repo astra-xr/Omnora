@@ -2,19 +2,19 @@
 
 ## 3.1.6 · 本地旁装
 
-本机验收目录为 `build/Omnora-3.1.6-local-x64`，安装包与配套清单位于 `build/Omnora-3.1.6-delivery`。构建目录为 `.dev/p316/release`。先读[本机记录](LOCAL-3.1.6.md)和[未结项](NEXT.md)。本地环境没有 Git 元数据，按[变更清单](FILES-3.1.6.md)和本地快照追踪。公开版本为 [3.1.5](RELEASE-3.1.5.md)。
+本机验收目录为 `build/Omnora-3.1.6-local-x64`，安装包与配套清单位于 `build/Omnora-3.1.6-delivery`。构建目录为 `.dev/p316/release`。先读[本机记录](LOCAL-3.1.6.md)和[未结项](NEXT.md)。本地环境没有 Git 元数据，按[变更清单](FILES-3.1.6.md)和本地快照追踪。公开版本为 [3.1.6](RELEASE-3.1.6.md)。根启动器和桌面入口均已切换至 3.1.6。历史构建路径仅供追溯。
 
 重新验收时使用独立的空目录，保持交付目录和原安装不变。应从新安装包生成并比对 SBOM，同时核对 Go 模块、实际 Python 依赖与源码。桌面恢复、安装器、安装态冒烟及性能测量应串行执行，另存压力测试结果。
 
 ## 3.1.5 · 历史开发目录
 
-保留 `build/Omnora-3.1.5-dev` 用于兼容性对照。见[本机记录](LOCAL-3.1.5.md)。用对应目录的 Python 执行 `tests/check_packaged_pdf_preview.py` 和 `tests/check_packaged_pdf_render.py` 验证真实 AppContainer。只运行源码测试不会进入 Windows 隔离路径。
+旧开发目录已清理。需要复测时从对应标签独立构建。见[本机记录](LOCAL-3.1.5.md)。用对应目录的 Python 执行 `tests/check_packaged_pdf_preview.py` 和 `tests/check_packaged_pdf_render.py` 验证真实 AppContainer。只运行源码测试不会进入 Windows 隔离路径。
 
 桌面端可以用 `Omnora.exe --verify-pdf-workbench` 单独重跑工作台和工作流审批，覆盖扫描质量报告对比、页码回跳和源文件变化后的拒绝操作。用 `--verify-pdf-reader` 单独运行阅读器、图片工作台及关联项目检查。随包 Python 运行 `tests/check_packaged_pdf_reader.py`，对照合并首屏和分开请求的结果及时间，核对隔离渲染与直接渲染的像素、坐标和批注。复测时同时查看退出码和标准错误日志。完整桌面回归另跑 `--verify-runtime`。见[测试命令](../TESTING.md)。
 
 ## 3.1.4 · 独立开发目录
 
-本机直接启动 `build/Omnora-3.1.4-dev/Omnora.exe`。根启动器、原安装包和原运行目录仍保留 3.1.3。开发目录复用了本机引擎和 Python，模型测试目录仅在测试进程中指定。常规启动会使用当前账户的万象数据，做自动验收请使用自检开关。[构建命令、测试结果和限制](LOCAL-3.1.4.md)
+当时使用的 `build/Omnora-3.1.4-dev` 已清理。开发目录复用了本机引擎和 Python，模型测试目录仅在测试进程中指定。常规启动会使用当前账户的万象数据，做自动验收请使用自检开关。[构建命令、测试结果和限制](LOCAL-3.1.4.md)
 
 3.1.4 随包 Office 要保留同系列 Python 与 LibreOffice 程序目录内的 UNO 桥接文件。先执行 `scripts/test-windows-ocr-sandbox.ps1 -Sandbox <开发目录>/OmnoraOcrSandbox.exe -Office`，再将最后一个参数改为 `-Parser`。用开发目录中的 `python/python.exe -B -X utf8 tests/check_packaged_office.py` 验证真实路径。同一解释器执行 `tests/check_broker_owner.py <开发目录>/OmnoraOcrSandbox.exe` 验证 worker 强退。源码 pytest 成功不能替代随包测试。
 

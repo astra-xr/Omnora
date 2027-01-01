@@ -2,11 +2,11 @@
 
 免费、开源、隐私优先的 Windows 一站式文件处理与自动化工作台。
 
-[3.1.5 发布验收](docs/maintenance/RELEASE-3.1.5.md) · [开发路线图](ROADMAP.md)
+[3.1.6 发布验收](docs/maintenance/RELEASE-3.1.6.md) · [开发路线图](ROADMAP.md)
 
 [飞渡 · 局域网互传、掠影 · 截图与录屏、摘星 · 网页采集](docs/WORK-WINDOWS.md) 已加入 3.1.3。
 
-**3.1.5 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载正式版 3.1.5](https://github.com/astra-xr/Omnora/releases/tag/v3.1.5) | [文档中心](docs/README.md)
+**3.1.6 · Windows x64 · MIT** | [English](README.en.md) | [官网](https://astra-xr.github.io/Omnora/) | [下载正式版 3.1.6](https://github.com/astra-xr/Omnora/releases/tag/v3.1.6) | [文档中心](docs/README.md)
 
 [185 项工具](docs/features/README.md) · [查看器支持格式](docs/user/viewer.md) · [用户手册](docs/user/README.md) · [常见问题](docs/user/faq.md)
 
@@ -43,7 +43,7 @@
 
 ## 下载与安装
 
-[Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.5/Omnora-3.1.5-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.5/Omnora-3.1.5-Windows-x64-Full-Setup.exe.sha256) · [正式发行页](https://github.com/astra-xr/Omnora/releases/tag/v3.1.5) · [安装与覆盖升级](docs/INSTALL.md)
+[Windows x64 完整安装包](https://github.com/astra-xr/Omnora/releases/download/v3.1.6/Omnora-3.1.6-Windows-x64-Full-Setup.exe) · [SHA-256 校验文件](https://github.com/astra-xr/Omnora/releases/download/v3.1.6/Omnora-3.1.6-Windows-x64-Full-Setup.exe.sha256) · [正式发行页](https://github.com/astra-xr/Omnora/releases/tag/v3.1.6) · [安装与覆盖升级](docs/INSTALL.md)
 
 支持 64 位 Windows 10（1809 及以上）和 Windows 11。完整包内置 Qt、Python、FFmpeg、Tesseract、LibreOffice、whisper.cpp 和 OpenCV；部分模型和 HEIC 等可选组件另有要求。安装器暂未做 Authenticode 签名，Windows 可能显示未知发布者；SHA-256 只能核验文件一致性，不能证明发布者身份。
 
@@ -56,6 +56,10 @@
 3. 提交任务，在历史记录中查看进度、产物或脱敏诊断。重复操作可保存为预设或工作流。
 
 [桌面工作台](docs/DESKTOP.md) · [工作流](docs/WORKFLOWS.md) · [文档查看器](docs/user/viewer.md) · [本地插件](docs/EXTENSIONS.md)
+
+## 3.1.6 更新
+
+阅读器在隔离进程中导出批注、选页和复习包，再独立验证 PDF。Office 正文脱敏覆盖更多隐藏样式和跨段文字。隐私与安全页集中提供自检、更新验证与诊断入口。
 
 ## 3.1.5 更新
 
